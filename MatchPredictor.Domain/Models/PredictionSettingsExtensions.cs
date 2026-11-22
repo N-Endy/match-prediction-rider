@@ -12,6 +12,9 @@ public static class PredictionSettingsExtensions
             PredictionMarket.Draw => settings.DrawStrongThreshold,
             PredictionMarket.HomeWin => settings.HomeWinStrong,
             PredictionMarket.AwayWin => settings.AwayWinStrong,
+            PredictionMarket.StraightWin => settings.HomeWinStrong,
+            PredictionMarket.Over15Goals => settings.OverOneFiveStrongThreshold,
+            PredictionMarket.DoubleChance => settings.DoubleChanceStrongThreshold,
             _ => 0.0
         };
     }

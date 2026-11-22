@@ -63,16 +63,48 @@ public sealed class HistoricalBacktestService : IHistoricalBacktestService
             .GroupBy(snapshot => snapshot.FixtureKey, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(group => group.Key, group => group.OrderBy(snapshot => snapshot.CapturedAtUtc).ToList(), StringComparer.OrdinalIgnoreCase);
 
+        var predictionRunIds = pointInTime
+            .Select(forecast => forecast.PredictionRunId)
+            .Where(id => id != Guid.Empty)
+            .Distinct()
+            .ToList();
+
+        var predictionOddsSnapshots = predictionRunIds.Count == 0
+            ? []
+            : await (from s in _dbContext.PredictionOddsSnapshots.AsNoTracking()
+                     where predictionRunIds.Contains(s.PredictionRunId) &&
+                           s.SnapshotKind == PredictionOddsSnapshotKind.Publish
+                     join p in _dbContext.Predictions.AsNoTracking() on s.PredictionId equals p.Id
+                     select new
+                     {
+                         p.PredictionRunId,
+                         p.FixtureKey,
+                         p.PredictionCategory,
+                         p.PredictedOutcome,
+                         s.DecimalOdds,
+                         s.ImpliedProbability
+                     })
+                     .ToListAsync(cancellationToken);
+
+        var predictionOddsLookup = predictionOddsSnapshots
+            .GroupBy(s => BuildForecastOddsKey(s.PredictionRunId, s.FixtureKey, s.PredictionCategory, s.PredictedOutcome), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
         var samples = pointInTime
             .Select(forecast =>
             {
                 marketSnapshotsByFixture.TryGetValue(forecast.FixtureKey, out var snapshots);
                 var orderedSnapshots = snapshots ?? [];
+                var oddsKey = BuildForecastOddsKey(forecast.PredictionRunId, forecast.FixtureKey, forecast.Market.ToCategory(), forecast.PredictedOutcome);
+                predictionOddsLookup.TryGetValue(oddsKey, out var directOddsSnapshot);
+
                 var publishOdds = orderedSnapshots
-                    .Select(snapshot => ResolveDecimalOdds(snapshot, forecast.Market))
-                    .FirstOrDefault(odds => odds is > 1.0);
+                    .Select(snapshot => ResolveDecimalOdds(snapshot, forecast.Market, forecast.PredictedOutcome))
+                    .FirstOrDefault(odds => odds is > 1.0)
+                    ?? (directOddsSnapshot?.DecimalOdds is > 1.0 ? directOddsSnapshot.DecimalOdds : null);
+
                 var closeOdds = orderedSnapshots
-                    .Select(snapshot => ResolveDecimalOdds(snapshot, forecast.Market))
+                    .Select(snapshot => ResolveDecimalOdds(snapshot, forecast.Market, forecast.PredictedOutcome))
                     .LastOrDefault(odds => odds is > 1.0);
 
                 return new BacktestSample(
@@ -81,7 +113,7 @@ public sealed class HistoricalBacktestService : IHistoricalBacktestService
                     DecimalOdds: publishOdds,
                     CloseDecimalOdds: closeOdds,
                     DateUtc: forecast.MatchDateTime ?? forecast.SettledAt ?? forecast.CreatedAt,
-                    FairMarketProbability: ResolveFairMarketProbability(orderedSnapshots, forecast.Market, publishOdds));
+                    FairMarketProbability: ResolveFairMarketProbability(orderedSnapshots, forecast.Market, forecast.PredictedOutcome, publishOdds));
             })
             .ToList();
 
@@ -122,11 +154,16 @@ public sealed class HistoricalBacktestService : IHistoricalBacktestService
             summary.StakeableBetCount);
     }
 
+    private static string BuildForecastOddsKey(Guid runId, string fixtureKey, string category, string outcome) =>
+        $"{runId}|{fixtureKey.Trim()}|{category.Trim()}|{outcome.Trim()}";
+
     private static double? ResolveFairMarketProbability(
         IReadOnlyList<MarketOddsSnapshot> snapshots,
         PredictionMarket market,
+        string? outcome,
         double? publishOdds)
     {
+        var isBttsNo = IsBttsNo(outcome);
         var fair = snapshots
             .Select(snapshot => market switch
             {
@@ -135,7 +172,8 @@ public sealed class HistoricalBacktestService : IHistoricalBacktestService
                 PredictionMarket.Draw => snapshot.FairDraw,
                 PredictionMarket.Over25Goals => snapshot.FairOver25,
                 PredictionMarket.Under25Goals => snapshot.FairUnder25,
-                PredictionMarket.BothTeamsScore => snapshot.FairBttsYes,
+                PredictionMarket.BothTeamsScore => isBttsNo ? snapshot.FairBttsNo : snapshot.FairBttsYes,
+                PredictionMarket.DoubleChance => ResolveDoubleChanceFairProbability(snapshot, outcome),
                 _ => null
             })
             .FirstOrDefault(probability => probability is > 0 and < 1);
@@ -148,8 +186,40 @@ public sealed class HistoricalBacktestService : IHistoricalBacktestService
         return publishOdds is > 1.0 ? 1.0 / publishOdds.Value : null;
     }
 
-    private static double? ResolveDecimalOdds(MarketOddsSnapshot snapshot, PredictionMarket market)
+    private static double? ResolveDoubleChanceFairProbability(MarketOddsSnapshot snapshot, string? outcome)
     {
+        var norm = (outcome ?? string.Empty).Trim().ToLowerInvariant();
+        if (norm is "1x" or "1/x")
+        {
+            if (snapshot.FairHomeWin is > 0 and < 1 && snapshot.FairDraw is > 0 and < 1)
+            {
+                var sum = snapshot.FairHomeWin.Value + snapshot.FairDraw.Value;
+                return sum is > 0 and < 1 ? sum : null;
+            }
+        }
+        else if (norm is "x2" or "x/2")
+        {
+            if (snapshot.FairDraw is > 0 and < 1 && snapshot.FairAwayWin is > 0 and < 1)
+            {
+                var sum = snapshot.FairDraw.Value + snapshot.FairAwayWin.Value;
+                return sum is > 0 and < 1 ? sum : null;
+            }
+        }
+        else if (norm is "12" or "1/2")
+        {
+            if (snapshot.FairHomeWin is > 0 and < 1 && snapshot.FairAwayWin is > 0 and < 1)
+            {
+                var sum = snapshot.FairHomeWin.Value + snapshot.FairAwayWin.Value;
+                return sum is > 0 and < 1 ? sum : null;
+            }
+        }
+
+        return null;
+    }
+
+    private static double? ResolveDecimalOdds(MarketOddsSnapshot snapshot, PredictionMarket market, string? outcome)
+    {
+        var isBttsNo = IsBttsNo(outcome);
         return market switch
         {
             PredictionMarket.HomeWin => snapshot.HomeWinOdds,
@@ -157,8 +227,41 @@ public sealed class HistoricalBacktestService : IHistoricalBacktestService
             PredictionMarket.Draw => snapshot.DrawOdds,
             PredictionMarket.Over25Goals => snapshot.Over25Odds,
             PredictionMarket.Under25Goals => snapshot.Under25Odds,
-            PredictionMarket.BothTeamsScore => snapshot.BttsYesOdds,
+            PredictionMarket.BothTeamsScore => isBttsNo ? snapshot.BttsNoOdds : snapshot.BttsYesOdds,
+            PredictionMarket.DoubleChance => ResolveDoubleChanceOdds(snapshot, outcome),
             _ => null
         };
     }
+
+    private static double? ResolveDoubleChanceOdds(MarketOddsSnapshot snapshot, string? outcome)
+    {
+        var norm = (outcome ?? string.Empty).Trim().ToLowerInvariant();
+        double? o1 = null, o2 = null;
+        if (norm is "1x" or "1/x")
+        {
+            o1 = snapshot.HomeWinOdds;
+            o2 = snapshot.DrawOdds;
+        }
+        else if (norm is "x2" or "x/2")
+        {
+            o1 = snapshot.DrawOdds;
+            o2 = snapshot.AwayWinOdds;
+        }
+        else if (norm is "12" or "1/2")
+        {
+            o1 = snapshot.HomeWinOdds;
+            o2 = snapshot.AwayWinOdds;
+        }
+
+        if (o1 is > 1.0 && o2 is > 1.0)
+        {
+            return (o1.Value * o2.Value) / (o1.Value + o2.Value);
+        }
+
+        return null;
+    }
+
+    private static bool IsBttsNo(string? outcome) =>
+        outcome is not null && (outcome.Equals("No BTTS", StringComparison.OrdinalIgnoreCase) ||
+                               outcome.Equals("BTTS No", StringComparison.OrdinalIgnoreCase));
 }

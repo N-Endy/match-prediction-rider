@@ -87,7 +87,7 @@ public class AnalyticsModel : PageModel
             todayPredictions,
             last7Forecasts.Where(forecast => dateSetToday.Contains(forecast.MatchLocalDate)),
             SnapshotsFor(todayPredictions));
-        EnrichForecastStats(TodayStats, thresholdProfiles, betaProfiles);
+        EnrichForecastStats(TodayStats, thresholdProfiles, betaProfiles, IsotonicProfiles);
         TodayStats.PromotionTimeline = BuildPromotionTimeline(recentPromotionHistory, dateSetToday);
 
         var yesterdayPredictions = last7Predictions.Where(prediction => dateSetYesterday.Contains(prediction.MatchLocalDate)).ToList();
@@ -95,7 +95,7 @@ public class AnalyticsModel : PageModel
             yesterdayPredictions,
             last7Forecasts.Where(forecast => dateSetYesterday.Contains(forecast.MatchLocalDate)),
             SnapshotsFor(yesterdayPredictions));
-        EnrichForecastStats(YesterdayStats, thresholdProfiles, betaProfiles);
+        EnrichForecastStats(YesterdayStats, thresholdProfiles, betaProfiles, IsotonicProfiles);
         YesterdayStats.PromotionTimeline = BuildPromotionTimeline(recentPromotionHistory, dateSetYesterday);
 
         var last3Predictions = last7Predictions.Where(prediction => dateSetLast3.Contains(prediction.MatchLocalDate)).ToList();
@@ -103,16 +103,17 @@ public class AnalyticsModel : PageModel
             last3Predictions,
             last7Forecasts.Where(forecast => dateSetLast3.Contains(forecast.MatchLocalDate)),
             SnapshotsFor(last3Predictions));
-        EnrichForecastStats(Last3DaysStats, thresholdProfiles, betaProfiles);
+        EnrichForecastStats(Last3DaysStats, thresholdProfiles, betaProfiles, IsotonicProfiles);
         Last3DaysStats.PromotionTimeline = BuildPromotionTimeline(recentPromotionHistory, dateSetLast3);
 
         Last7DaysStats = _forecastEvaluationService.CalculateStats(last7Predictions, last7Forecasts, last7OddsSnapshots);
-        EnrichForecastStats(Last7DaysStats, thresholdProfiles, betaProfiles);
+        EnrichForecastStats(Last7DaysStats, thresholdProfiles, betaProfiles, IsotonicProfiles);
         Last7DaysStats.PromotionTimeline = BuildPromotionTimeline(recentPromotionHistory, dateSetLast7);
 
         CurrentLiveConfig = BuildLiveConfigSnapshot(
             thresholdProfiles,
             betaProfiles,
+            IsotonicProfiles,
             recentPromotionHistory,
             DateTimeProvider.GetLocalTime(),
             snapshot.LatestExcelFeedLog,
@@ -127,7 +128,8 @@ public class AnalyticsModel : PageModel
     private void EnrichForecastStats(
         AnalyticsStats stats,
         IReadOnlyDictionary<PredictionMarket, ThresholdProfile> thresholdProfiles,
-        IReadOnlyDictionary<PredictionMarket, BetaCalibrationProfile> betaProfiles)
+        IReadOnlyDictionary<PredictionMarket, BetaCalibrationProfile> betaProfiles,
+        IReadOnlyDictionary<PredictionMarket, IsotonicCalibrationProfile> isotonicProfiles)
     {
         foreach (var marketStat in stats.ForecastMarketStats)
         {
@@ -157,10 +159,15 @@ public class AnalyticsModel : PageModel
                 marketStat.BetaTrainingSampleCount = betaProfile.TrainingSampleCount;
                 marketStat.BetaValidationSampleCount = betaProfile.ValidationSampleCount;
                 marketStat.BetaLastUpdated = betaProfile.LastUpdated;
-                if (betaProfile.IsRecommended)
-                {
-                    marketStat.ActiveCalibrator = "Beta";
-                }
+            }
+
+            if (isotonicProfiles.TryGetValue(marketStat.Market, out var isotonicProfile) && isotonicProfile.IsRecommended)
+            {
+                marketStat.ActiveCalibrator = "Isotonic";
+            }
+            else if (betaProfiles.TryGetValue(marketStat.Market, out var beta) && beta.IsRecommended)
+            {
+                marketStat.ActiveCalibrator = "Beta";
             }
         }
     }
@@ -186,6 +193,7 @@ public class AnalyticsModel : PageModel
     private AnalyticsLiveConfigSnapshot BuildLiveConfigSnapshot(
         IReadOnlyDictionary<PredictionMarket, ThresholdProfile> thresholdProfiles,
         IReadOnlyDictionary<PredictionMarket, BetaCalibrationProfile> betaProfiles,
+        IReadOnlyDictionary<PredictionMarket, IsotonicCalibrationProfile> isotonicProfiles,
         IReadOnlyList<PromotionHistory> recentPromotionHistory,
         DateTime generatedAtLocal,
         ScrapingLog? excelFeedLog,
@@ -202,6 +210,11 @@ public class AnalyticsModel : PageModel
                 var fallbackThreshold = GetFallbackThreshold(market);
                 thresholdProfiles.TryGetValue(market, out var thresholdProfile);
                 betaProfiles.TryGetValue(market, out var betaProfile);
+                isotonicProfiles.TryGetValue(market, out var isotonicProfile);
+
+                var activeCalibrator = isotonicProfile?.IsRecommended == true
+                    ? "Isotonic"
+                    : (betaProfile?.IsRecommended == true ? "Beta" : "Bucket");
 
                 return new LiveMarketConfigStat
                 {
@@ -215,7 +228,7 @@ public class AnalyticsModel : PageModel
                     ThresholdPublishedPerWeek = thresholdProfile?.PublishedPerWeek ?? 0.0,
                     ThresholdBrierScore = thresholdProfile?.BrierScore ?? 0.0,
                     ThresholdLastUpdated = thresholdProfile?.LastUpdated,
-                    ActiveCalibrator = betaProfile?.IsRecommended == true ? "Beta" : "Bucket",
+                    ActiveCalibrator = activeCalibrator,
                     BetaBaselineBrierScore = betaProfile?.BaselineBrierScore,
                     BetaValidationBrierScore = betaProfile?.ValidationBrierScore,
                     BetaImprovement = betaProfile?.Improvement,
@@ -341,17 +354,6 @@ public class AnalyticsModel : PageModel
         return value.HasValue ? value.Value.ToString("F2") : "--";
     }
 
-    private double GetFallbackThreshold(PredictionMarket market)
-    {
-        return market switch
-        {
-            PredictionMarket.BothTeamsScore => _settings.BttsScoreThreshold,
-            PredictionMarket.Over25Goals => _settings.OverTwoGoalsStrongThreshold,
-            PredictionMarket.Under25Goals => _settings.UnderTwoGoalsStrongThreshold,
-            PredictionMarket.Draw => _settings.DrawStrongThreshold,
-            PredictionMarket.HomeWin => _settings.HomeWinStrong,
-            PredictionMarket.AwayWin => _settings.AwayWinStrong,
-            _ => 0.0
-        };
-    }
+    private double GetFallbackThreshold(PredictionMarket market) =>
+        _settings.ResolveFallbackThreshold(market);
 }
