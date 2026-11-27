@@ -6,9 +6,9 @@ namespace MatchPredictor.Tests.Integration;
 public class OperationalScheduleTests
 {
     [Fact]
-    public void ScoreUpdateCron_Uses15MinuteInterval()
+    public void ScoreUpdateCron_Uses30MinuteInterval()
     {
-        Assert.Equal(15, OperationalSchedule.ScoreUpdateIntervalMinutes);
-        Assert.Equal("*/15 * * * *", OperationalSchedule.ScoreUpdateCron);
+        Assert.Equal(30, OperationalSchedule.ScoreUpdateIntervalMinutes);
+        Assert.Equal("*/30 * * * *", OperationalSchedule.ScoreUpdateCron);
     }
 }

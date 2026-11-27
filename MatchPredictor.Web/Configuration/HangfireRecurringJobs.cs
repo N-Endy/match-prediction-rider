@@ -122,7 +122,7 @@ internal static class HangfireRecurringJobs
             recurringJobs.AddOrUpdate<IAnalyzerService>(
                 "closing-line-snapshot-job",
                 service => service.CaptureClosingLineSnapshotsAsync(15),
-                "*/5 * * * *",
+                "*/15 * * * *",
                 new RecurringJobOptions { TimeZone = watTimeZone }));
 
         TryWithLockRetry(logger, "register:daily-analysis-job", () =>
@@ -194,14 +194,14 @@ internal static class HangfireRecurringJobs
             recurringJobs.AddOrUpdate<ILineupAvailabilityService>(
                 "lineup-refresh-job",
                 service => service.ProcessUpcomingConfirmedLineupsAsync(75, CancellationToken.None),
-                "*/5 * * * *",
+                "*/15 * * * *",
                 new RecurringJobOptions { TimeZone = watTimeZone }));
 
         TryWithLockRetry(logger, "register:interim-odds-snapshot-job", () =>
             recurringJobs.AddOrUpdate<IMarketTimingService>(
                 "interim-odds-snapshot-job",
                 service => service.CaptureInterimOddsSnapshotsAsync(CancellationToken.None),
-                "*/15 * * * *",
+                "*/30 * * * *",
                 new RecurringJobOptions { TimeZone = watTimeZone }));
 
         TryWithLockRetry(logger, "register:challenger-training-job", () =>
