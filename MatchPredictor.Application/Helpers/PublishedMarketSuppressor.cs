@@ -128,4 +128,31 @@ public static class PublishedMarketSuppressor
             .Where(decision => decision.Suppress)
             .ToDictionary(decision => decision.Category, decision => decision, StringComparer.OrdinalIgnoreCase);
     }
+
+    public static async Task<IReadOnlyDictionary<(string Category, string League), ColdPocketSuppressionProfile>> EvaluateColdPocketsAsync(
+        ApplicationDbContext dbContext,
+        CancellationToken cancellationToken = default)
+    {
+        var profiles = await dbContext.ColdPocketSuppressionProfiles
+            .AsNoTracking()
+            .Where(profile => profile.IsSuppressed)
+            .ToListAsync(cancellationToken);
+
+        var result = new Dictionary<(string Category, string League), ColdPocketSuppressionProfile>();
+        foreach (var profile in profiles)
+        {
+            if (string.IsNullOrWhiteSpace(profile.League))
+            {
+                continue;
+            }
+
+            var key = (profile.Market.ToCategory(), profile.League.Trim().ToLowerInvariant());
+            if (!result.TryGetValue(key, out var existing) || profile.BetslipPenalty > existing.BetslipPenalty)
+            {
+                result[key] = profile;
+            }
+        }
+
+        return result;
+    }
 }

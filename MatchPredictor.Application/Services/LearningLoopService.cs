@@ -18,6 +18,7 @@ public class LearningLoopService : ILearningLoopService
     private readonly IThresholdTuningService _thresholdTuningService;
     private readonly IEnsembleWeightTuningService? _ensembleWeightTuningService;
     private readonly IMarketPredictionModelService? _marketPredictionModelService;
+    private readonly IBookmakerShrinkageTuningService? _bookmakerShrinkageTuningService;
     private readonly ApplicationDbContext _dbContext;
     private readonly ILogger<LearningLoopService> _logger;
 
@@ -28,13 +29,15 @@ public class LearningLoopService : ILearningLoopService
         ApplicationDbContext dbContext,
         ILogger<LearningLoopService> logger,
         IEnsembleWeightTuningService? ensembleWeightTuningService = null,
-        IMarketPredictionModelService? marketPredictionModelService = null)
+        IMarketPredictionModelService? marketPredictionModelService = null,
+        IBookmakerShrinkageTuningService? bookmakerShrinkageTuningService = null)
     {
         _calibrationService = calibrationService;
         _probabilityCorrectionService = probabilityCorrectionService;
         _thresholdTuningService = thresholdTuningService;
         _ensembleWeightTuningService = ensembleWeightTuningService;
         _marketPredictionModelService = marketPredictionModelService;
+        _bookmakerShrinkageTuningService = bookmakerShrinkageTuningService;
         _dbContext = dbContext;
         _logger = logger;
     }
@@ -93,6 +96,21 @@ public class LearningLoopService : ILearningLoopService
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "⚠️ Calibration rebuild failed, continuing with threshold tuning.");
+        }
+
+        if (_bookmakerShrinkageTuningService is not null)
+        {
+            try
+            {
+                _logger.LogInformation("Starting bookmaker disagreement shrinkage tuning...");
+                await _bookmakerShrinkageTuningService.RebuildProfilesAsync();
+                var shrinkageCount = await _dbContext.DisagreementShrinkageProfiles.CountAsync(p => p.IsPromoted);
+                _logger.LogInformation("✅ Bookmaker shrinkage tuning completed ({Count} promoted profiles).", shrinkageCount);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "⚠️ Bookmaker shrinkage tuning failed, continuing with threshold tuning.");
+            }
         }
 
         try

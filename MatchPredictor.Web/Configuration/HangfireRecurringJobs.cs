@@ -33,7 +33,9 @@ internal static class HangfireRecurringJobs
         "lineup-refresh-job",
         "interim-odds-snapshot-job",
         "challenger-training-job",
-        "shadow-evaluation-settle-job"
+        "shadow-evaluation-settle-job",
+        "feature-drift-check-job",
+        "error-attribution-job"
     ];
 
     /// <summary>
@@ -216,6 +218,20 @@ internal static class HangfireRecurringJobs
                 "shadow-evaluation-settle-job",
                 service => service.EvaluateAndSettleShadowPredictionsAsync(CancellationToken.None),
                 "0 4 * * *",
+                new RecurringJobOptions { TimeZone = watTimeZone }));
+
+        TryWithLockRetry(logger, "register:feature-drift-check-job", () =>
+            recurringJobs.AddOrUpdate<IFeatureDriftMonitorService>(
+                "feature-drift-check-job",
+                service => service.RunNightlyDriftCheckAsync(CancellationToken.None),
+                "18 0 * * *",
+                new RecurringJobOptions { TimeZone = watTimeZone }));
+
+        TryWithLockRetry(logger, "register:error-attribution-job", () =>
+            recurringJobs.AddOrUpdate<IErrorAttributionService>(
+                "error-attribution-job",
+                service => service.RunNightlyAttributionAsync(CancellationToken.None),
+                "12 0 * * *",
                 new RecurringJobOptions { TimeZone = watTimeZone }));
     }
 

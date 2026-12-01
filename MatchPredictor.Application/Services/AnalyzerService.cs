@@ -318,6 +318,7 @@ public partial class AnalyzerService : IAnalyzerService
         const int aiScoreRetentionDays = 120;
         const int sofaScoreRetentionDays = 120;
         const int fixtureFeatureRetentionDays = 400;
+        const int errorAttributionRetentionDays = 180;
 
         var localNow = DateTimeProvider.GetLocalTime();
         var predictionCutoffLocal = localNow.AddDays(-predictionRetentionDays).Date;
@@ -386,6 +387,16 @@ public partial class AnalyzerService : IAnalyzerService
 
         await _dbContext.FixtureFeatureSnapshots
             .Where(s => s.MatchLocalDate < featureCutoffDateOnly)
+            .ExecuteDeleteAsync();
+
+        var attributionCutoffDateOnly = DateOnly.FromDateTime(localNow.AddDays(-errorAttributionRetentionDays).Date);
+        await _dbContext.PredictionErrorAttributions
+            .Where(a => a.MatchLocalDate < attributionCutoffDateOnly)
+            .ExecuteDeleteAsync();
+
+        var driftCutoffUtc = DateTime.SpecifyKind(localNow.AddDays(-errorAttributionRetentionDays).Date, DateTimeKind.Utc);
+        await _dbContext.FeatureDriftSnapshots
+            .Where(d => d.GeneratedAtUtc < driftCutoffUtc)
             .ExecuteDeleteAsync();
 
         // Cleanup interim odds snapshots older than 30 days to keep the time-series table bounded.

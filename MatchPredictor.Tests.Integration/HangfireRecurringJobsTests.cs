@@ -8,7 +8,7 @@ public class HangfireRecurringJobsTests
     [Fact]
     public void RegisteredRecurringJobIds_MatchJobsScheduledByRegister()
     {
-        Assert.Equal(19, HangfireRecurringJobs.RegisteredRecurringJobIds.Length);
+        Assert.Equal(21, HangfireRecurringJobs.RegisteredRecurringJobIds.Length);
         Assert.Contains("prediction-prewarm-job", HangfireRecurringJobs.RegisteredRecurringJobIds);
         Assert.Contains("prediction-generation-job", HangfireRecurringJobs.RegisteredRecurringJobIds);
         Assert.Contains("prediction-generation-post-analysis-job", HangfireRecurringJobs.RegisteredRecurringJobIds);
@@ -28,6 +28,8 @@ public class HangfireRecurringJobsTests
         Assert.Contains("interim-odds-snapshot-job", HangfireRecurringJobs.RegisteredRecurringJobIds);
         Assert.Contains("challenger-training-job", HangfireRecurringJobs.RegisteredRecurringJobIds);
         Assert.Contains("shadow-evaluation-settle-job", HangfireRecurringJobs.RegisteredRecurringJobIds);
+        Assert.Contains("feature-drift-check-job", HangfireRecurringJobs.RegisteredRecurringJobIds);
+        Assert.Contains("error-attribution-job", HangfireRecurringJobs.RegisteredRecurringJobIds);
     }
 
     [Fact]

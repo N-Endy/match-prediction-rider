@@ -50,5 +50,10 @@ public class Prediction
     public bool IsCurrentRevision { get; set; } = true;
     public int RevisionNumber { get; set; } = 1;
     public DateTime? SupersededAt { get; set; }
+    public string? RiskLevel { get; set; }
+    public bool? RecommendPublish { get; set; }
+    public string? RiskFlagsJson { get; set; }
+    public string? RiskReason { get; set; }
+    public DateTime? AuditedAtUtc { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }

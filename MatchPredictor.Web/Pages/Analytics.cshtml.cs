@@ -24,6 +24,10 @@ public class AnalyticsModel : PageModel
         = new Dictionary<PredictionMarket, IsotonicCalibrationProfile>();
     public IReadOnlyList<HistoricalBacktestSummary> BacktestTrend { get; private set; } = [];
     public IReadOnlyList<MarketMlModelProfile> MarketMlProfiles { get; private set; } = [];
+    public IReadOnlyList<DisagreementShrinkageProfile> ShrinkageProfiles { get; private set; } = [];
+    public FeatureDriftSnapshot? LatestFeatureDrift { get; private set; }
+    public SelfAwarenessSummaryDto? SelfAwarenessSummary { get; private set; }
+    public TipsterEpisodicMemoryDto? TipsterMemory { get; private set; }
 
     public AnalyticsModel(
         IAnalyticsQueries analyticsQueries,
@@ -75,6 +79,10 @@ public class AnalyticsModel : PageModel
         IsotonicProfiles = snapshot.IsotonicProfiles;
         BacktestTrend = snapshot.BacktestTrend;
         MarketMlProfiles = snapshot.MarketMlProfiles;
+        ShrinkageProfiles = snapshot.ShrinkageProfiles;
+        LatestFeatureDrift = snapshot.LatestFeatureDrift;
+        SelfAwarenessSummary = snapshot.SelfAwarenessSummary;
+        TipsterMemory = snapshot.TipsterMemory;
 
         List<PredictionOddsSnapshot> SnapshotsFor(IEnumerable<Prediction> windowPredictions) =>
             windowPredictions

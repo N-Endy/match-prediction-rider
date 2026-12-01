@@ -13,6 +13,7 @@ public class AutonomousTipsterAgentService : IAutonomousTipsterAgentService
     private readonly IChatCompletionsClient _chatClient;
     private readonly ISportyBetBookingService _bookingService;
     private readonly ILogger<AutonomousTipsterAgentService> _logger;
+    private readonly ITipsterEpisodicMemoryService? _episodicMemoryService;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -23,11 +24,13 @@ public class AutonomousTipsterAgentService : IAutonomousTipsterAgentService
     public AutonomousTipsterAgentService(
         IChatCompletionsClient chatClient,
         ISportyBetBookingService bookingService,
-        ILogger<AutonomousTipsterAgentService> logger)
+        ILogger<AutonomousTipsterAgentService> logger,
+        ITipsterEpisodicMemoryService? episodicMemoryService = null)
     {
         _chatClient = chatClient;
         _bookingService = bookingService;
         _logger = logger;
+        _episodicMemoryService = episodicMemoryService;
     }
 
     public async Task<OperationsDossierDto?> ReasonAndComposeDossierAsync(
@@ -50,6 +53,19 @@ public class AutonomousTipsterAgentService : IAutonomousTipsterAgentService
 
         try
         {
+            TipsterEpisodicMemoryDto? episodicMemory = null;
+            if (_episodicMemoryService is not null)
+            {
+                try
+                {
+                    episodicMemory = await _episodicMemoryService.BuildEpisodicMemoryAsync(30, ct);
+                }
+                catch (Exception memEx)
+                {
+                    _logger.LogWarning(memEx, "Failed to load tipster episodic memory; continuing without memory context.");
+                }
+            }
+
             // Build candidates payload
             var candidatePayload = upcomingPredictions.Select(p =>
             {
@@ -68,21 +84,28 @@ public class AutonomousTipsterAgentService : IAutonomousTipsterAgentService
                     Pick = p.PredictedOutcome ?? string.Empty,
                     Odds = odds,
                     ModelProbPct = Math.Round(modelProb * 100m, 1),
-                    EdgePct = edgePct
+                    EdgePct = edgePct,
+                    RiskLevel = p.RiskLevel,
+                    RiskFlags = p.RiskFlagsJson,
+                    RiskReason = p.RiskReason
                 };
             }).ToList();
 
+            var memorySection = episodicMemory is null
+                ? string.Empty
+                : $"\nSELF_AWARENESS_MEMORY (last {episodicMemory.WindowDays}d):\n{JsonSerializer.Serialize(episodicMemory)}\n";
+
             var userPrompt = $"""
 Date: {slateDate:yyyy-MM-dd}
-Total Board Fixtures: {totalFixturesOnDate} matches.
+Total Board Fixtures: {totalFixturesOnDate} matches.{memorySection}
 Available Model-Analyzed Candidates ({candidatePayload.Count}):
 {JsonSerializer.Serialize(candidatePayload)}
 
 Instructions:
-1. Review the board volume, league distribution, and value opportunities.
+1. Review the board volume, league distribution, value opportunities, and SELF_AWARENESS_MEMORY (avoid active cold pockets and high-risk flags in Pillar 1).
 2. Assign SlateGrade (A, B, or C) with an executive tipster briefing and tactical watchout warnings.
 3. Determine the optimal portfolio: assemble between 1 and 3 high-conviction tickets.
-4. Total daily risk budget must be between 3.0% and 7.5% (recommended 5.0%).
+4. Total daily risk budget must be between 3.0% and 7.5% (recommended 5.0%, or lower if feature drift / recent ROI warns caution).
 5. Return ONLY a valid JSON object adhering to the schema.
 """;
 

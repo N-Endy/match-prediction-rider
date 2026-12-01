@@ -23,4 +23,8 @@ public class PredictionCandidate
     public bool WasPublished { get; set; }
     public double? ChallengerCalibratedProbability { get; set; }
     public string FeatureContributionsJson { get; set; } = "{}";
+    public string? RiskLevel { get; set; }
+    public bool? RecommendPublish { get; set; }
+    public string? RiskFlagsJson { get; set; }
+    public string? RiskReason { get; set; }
 }

@@ -1,3 +1,4 @@
+using MatchPredictor.Domain.Interfaces;
 using MatchPredictor.Domain.Models;
 using MatchPredictor.Infrastructure.Persistence;
 using MatchPredictor.Infrastructure.Services;
@@ -88,5 +89,64 @@ public class FeatureDriftMonitorServiceTests
         var homeXgResult = report.FeatureResults.FirstOrDefault(r => r.FeatureName == "HomeExpectedGoalsFor");
         Assert.NotNull(homeXgResult);
         Assert.True(homeXgResult.WassersteinDistance > 0.5);
+    }
+
+    [Fact]
+    public async Task RunNightlyDriftCheckAsync_PersistsSnapshotAndTriggersChallengerRetrain_WhenSignificantDriftDetected()
+    {
+        await using var context = CreateContext();
+        var now = DateTime.UtcNow;
+
+        for (var i = 0; i < 30; i++)
+        {
+            context.FixtureFeatureSnapshots.Add(new FixtureFeatureSnapshot
+            {
+                FixtureKey = $"ref-{i}",
+                CapturedAtUtc = now.AddDays(-60).AddHours(i),
+                HomeExpectedGoalsFor = 1.0 + (i % 5) * 0.1
+            });
+            context.FixtureFeatureSnapshots.Add(new FixtureFeatureSnapshot
+            {
+                FixtureKey = $"cur-{i}",
+                CapturedAtUtc = now.AddDays(-3).AddHours(i),
+                HomeExpectedGoalsFor = 3.2 + (i % 5) * 0.1
+            });
+        }
+        await context.SaveChangesAsync();
+
+        var stubMlService = new StubMarketPredictionModelService();
+        var service = new FeatureDriftMonitorService(
+            context,
+            NullLogger<FeatureDriftMonitorService>.Instance,
+            stubMlService);
+
+        var report = await service.RunNightlyDriftCheckAsync();
+
+        Assert.True(report.HasSignificantDrift);
+        Assert.Equal(1, stubMlService.ChallengerTrainCalls);
+
+        var savedSnapshot = await context.FeatureDriftSnapshots.SingleAsync();
+        Assert.True(savedSnapshot.HasSignificantDrift);
+        Assert.True(savedSnapshot.TriggeredChallengerRetrain);
+        Assert.Equal("HomeExpectedGoalsFor", savedSnapshot.TopDriftedFeature);
+
+        var log = await context.ScrapingLogs.SingleAsync(l => l.EventName == ScrapingEventNames.FeatureDrift);
+        Assert.Equal("Warning", log.Status);
+    }
+
+    private sealed class StubMarketPredictionModelService : IMarketPredictionModelService
+    {
+        public int ChallengerTrainCalls { get; private set; }
+
+        public double? TryPredict(MatchData match, PredictionMarket market, double calculatorProbability, double? statisticalProbability, double? bookmakerProbability) => null;
+        public double? TryPredictChallenger(MatchData match, PredictionMarket market, double calculatorProbability, double? statisticalProbability, double? bookmakerProbability) => null;
+        public Task RebuildProfilesAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task TrainChallengerProfilesAsync(CancellationToken cancellationToken = default)
+        {
+            ChallengerTrainCalls++;
+            return Task.CompletedTask;
+        }
+        public Task LogShadowPredictionAsync(int predictionId, string fixtureKey, PredictionMarket market, string predictedOutcome, double championProbability, double challengerProbability, CancellationToken ct = default) => Task.CompletedTask;
+        public Task EvaluateAndSettleShadowPredictionsAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 }

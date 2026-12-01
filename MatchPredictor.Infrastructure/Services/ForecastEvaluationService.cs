@@ -503,7 +503,7 @@ public class ForecastEvaluationService : IForecastEvaluationService
         };
     }
 
-    private static bool IsPredictionCompletedForAnalytics(Prediction prediction)
+    internal static bool IsPredictionCompletedForAnalytics(Prediction prediction)
     {
         if (prediction.IsLive && !HasStoredActualOutcome(prediction))
         {
@@ -513,7 +513,7 @@ public class ForecastEvaluationService : IForecastEvaluationService
         return ResolvePredictionActualOutcome(prediction) is not null;
     }
 
-    private static bool IsPredictionCorrectForAnalytics(Prediction prediction)
+    internal static bool IsPredictionCorrectForAnalytics(Prediction prediction)
     {
         if (TryParseScore(prediction.ActualScore, out var homeGoals, out var awayGoals))
         {

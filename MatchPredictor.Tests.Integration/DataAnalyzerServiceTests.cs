@@ -399,4 +399,56 @@ public class DataAnalyzerServiceTests
 
         public Task RebuildProfilesAsync() => Task.CompletedTask;
     }
+
+    private sealed class StubShrinkageService : IBookmakerShrinkageTuningService
+    {
+        public double ApplyShrinkage(
+            PredictionMarket market,
+            double calibratedProbability,
+            double? bookmakerProbability,
+            bool hasSignificantDrift,
+            out bool shrinkageApplied)
+        {
+            if (market == PredictionMarket.Over25Goals && bookmakerProbability.HasValue && calibratedProbability - bookmakerProbability.Value > 0.10)
+            {
+                shrinkageApplied = true;
+                return 0.62;
+            }
+
+            shrinkageApplied = false;
+            return calibratedProbability;
+        }
+
+        public Task RebuildProfilesAsync(CancellationToken ct = default) => Task.CompletedTask;
+    }
+
+    [Fact]
+    public void BuildForecastCandidates_PreservesBookmakerShrinkageOnBinaryPair_WithoutNormalizationDilution()
+    {
+        var analyzer = new DataAnalyzerService(
+            new FakeProbabilityCalculator
+            {
+                Over25 = 0.78,
+                Under25 = 0.22,
+                HomeWin = 0.50,
+                AwayWin = 0.25
+            },
+            new FakeCalibrationService((_, raw) => raw),
+            new FakeThresholdTuningService(),
+            new IdentityProbabilityCorrectionService(),
+            Options.Create(new PredictionSettings()),
+            bookmakerShrinkageTuningService: new StubShrinkageService());
+
+        var match = CreateMatch();
+        var bookmakerSignals = new BookmakerSignalSet();
+        bookmakerSignals.Add(match, new PartialMatchProbabilities(Over25: 0.50, Under25: 0.50));
+
+        var candidates = analyzer.BuildForecastCandidates([match], bookmakerSignals);
+        var over25 = candidates.Single(c => c.Market == PredictionMarket.Over25Goals);
+        var under25 = candidates.Single(c => c.Market == PredictionMarket.Under25Goals);
+
+        Assert.Equal(0.62, over25.CalibratedProbability, 3);
+        Assert.Equal(0.38, under25.CalibratedProbability, 3);
+        Assert.Contains("\"shrinkageApplied\":true", over25.FeatureContributionsJson);
+    }
 }

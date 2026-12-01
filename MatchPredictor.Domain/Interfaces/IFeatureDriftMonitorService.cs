@@ -8,4 +8,6 @@ public interface IFeatureDriftMonitorService
         int referenceWindowDays = 90,
         int currentWindowDays = 30,
         CancellationToken ct = default);
+
+    Task<FeatureDriftReport> RunNightlyDriftCheckAsync(CancellationToken ct = default);
 }

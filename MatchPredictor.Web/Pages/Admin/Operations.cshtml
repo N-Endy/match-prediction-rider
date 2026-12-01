@@ -159,6 +159,37 @@
                         </div>
                     </div>
                 }
+
+                @if (Model.Dossier.EpisodicMemory is not null)
+                {
+                    var mem = Model.Dossier.EpisodicMemory;
+                    <div class="mp-watchout-box" style="margin-top: 0.75rem; border-color: rgba(56, 189, 248, 0.35);">
+                        <div class="mp-watchout-icon">🧠</div>
+                        <div class="mp-watchout-content">
+                            <strong>Episodic Memory (@mem.WindowDays d):</strong>
+                            @if (mem.TotalSettledTickets > 0)
+                            {
+                                <span>
+                                    @mem.TotalWonTickets/@mem.TotalSettledTickets tickets won ·
+                                    Net @mem.TotalRealizedUnitsPnl.ToString("+0.00;-0.00;0.00")u
+                                    (@mem.OverallRoiPercent.ToString("+0.0;-0.0;0.0")% ROI across @mem.TotalUnitsWagered.ToString("0.0")u wagered).
+                                </span>
+                            }
+                            else
+                            {
+                                <span>No settled historical tickets in the last @mem.WindowDays days yet.</span>
+                            }
+                            @if (mem.HasSignificantFeatureDrift && !string.IsNullOrWhiteSpace(mem.DriftSummary))
+                            {
+                                <div style="color: #f59e0b; margin-top: 0.25rem;">Feature Drift Alert: @mem.DriftSummary</div>
+                            }
+                            @if (mem.ActiveColdPockets.Any())
+                            {
+                                <div style="color: #94a3b8; margin-top: 0.25rem;">Active Cold Pockets: @string.Join(" · ", mem.ActiveColdPockets)</div>
+                            }
+                        </div>
+                    </div>
+                }
             </div>
         </section>
 

@@ -38,6 +38,7 @@ public class AiAdvisorService : IAiAdvisorService
     private readonly IDeepMatchResearchService? _deepMatchResearchService;
     private readonly IAiLlmRouter? _llmRouter;
     private readonly ILiveInPlayResearchEngine _liveInPlayResearchEngine;
+    private readonly ITipsterEpisodicMemoryService? _episodicMemoryService;
 
     public AiAdvisorService(
         ApplicationDbContext dbContext,
@@ -51,7 +52,8 @@ public class AiAdvisorService : IAiAdvisorService
         IAiSecurityGuardrailService? securityGuardrailService = null,
         IDeepMatchResearchService? deepMatchResearchService = null,
         IAiLlmRouter? llmRouter = null,
-        ILiveInPlayResearchEngine? liveInPlayResearchEngine = null)
+        ILiveInPlayResearchEngine? liveInPlayResearchEngine = null,
+        ITipsterEpisodicMemoryService? episodicMemoryService = null)
     {
         _dbContext = dbContext;
         _logger = logger;
@@ -65,6 +67,7 @@ public class AiAdvisorService : IAiAdvisorService
         _deepMatchResearchService = deepMatchResearchService;
         _llmRouter = llmRouter;
         _liveInPlayResearchEngine = liveInPlayResearchEngine ?? new LiveInPlayResearchEngine();
+        _episodicMemoryService = episodicMemoryService;
     }
 
     public async IAsyncEnumerable<AiChatStreamChunk> StreamAdviceAsync(
@@ -505,7 +508,20 @@ public class AiAdvisorService : IAiAdvisorService
             string.Equals(_chatClient.Provider, AiLlmSettingsResolver.OpenAiProvider, StringComparison.Ordinal) &&
             normalizedRequest.Intent is AiChatIntent.RecommendPicks or AiChatIntent.MixedMarketRecommendation;
         var systemPrompt = BuildChatSystemPrompt(useWebSearch);
-        var userPayload = BuildChatPayload(normalizedPrompt, selection, normalizedRequest);
+        TipsterEpisodicMemoryDto? episodicMemory = null;
+        if (_episodicMemoryService is not null)
+        {
+            try
+            {
+                episodicMemory = await _episodicMemoryService.BuildEpisodicMemoryAsync(30, ct);
+            }
+            catch (Exception memEx)
+            {
+                _logger.LogDebug(memEx, "Unable to load episodic self-awareness memory for AI Chat.");
+            }
+        }
+
+        var userPayload = BuildChatPayload(normalizedPrompt, selection, normalizedRequest, episodicMemory);
         var rawResponse = await CompleteChatAsync(
             systemPrompt,
             userPayload,
@@ -3410,6 +3426,8 @@ public class AiAdvisorService : IAiAdvisorService
             - When footballInsight supports a lower-confidence candidate (strong form, venue, or head-to-head), you may promote it over a weaker-research high-confidence pick.
             - When modelSignals.statistical is null or thinHistory is true: note limited historical sample for that fixture.
             - When modelSignals.machineLearning is absent: do not mention machine learning.
+            - If a candidate has recommendPublish: false or riskLevel: "high" or coldPocketWarning: true, never label it BANKER and either omit it or explain the risk warning clearly.
+            - When selfAwareness.hasSignificantFeatureDrift is true or a candidate matches selfAwareness.activeColdPockets, recommend disciplined stakes and highlight the regime warning.
 
             PICKING RULES:
             - You choose the recommendations. The payload is today's published card (capped), not a pre-selected answer.
@@ -3519,8 +3537,10 @@ public class AiAdvisorService : IAiAdvisorService
     private static string BuildChatPayload(
         string userPrompt,
         AiChatContextBuilder.AiChatContextSelection selection,
-        AiChatNormalizedRequest normalizedRequest)
+        AiChatNormalizedRequest normalizedRequest,
+        TipsterEpisodicMemoryDto? episodicMemory = null)
     {
+        var coldPocketTags = episodicMemory?.ActiveColdPockets ?? [];
         var payload = new
         {
             question = userPrompt,
@@ -3530,6 +3550,15 @@ public class AiAdvisorService : IAiAdvisorService
             dateScope = selection.DateScopeLabel,
             interpretationNotes = normalizedRequest.InterpretationNotes,
             shortfallWarnings = selection.ShortfallWarnings,
+            selfAwareness = episodicMemory is null
+                ? null
+                : new
+                {
+                    hasSignificantFeatureDrift = episodicMemory.HasSignificantFeatureDrift,
+                    driftSummary = episodicMemory.DriftSummary,
+                    activeColdPockets = episodicMemory.ActiveColdPockets,
+                    topFailureTags = episodicMemory.TopFailureTags
+                },
             requestedMarkets = selection.RequestedMarketSlices.Select(slice => new
             {
                 market = slice.DisplayName,
@@ -3566,6 +3595,12 @@ public class AiAdvisorService : IAiAdvisorService
                 candidate.ThresholdSource,
                 candidate.CalibratorUsed,
                 candidate.WasPublished,
+                candidate.RiskLevel,
+                candidate.RecommendPublish,
+                candidate.RiskReason,
+                coldPocketWarning = coldPocketTags.Any(tag =>
+                    !string.IsNullOrWhiteSpace(candidate.League) &&
+                    tag.Contains(candidate.League, StringComparison.OrdinalIgnoreCase)),
                 footballSupportScore = candidate.FootballSupportScore,
                 modelSignals = SignalBreakdownParser.ToPayloadObject(candidate.SignalBreakdown),
                 signalAgreement = SignalBreakdownParser.ToAgreementPayloadObject(candidate.SignalBreakdown),

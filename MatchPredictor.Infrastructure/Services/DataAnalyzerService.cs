@@ -16,6 +16,7 @@ public class DataAnalyzerService : IDataAnalyzerService
     private readonly IStatisticalSignalProvider? _statisticalSignalProvider;
     private readonly IEnsembleWeightProvider? _ensembleWeightProvider;
     private readonly IMarketPredictionModelService? _marketPredictionModelService;
+    private readonly IBookmakerShrinkageTuningService? _bookmakerShrinkageTuningService;
     private readonly EnsembleWeights _ensembleWeights;
     private readonly PredictionSettings _settings;
 
@@ -27,7 +28,8 @@ public class DataAnalyzerService : IDataAnalyzerService
         IOptions<PredictionSettings> options,
         IStatisticalSignalProvider? statisticalSignalProvider = null,
         IEnsembleWeightProvider? ensembleWeightProvider = null,
-        IMarketPredictionModelService? marketPredictionModelService = null)
+        IMarketPredictionModelService? marketPredictionModelService = null,
+        IBookmakerShrinkageTuningService? bookmakerShrinkageTuningService = null)
     {
         _probabilityCalculator = probabilityCalculator;
         _calibrationService = calibrationService;
@@ -36,6 +38,7 @@ public class DataAnalyzerService : IDataAnalyzerService
         _statisticalSignalProvider = statisticalSignalProvider;
         _ensembleWeightProvider = ensembleWeightProvider;
         _marketPredictionModelService = marketPredictionModelService;
+        _bookmakerShrinkageTuningService = bookmakerShrinkageTuningService;
         _settings = options.Value;
         // Signals: de-vigged bookmaker odds ("Bookmaker"), the sports-ai.dev feed as shaped
         // by ProbabilityCalculator ("Market"), and the Dixon-Coles + Elo statistical core
@@ -861,12 +864,61 @@ public class DataAnalyzerService : IDataAnalyzerService
             .Cast<PredictionCandidate>()
             .ToList();
 
+        var shrinkageInfoByCandidate = new Dictionary<PredictionCandidate, double>();
+        if (_bookmakerShrinkageTuningService is not null && bookmakerSignal is not null)
+        {
+            foreach (var candidate in realizedCandidates)
+            {
+                if (candidate.Market is PredictionMarket.DoubleChance or PredictionMarket.Over15Goals)
+                {
+                    continue;
+                }
+
+                var bkProb = GetMarketProbability(bookmakerSignal, candidate.Market);
+                if (bkProb.HasValue && IsBttsNoOutcome(candidate.PredictedOutcome))
+                {
+                    bkProb = Math.Clamp(1.0 - bkProb.Value, 0.0, 1.0);
+                }
+
+                var preShrinkage = candidate.CalibratedProbability;
+                var shrunk = _bookmakerShrinkageTuningService.ApplyShrinkage(
+                    candidate.Market,
+                    preShrinkage,
+                    bkProb,
+                    hasSignificantDrift: false,
+                    out var shrinkageApplied);
+
+                if (shrinkageApplied)
+                {
+                    shrinkageInfoByCandidate[candidate] = preShrinkage;
+                    candidate.CalibratedProbability = shrunk;
+                }
+            }
+
+            SynchronizeBinaryComplementAfterShrinkage(
+                realizedCandidates.FirstOrDefault(c => c.Market == PredictionMarket.Over25Goals),
+                realizedCandidates.FirstOrDefault(c => c.Market == PredictionMarket.Under25Goals),
+                shrinkageInfoByCandidate);
+            SynchronizeBinaryComplementAfterShrinkage(
+                realizedCandidates.FirstOrDefault(c => c.Market == PredictionMarket.BothTeamsScore && !IsBttsNoOutcome(c.PredictedOutcome)),
+                realizedCandidates.FirstOrDefault(c => c.Market == PredictionMarket.BothTeamsScore && IsBttsNoOutcome(c.PredictedOutcome)),
+                shrinkageInfoByCandidate);
+        }
+
         NormalizeSimplexProbabilities(realizedCandidates);
 
         foreach (var candidate in realizedCandidates)
         {
+            var hasPreShrinkage = shrinkageInfoByCandidate.TryGetValue(candidate, out var preShrinkageProb);
             candidate.FeatureContributionsJson = BuildFeatureContributionSummary(
-                match, probabilities, marketProbabilities, statisticalSignal, bookmakerSignal, candidate.Market);
+                match,
+                probabilities,
+                marketProbabilities,
+                statisticalSignal,
+                bookmakerSignal,
+                candidate.Market,
+                hasPreShrinkage,
+                hasPreShrinkage ? preShrinkageProb : null);
 
             var challengerMl = _marketPredictionModelService?.TryPredictChallenger(
                 match,
@@ -887,6 +939,28 @@ public class DataAnalyzerService : IDataAnalyzerService
         }
 
         return realizedCandidates;
+    }
+
+    private static void SynchronizeBinaryComplementAfterShrinkage(
+        PredictionCandidate? primary,
+        PredictionCandidate? complement,
+        IReadOnlyDictionary<PredictionCandidate, double> shrunkCandidates)
+    {
+        if (primary is null || complement is null)
+        {
+            return;
+        }
+
+        var primaryShrunk = shrunkCandidates.ContainsKey(primary);
+        var complementShrunk = shrunkCandidates.ContainsKey(complement);
+        if (primaryShrunk && !complementShrunk)
+        {
+            complement.CalibratedProbability = Math.Clamp(1.0 - primary.CalibratedProbability, 0.0, 1.0);
+        }
+        else if (complementShrunk && !primaryShrunk)
+        {
+            primary.CalibratedProbability = Math.Clamp(1.0 - complement.CalibratedProbability, 0.0, 1.0);
+        }
     }
 
     internal static void NormalizeSimplexProbabilities(List<PredictionCandidate> candidates)
@@ -1107,7 +1181,9 @@ public class DataAnalyzerService : IDataAnalyzerService
         MatchProbabilities calculatorSignal,
         MatchProbabilities? statisticalSignal,
         PartialMatchProbabilities? bookmakerSignal,
-        PredictionMarket market)
+        PredictionMarket market,
+        bool shrinkageApplied = false,
+        double? preShrinkageProbability = null)
     {
         var oneX2Available = match.TryGetNormalizedOneX2(out var oneX2);
         var over25Available = match.TryGetNormalizedOver25Pair(out var over25Pair);
@@ -1181,6 +1257,8 @@ public class DataAnalyzerService : IDataAnalyzerService
             ["bookmakerSignalApplied"] = bookmakerSignal is not null,
             ["mlSignal"] = mlSignal,
             ["mlSignalApplied"] = mlSignal is not null,
+            ["shrinkageApplied"] = shrinkageApplied,
+            ["preShrinkageProbability"] = preShrinkageProbability,
             ["explicitBttsMarket"] = match.TryGetNormalizedBttsPair(out _) || bookmakerSignal?.Btts is > 0,
             ["explicitDrawMarket"] = match.TryGetNormalizedOneX2(out _) || bookmakerSignal?.Draw is > 0,
             ["explicitTotalsMarket"] = match.TryGetNormalizedOver25Pair(out _) || (bookmakerSignal?.Over25 is > 0 || bookmakerSignal?.Under25 is > 0) || (statisticalSignal?.Over25 is > 0)

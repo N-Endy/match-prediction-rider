@@ -23,6 +23,8 @@ public sealed class BetslipGenerationService : IBetslipGenerationService
     public const int SgmSlipNumber = 20;
     public const string SgmTierLabel = "Bet Builder (SGM)";
     private const double SuppressedCategoryRankingPenalty = 15d;
+    private const double HighRiskRankingPenalty = 20d;
+    private const double MediumRiskRankingPenalty = 5d;
 
     private static readonly string[] MainCategories =
     [
@@ -87,6 +89,7 @@ public sealed class BetslipGenerationService : IBetslipGenerationService
             var kickoffCutoff = nowUtc.AddMinutes(settings.MinMinutesBeforeKickoff);
             var predictions = await LoadTodayPredictionsAsync(today, kickoffCutoff);
             var suppressedCategories = await LoadSuppressedCategoriesAsync(predictions.Count);
+            var coldPockets = await LoadColdPocketsAsync(predictions.Count);
 
             _logger.LogInformation(
                 "Betslip generation started for {Date} ({DayKind}/{RunLabel}): {PredictionCount} published predictions past kickoff cutoff ({CutoffMinutes} min).",
@@ -110,6 +113,8 @@ public sealed class BetslipGenerationService : IBetslipGenerationService
             var universe = await BuildLiveQuotedUniverseAsync(predictions, sourceFixtures);
             var (ranked, aiPassedCount) = await ScreenLiveQuotedUniverseAsync(universe);
             ranked = ApplySuppressedCategoryRankingPenalty(ranked, suppressedCategories);
+            ranked = ApplyColdPocketRankingPenalty(ranked, coldPockets);
+            ranked = ApplyRiskAuditGuardrails(ranked);
             var mainPool = CollapseOnePerFixture(
                 ranked.Where(p => MainCategories.Contains(p.Candidate.PredictionCategory)).ToList());
             var drawPool = ranked
@@ -434,6 +439,109 @@ public sealed class BetslipGenerationService : IBetslipGenerationService
                         Math.Max(0d, current - SuppressedCategoryRankingPenalty))
                 };
             })
+            .OrderByDescending(p => p.Candidate.ResearchScore ?? (double)p.Candidate.Confidence)
+            .ThenBy(p => p.Prediction.Id)
+            .ToList();
+    }
+
+    private async Task<IReadOnlyDictionary<(string Category, string League), ColdPocketSuppressionProfile>> LoadColdPocketsAsync(
+        int predictionCount)
+    {
+        if (predictionCount == 0)
+        {
+            return new Dictionary<(string Category, string League), ColdPocketSuppressionProfile>();
+        }
+
+        var coldPockets = await PublishedMarketSuppressor.EvaluateColdPocketsAsync(_dbContext);
+        foreach (var entry in coldPockets.Values)
+        {
+            _logger.LogInformation(
+                "Betslip cold-pocket down-ranking active for {Market} in {League}: {Reason}.",
+                entry.Market,
+                entry.League,
+                entry.Reason);
+        }
+
+        return coldPockets;
+    }
+
+    private static List<LiveQuotedCandidate> ApplyColdPocketRankingPenalty(
+        List<LiveQuotedCandidate> ranked,
+        IReadOnlyDictionary<(string Category, string League), ColdPocketSuppressionProfile> coldPockets)
+    {
+        if (ranked.Count == 0 || coldPockets.Count == 0)
+        {
+            return ranked;
+        }
+
+        return ranked
+            .Select(item =>
+            {
+                var leagueKey = (item.Prediction.League ?? string.Empty).Trim().ToLowerInvariant();
+                if (!coldPockets.TryGetValue((item.Candidate.PredictionCategory, leagueKey), out var pocket) ||
+                    pocket.BetslipPenalty <= 0)
+                {
+                    return item;
+                }
+
+                var current = item.Candidate.ResearchScore ?? (double)item.Candidate.Confidence * 100d;
+                return item with
+                {
+                    Candidate = WithResearchScore(
+                        item.Candidate,
+                        Math.Max(0d, current - pocket.BetslipPenalty))
+                };
+            })
+            .OrderByDescending(p => p.Candidate.ResearchScore ?? (double)p.Candidate.Confidence)
+            .ThenBy(p => p.Prediction.Id)
+            .ToList();
+    }
+
+    private List<LiveQuotedCandidate> ApplyRiskAuditGuardrails(List<LiveQuotedCandidate> ranked)
+    {
+        if (ranked.Count == 0)
+        {
+            return ranked;
+        }
+
+        var excludedCount = 0;
+        var filtered = new List<LiveQuotedCandidate>(ranked.Count);
+        foreach (var item in ranked)
+        {
+            if (item.Prediction.RecommendPublish == false)
+            {
+                excludedCount++;
+                continue;
+            }
+
+            var penalty = item.Prediction.RiskLevel?.ToLowerInvariant() switch
+            {
+                "high" => HighRiskRankingPenalty,
+                "medium" => MediumRiskRankingPenalty,
+                _ => 0d
+            };
+
+            if (penalty <= 0d)
+            {
+                filtered.Add(item);
+                continue;
+            }
+
+            var current = item.Candidate.ResearchScore ?? (double)item.Candidate.Confidence * 100d;
+            filtered.Add(item with
+            {
+                Candidate = WithResearchScore(item.Candidate, Math.Max(0d, current - penalty))
+            });
+        }
+
+        if (excludedCount > 0)
+        {
+            _logger.LogInformation(
+                "Risk auditor excluded {ExcludedCount} pick(s) with RecommendPublish=false from automated betslip composition.",
+                excludedCount);
+        }
+
+        return filtered
             .OrderByDescending(p => p.Candidate.ResearchScore ?? (double)p.Candidate.Confidence)
             .ThenBy(p => p.Prediction.Id)
             .ToList();

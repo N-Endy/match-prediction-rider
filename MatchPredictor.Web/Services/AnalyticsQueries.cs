@@ -1,6 +1,9 @@
+using MatchPredictor.Domain.Interfaces;
 using MatchPredictor.Domain.Models;
 using MatchPredictor.Infrastructure.Persistence;
+using MatchPredictor.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace MatchPredictor.Web.Services;
 
@@ -17,10 +20,14 @@ public sealed class AnalyticsDataSnapshot
         = new Dictionary<PredictionMarket, IsotonicCalibrationProfile>();
     public IReadOnlyList<HistoricalBacktestSummary> BacktestTrend { get; init; } = [];
     public IReadOnlyList<MarketMlModelProfile> MarketMlProfiles { get; init; } = [];
+    public IReadOnlyList<DisagreementShrinkageProfile> ShrinkageProfiles { get; init; } = [];
     public IReadOnlyList<PromotionHistory> RecentPromotionHistory { get; init; } = [];
     public ScrapingLog? LatestExcelFeedLog { get; init; }
     public ScrapingLog? LatestBetslipMatchRateLog { get; init; }
     public ScrapingLog? LatestSettlementMatchRateLog { get; init; }
+    public FeatureDriftSnapshot? LatestFeatureDrift { get; init; }
+    public SelfAwarenessSummaryDto? SelfAwarenessSummary { get; init; }
+    public TipsterEpisodicMemoryDto? TipsterMemory { get; init; }
 }
 
 public interface IAnalyticsQueries
@@ -34,10 +41,17 @@ public interface IAnalyticsQueries
 public sealed class AnalyticsQueries : IAnalyticsQueries
 {
     private readonly ApplicationDbContext _dbContext;
+    private readonly IErrorAttributionService? _errorAttributionService;
+    private readonly ITipsterEpisodicMemoryService? _tipsterEpisodicMemoryService;
 
-    public AnalyticsQueries(ApplicationDbContext dbContext)
+    public AnalyticsQueries(
+        ApplicationDbContext dbContext,
+        IErrorAttributionService? errorAttributionService = null,
+        ITipsterEpisodicMemoryService? tipsterEpisodicMemoryService = null)
     {
         _dbContext = dbContext;
+        _errorAttributionService = errorAttributionService;
+        _tipsterEpisodicMemoryService = tipsterEpisodicMemoryService;
     }
 
     public async Task<AnalyticsDataSnapshot> GetSnapshotAsync(
@@ -89,6 +103,11 @@ public sealed class AnalyticsQueries : IAnalyticsQueries
             .OrderBy(profile => profile.Market)
             .ToListAsync(cancellationToken);
 
+        var shrinkageProfiles = await _dbContext.DisagreementShrinkageProfiles
+            .AsNoTracking()
+            .OrderBy(profile => profile.Market)
+            .ToListAsync(cancellationToken);
+
         var recentPromotionHistory = await _dbContext.PromotionHistories
             .AsNoTracking()
             .Where(history => history.EffectiveAt >= promotionCutoffUtc)
@@ -113,6 +132,19 @@ public sealed class AnalyticsQueries : IAnalyticsQueries
             .OrderByDescending(log => log.Timestamp)
             .FirstOrDefaultAsync(cancellationToken);
 
+        var latestFeatureDrift = await _dbContext.FeatureDriftSnapshots
+            .AsNoTracking()
+            .OrderByDescending(snapshot => snapshot.GeneratedAtUtc)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        var attributionService = _errorAttributionService ??
+            new ErrorAttributionService(_dbContext, NullLogger<ErrorAttributionService>.Instance);
+        var selfAwarenessSummary = await attributionService.GetSelfAwarenessSummaryAsync(30, cancellationToken);
+
+        var memoryService = _tipsterEpisodicMemoryService ??
+            new TipsterEpisodicMemoryService(_dbContext, NullLogger<TipsterEpisodicMemoryService>.Instance);
+        var tipsterMemory = await memoryService.BuildEpisodicMemoryAsync(30, cancellationToken);
+
         return new AnalyticsDataSnapshot
         {
             Predictions = predictions,
@@ -123,10 +155,14 @@ public sealed class AnalyticsQueries : IAnalyticsQueries
             IsotonicProfiles = isotonicProfiles,
             BacktestTrend = backtestTrend,
             MarketMlProfiles = marketMlProfiles,
+            ShrinkageProfiles = shrinkageProfiles,
             RecentPromotionHistory = recentPromotionHistory,
             LatestExcelFeedLog = latestExcelFeedLog,
             LatestBetslipMatchRateLog = latestBetslipMatchRateLog,
-            LatestSettlementMatchRateLog = latestSettlementMatchRateLog
+            LatestSettlementMatchRateLog = latestSettlementMatchRateLog,
+            LatestFeatureDrift = latestFeatureDrift,
+            SelfAwarenessSummary = selfAwarenessSummary,
+            TipsterMemory = tipsterMemory
         };
     }
 }

@@ -260,6 +260,80 @@ public class ThresholdTuningServiceTests
         Assert.True(decision.Threshold < 0.50);
     }
 
+    [Fact]
+    public async Task RebuildProfilesAsync_PersistsLeagueThresholdAdjustmentsAcrossScopes()
+    {
+        var dbName = Guid.NewGuid().ToString("N");
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseInMemoryDatabase(dbName)
+            .Options;
+
+        await using (var writeContext = new ApplicationDbContext(options))
+        {
+            var now = DateTime.UtcNow;
+            SeedForecasts(
+                writeContext,
+                now,
+                PredictionMarket.Draw,
+                35,
+                0.50,
+                false,
+                "PersistedOverconfident");
+            await writeContext.SaveChangesAsync();
+
+            var writerService = new ThresholdTuningService(
+                writeContext,
+                Options.Create(new PredictionSettings { DrawStrongThreshold = 0.45 }));
+
+            await writerService.RebuildProfilesAsync();
+        }
+
+        await using var readContext = new ApplicationDbContext(options);
+        var persisted = await readContext.LeagueThresholdProfiles
+            .SingleAsync(p => p.Market == PredictionMarket.Draw && p.League == "league");
+
+        var freshScopeService = new ThresholdTuningService(
+            readContext,
+            Options.Create(new PredictionSettings { DrawStrongThreshold = 0.45 }));
+
+        var decision = freshScopeService.GetThresholdDecision(PredictionMarket.Draw, 0.45, "League");
+
+        Assert.True(persisted.ThresholdAdjustment > 0);
+        Assert.Equal("Configured+League", decision.ThresholdSource);
+        Assert.Equal(0.45 + persisted.ThresholdAdjustment, decision.Threshold, 3);
+    }
+
+    [Fact]
+    public async Task GetThresholdDecision_AddsColdPocketBoost_ForSuppressedMarketLeagueOnly()
+    {
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString("N"))
+            .Options;
+
+        await using var context = new ApplicationDbContext(options);
+        context.ColdPocketSuppressionProfiles.Add(new ColdPocketSuppressionProfile
+        {
+            Market = PredictionMarket.Over25Goals,
+            League = "serie a",
+            IsSuppressed = true,
+            ThresholdBoost = 0.04,
+            BetslipPenalty = 15.0,
+            TriggeredAtUtc = DateTime.UtcNow.AddDays(-1),
+            CooldownUntilUtc = DateTime.UtcNow.AddDays(6)
+        });
+        await context.SaveChangesAsync();
+
+        var service = CreateService(context);
+
+        var coldDecision = service.GetThresholdDecision(PredictionMarket.Over25Goals, 0.58, "Serie A");
+        var healthyDecision = service.GetThresholdDecision(PredictionMarket.Over25Goals, 0.58, "Premier League");
+
+        Assert.Equal("Configured+ColdPocket", coldDecision.ThresholdSource);
+        Assert.Equal(0.62, coldDecision.Threshold, 3);
+        Assert.Equal("Configured", healthyDecision.ThresholdSource);
+        Assert.Equal(0.58, healthyDecision.Threshold, 3);
+    }
+
     private static ThresholdTuningService CreateService(ApplicationDbContext context)
     {
         return new ThresholdTuningService(

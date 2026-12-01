@@ -252,7 +252,12 @@ public partial class AnalyzerService
                 IsCurrentRevision = true,
                 ActualOutcome = currentRecord?.ActualOutcome,
                 ActualScore = currentRecord?.ActualScore,
-                IsLive = currentRecord?.IsLive ?? false
+                IsLive = currentRecord?.IsLive ?? false,
+                RiskLevel = candidate.RiskLevel,
+                RecommendPublish = candidate.RecommendPublish,
+                RiskFlagsJson = candidate.RiskFlagsJson,
+                RiskReason = candidate.RiskReason,
+                AuditedAtUtc = candidate.RiskLevel is not null ? nowUtc : null
             };
 
             createdPredictions.Add(prediction);

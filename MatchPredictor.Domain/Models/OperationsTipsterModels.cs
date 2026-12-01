@@ -61,6 +61,7 @@ public sealed class OperationsDossierDto
     public string EngineBadgeColor { get; set; } = "#10b981";
     public decimal TotalDailyRiskBudgetPercent { get; set; } = 5.0m;
     public List<OperationsPillarTicketDto> Tickets { get; set; } = [];
+    public TipsterEpisodicMemoryDto? EpisodicMemory { get; set; }
 }
 
 public sealed class AutonomousSlateLlmResponse

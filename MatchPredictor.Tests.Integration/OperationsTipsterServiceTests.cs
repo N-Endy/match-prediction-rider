@@ -309,4 +309,80 @@ public class OperationsTipsterServiceTests
         Assert.Contains(compounder.Legs, l => l.Market == "Double Chance" && l.Prediction == "1X");
         Assert.Contains(compounder.Legs, l => l.Market == "Over 1.5" && l.Prediction == "Over 1.5");
     }
+
+    [Fact]
+    public async Task GetOperationsDossierAsync_ExcludesPredictionsFlaggedDoNotPublishByRiskAuditor()
+    {
+        await using var db = CreateInMemoryDb();
+        var bookingService = new StubSportyBetBookingService();
+        var service = new OperationsTipsterService(db, bookingService, NullLogger<OperationsTipsterService>.Instance);
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+
+        db.Predictions.Add(new Prediction
+        {
+            Id = 401,
+            FixtureKey = "fx-blocked-risk",
+            HomeTeam = "Risky FC",
+            AwayTeam = "Trap United",
+            League = "Premier League",
+            MatchLocalDate = today,
+            MatchDateTime = DateTime.UtcNow.AddHours(3),
+            Date = today.ToString("yyyy-MM-dd"),
+            Time = "17:00",
+            PredictionCategory = "BothTeamsScore",
+            PredictedOutcome = "BTTS",
+            ConfidenceScore = 0.85m,
+            IsCurrentRevision = true,
+            WasPublished = true,
+            RiskLevel = "high",
+            RecommendPublish = false,
+            RiskReason = "High disagreement near threshold"
+        });
+        db.PredictionOddsSnapshots.Add(new PredictionOddsSnapshot
+        {
+            PredictionId = 401,
+            SourceName = "SportyBet",
+            Market = "BTTS",
+            Outcome = "Yes",
+            DecimalOdds = 1.65,
+            CapturedAtUtc = DateTime.UtcNow
+        });
+
+        db.Predictions.Add(new Prediction
+        {
+            Id = 402,
+            FixtureKey = "fx-safe-pick",
+            HomeTeam = "Safe FC",
+            AwayTeam = "Solid Town",
+            League = "Premier League",
+            MatchLocalDate = today,
+            MatchDateTime = DateTime.UtcNow.AddHours(3),
+            Date = today.ToString("yyyy-MM-dd"),
+            Time = "17:00",
+            PredictionCategory = "Over1.5Goals",
+            PredictedOutcome = "Over 1.5",
+            ConfidenceScore = 0.78m,
+            IsCurrentRevision = true,
+            WasPublished = true,
+            RiskLevel = "low",
+            RecommendPublish = true
+        });
+        db.PredictionOddsSnapshots.Add(new PredictionOddsSnapshot
+        {
+            PredictionId = 402,
+            SourceName = "SportyBet",
+            Market = "Over/Under",
+            Outcome = "Over 1.5",
+            DecimalOdds = 1.55,
+            CapturedAtUtc = DateTime.UtcNow
+        });
+
+        await db.SaveChangesAsync();
+
+        var dossier = await service.GetOperationsDossierAsync(today);
+        var allLegs = dossier.Tickets.SelectMany(t => t.Legs).ToList();
+
+        Assert.DoesNotContain(allLegs, l => l.PredictionId == 401);
+        Assert.Contains(allLegs, l => l.PredictionId == 402);
+    }
 }

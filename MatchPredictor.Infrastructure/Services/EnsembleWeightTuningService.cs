@@ -6,6 +6,7 @@ using MatchPredictor.Infrastructure.Statistics;
 using MatchPredictor.Infrastructure.Utils;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace MatchPredictor.Infrastructure.Services;
 
@@ -13,11 +14,11 @@ namespace MatchPredictor.Infrastructure.Services;
 /// Learns per-market ensemble stacking weights from settled forecast observations.
 ///
 /// Each settled observation's FeatureContributionsJson records the per-signal probabilities
-/// (bookmaker, calculator/feed, Dixon-Coles statistical core) that fed its blend. This service
-/// replays those signals through the same logit blender over a deterministic weight grid,
-/// selects the training-window winner by recency-weighted log-loss, and promotes it only when
-/// it beats the incumbent weights' Brier score on a chronological holdout split. Unpromoted
-/// markets keep the configured defaults, so sparse data degrades gracefully.
+/// (bookmaker, calculator/feed, Dixon-Coles statistical core, and optional LightGBM ML signal)
+/// that fed its blend. This service replays those signals through the same logit blender over
+/// a deterministic weight grid, selects the training-window winner by recency-weighted log-loss,
+/// and promotes it only when it beats the incumbent weights' Brier score on a chronological
+/// holdout split. Unpromoted markets keep the configured defaults, so sparse data degrades gracefully.
 /// </summary>
 public class EnsembleWeightTuningService : IEnsembleWeightTuningService
 {
@@ -25,6 +26,7 @@ public class EnsembleWeightTuningService : IEnsembleWeightTuningService
     private const double RecencyHalfLifeDays = 30.0;
     private const int MinimumTrainingSampleCount = 120;
     private const int MinimumHoldoutSampleCount = 40;
+    private const int MinimumMlTrainingSampleCount = 120;
     private const double MinimumBrierImprovement = 0.0015;
 
     private static readonly double[] WeightGrid = [0.0, 0.3, 0.6, 0.9, 1.2, 1.5, 1.8];
@@ -41,12 +43,17 @@ public class EnsembleWeightTuningService : IEnsembleWeightTuningService
 
     private readonly ApplicationDbContext _dbContext;
     private readonly ILogger<EnsembleWeightTuningService> _logger;
+    private readonly bool _retireCalculatorWhenMlPromoted;
     private Dictionary<PredictionMarket, EnsembleWeightProfile>? _profiles;
 
-    public EnsembleWeightTuningService(ApplicationDbContext dbContext, ILogger<EnsembleWeightTuningService> logger)
+    public EnsembleWeightTuningService(
+        ApplicationDbContext dbContext,
+        ILogger<EnsembleWeightTuningService> logger,
+        IOptions<PredictionSettings>? predictionOptions = null)
     {
         _dbContext = dbContext;
         _logger = logger;
+        _retireCalculatorWhenMlPromoted = predictionOptions?.Value.RetireProbabilityCalculatorWhenMlPromoted ?? true;
     }
 
     private Dictionary<PredictionMarket, EnsembleWeightProfile> Profiles =>
@@ -67,7 +74,8 @@ public class EnsembleWeightTuningService : IEnsembleWeightTuningService
         {
             Bookmaker = profile.BookmakerWeight,
             Market = profile.CalculatorWeight,
-            DixonColes = profile.DixonColesWeight
+            DixonColes = profile.DixonColesWeight,
+            Ml = profile.MlWeight
         };
     }
 
@@ -139,6 +147,7 @@ public class EnsembleWeightTuningService : IEnsembleWeightTuningService
                 BookmakerWeight = candidate.Bookmaker,
                 CalculatorWeight = candidate.Market,
                 DixonColesWeight = candidate.DixonColes,
+                MlWeight = candidate.Ml,
                 SampleCount = training.Count,
                 HoldoutCount = holdout.Count,
                 BaselineHoldoutBrier = incumbentHoldoutBrier,
@@ -147,11 +156,12 @@ public class EnsembleWeightTuningService : IEnsembleWeightTuningService
             });
 
             _logger.LogInformation(
-                "Promoted ensemble weights for {Market}: bookmaker={Bookmaker:F2} calculator={Calculator:F2} dixonColes={DixonColes:F2} (holdout Brier {Candidate:F4} vs {Incumbent:F4}).",
+                "Promoted ensemble weights for {Market}: bookmaker={Bookmaker:F2} calculator={Calculator:F2} dixonColes={DixonColes:F2} ml={Ml:F2} (holdout Brier {Candidate:F4} vs {Incumbent:F4}).",
                 market,
                 candidate.Bookmaker,
                 candidate.Market,
                 candidate.DixonColes,
+                candidate.Ml,
                 candidateHoldoutBrier,
                 incumbentHoldoutBrier);
         }
@@ -167,6 +177,7 @@ public class EnsembleWeightTuningService : IEnsembleWeightTuningService
                 BookmakerWeight = profile.BookmakerWeight,
                 CalculatorWeight = profile.CalculatorWeight,
                 DixonColesWeight = profile.DixonColesWeight,
+                MlWeight = profile.MlWeight,
                 SampleCount = profile.SampleCount,
                 HoldoutCount = profile.HoldoutCount,
                 BaselineHoldoutBrier = profile.BaselineHoldoutBrier,
@@ -195,10 +206,12 @@ public class EnsembleWeightTuningService : IEnsembleWeightTuningService
             .ToDictionary(group => group.Key, group => group.First());
     }
 
-    private static EnsembleWeights? SelectBestWeights(IReadOnlyList<SignalSample> training)
+    private EnsembleWeights? SelectBestWeights(IReadOnlyList<SignalSample> training)
     {
         EnsembleWeights? best = null;
         var bestLogLoss = double.MaxValue;
+        var tuneMl = training.Count(sample => sample.Ml.HasValue) >= MinimumMlTrainingSampleCount;
+        var mlGrid = tuneMl ? WeightGrid : new[] { EnsembleWeights.ProductionDefault.Ml };
 
         foreach (var bookmakerWeight in WeightGrid)
         {
@@ -206,25 +219,29 @@ public class EnsembleWeightTuningService : IEnsembleWeightTuningService
             {
                 foreach (var dixonColesWeight in WeightGrid)
                 {
-                    if (bookmakerWeight + calculatorWeight + dixonColesWeight <= 0)
+                    foreach (var mlWeight in mlGrid)
                     {
-                        continue;
-                    }
+                        if (bookmakerWeight + calculatorWeight + dixonColesWeight + (tuneMl ? mlWeight : 0.0) <= 0)
+                        {
+                            continue;
+                        }
 
-                    var weights = new EnsembleWeights
-                    {
-                        Bookmaker = bookmakerWeight,
-                        Market = calculatorWeight,
-                        Base = 0.0,
-                        DixonColes = dixonColesWeight,
-                        Elo = 0.0
-                    };
+                        var weights = new EnsembleWeights
+                        {
+                            Bookmaker = bookmakerWeight,
+                            Market = calculatorWeight,
+                            Base = 0.0,
+                            DixonColes = dixonColesWeight,
+                            Elo = 0.0,
+                            Ml = mlWeight
+                        };
 
-                    var logLoss = EvaluateLogLoss(training, weights);
-                    if (logLoss < bestLogLoss)
-                    {
-                        bestLogLoss = logLoss;
-                        best = weights;
+                        var logLoss = EvaluateLogLoss(training, weights);
+                        if (logLoss < bestLogLoss)
+                        {
+                            bestLogLoss = logLoss;
+                            best = weights;
+                        }
                     }
                 }
             }
@@ -233,7 +250,7 @@ public class EnsembleWeightTuningService : IEnsembleWeightTuningService
         return best;
     }
 
-    private static double EvaluateLogLoss(IReadOnlyList<SignalSample> samples, EnsembleWeights weights)
+    private double EvaluateLogLoss(IReadOnlyList<SignalSample> samples, EnsembleWeights weights)
     {
         var weightedLoss = 0.0;
         var totalWeight = 0.0;
@@ -250,7 +267,7 @@ public class EnsembleWeightTuningService : IEnsembleWeightTuningService
         return totalWeight > 0 ? weightedLoss / totalWeight : double.MaxValue;
     }
 
-    private static double EvaluateBrier(IReadOnlyList<SignalSample> samples, EnsembleWeights weights)
+    private double EvaluateBrier(IReadOnlyList<SignalSample> samples, EnsembleWeights weights)
     {
         var weightedError = 0.0;
         var totalWeight = 0.0;
@@ -266,12 +283,17 @@ public class EnsembleWeightTuningService : IEnsembleWeightTuningService
         return totalWeight > 0 ? weightedError / totalWeight : double.MaxValue;
     }
 
-    private static double BlendSample(SignalSample sample, EnsembleWeights weights)
+    private double BlendSample(SignalSample sample, EnsembleWeights weights)
     {
+        var calculatorWeight = _retireCalculatorWhenMlPromoted && sample.Ml is > 0
+            ? 0.0
+            : weights.Market;
+
         return EnsembleProbabilityBlender.BlendLogit(
             (sample.Bookmaker, weights.Bookmaker),
-            (sample.Calculator, weights.Market),
-            (sample.DixonColes, weights.DixonColes));
+            (sample.Calculator, calculatorWeight),
+            (sample.DixonColes, weights.DixonColes),
+            (sample.Ml, weights.Ml));
     }
 
     /// <summary>
@@ -288,7 +310,8 @@ public class EnsembleWeightTuningService : IEnsembleWeightTuningService
                 Market = profile.CalculatorWeight,
                 Base = 0.0,
                 DixonColes = profile.DixonColesWeight,
-                Elo = 0.0
+                Elo = 0.0,
+                Ml = profile.MlWeight
             };
         }
 
@@ -307,18 +330,27 @@ public class EnsembleWeightTuningService : IEnsembleWeightTuningService
         {
             using var document = JsonDocument.Parse(forecast.FeatureContributionsJson);
             var root = document.RootElement;
+            var invertBtts = market == PredictionMarket.BothTeamsScore && IsBttsNoOutcome(forecast.PredictedOutcome);
 
-            var calculator = ReadMarketProbability(root, "calculatorSignal", market);
+            var calculator = ReadMarketProbability(root, "calculatorSignal", market, invertBtts);
             if (calculator is null)
             {
                 // Older observations predate per-signal logging; they cannot be replayed.
                 return null;
             }
 
+            double? ml = null;
+            if (root.TryGetProperty("mlSignal", out var mlElement) && mlElement.ValueKind == JsonValueKind.Number)
+            {
+                var rawMl = mlElement.GetDouble();
+                ml = invertBtts ? 1.0 - rawMl : rawMl;
+            }
+
             return new SignalSample(
-                Bookmaker: ReadMarketProbability(root, "bookmakerSignal", market),
+                Bookmaker: ReadMarketProbability(root, "bookmakerSignal", market, invertBtts),
                 Calculator: calculator,
-                DixonColes: ReadMarketProbability(root, "statisticalSignal", market),
+                DixonColes: ReadMarketProbability(root, "statisticalSignal", market, invertBtts),
+                Ml: ml,
                 Outcome: forecast.OutcomeOccurred == true,
                 RecencyWeight: RecencyWeighting.CalculateWeight(
                     forecast.SettledAt ?? forecast.CreatedAt,
@@ -330,7 +362,18 @@ public class EnsembleWeightTuningService : IEnsembleWeightTuningService
         }
     }
 
-    private static double? ReadMarketProbability(JsonElement root, string signalKey, PredictionMarket market)
+    private static bool IsBttsNoOutcome(string? outcome)
+    {
+        if (string.IsNullOrWhiteSpace(outcome))
+        {
+            return false;
+        }
+
+        var normalized = outcome.Trim().ToLowerInvariant();
+        return normalized is "no btts" or "btts no" or "no";
+    }
+
+    private static double? ReadMarketProbability(JsonElement root, string signalKey, PredictionMarket market, bool invertBtts = false)
     {
         if (!root.TryGetProperty(signalKey, out var signal) || signal.ValueKind != JsonValueKind.Object)
         {
@@ -339,7 +382,7 @@ public class EnsembleWeightTuningService : IEnsembleWeightTuningService
 
         var (propertyName, complement) = market switch
         {
-            PredictionMarket.BothTeamsScore => ("btts", false),
+            PredictionMarket.BothTeamsScore => ("btts", invertBtts),
             PredictionMarket.Over25Goals => ("over25", false),
             PredictionMarket.Under25Goals => ("over25", true),
             PredictionMarket.HomeWin => ("homeWin", false),
@@ -363,6 +406,7 @@ public class EnsembleWeightTuningService : IEnsembleWeightTuningService
         double? Bookmaker,
         double? Calculator,
         double? DixonColes,
+        double? Ml,
         bool Outcome,
         double RecencyWeight);
 }

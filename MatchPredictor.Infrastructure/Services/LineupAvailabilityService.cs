@@ -157,6 +157,14 @@ public sealed class LineupAvailabilityService : ILineupAvailabilityService
 
                 contributions["lineupConfirmed"] = true;
                 contributions["lineupAdjusted"] = true;
+                if (!contributions.ContainsKey("preLineupCalibratedProbability") && observation.CalibratedProbability > 0)
+                {
+                    contributions["preLineupCalibratedProbability"] = Math.Round(observation.CalibratedProbability, 6);
+                }
+                if (!contributions.ContainsKey("preLineupCorrectedProbability") && observation.CorrectedProbability > 0)
+                {
+                    contributions["preLineupCorrectedProbability"] = Math.Round(observation.CorrectedProbability, 6);
+                }
                 contributions["homeAttackAdjustment"] = Math.Round(lineup.HomeAttackAdjustment, 4);
                 contributions["homeDefenseAdjustment"] = Math.Round(lineup.HomeDefenseAdjustment, 4);
                 contributions["awayAttackAdjustment"] = Math.Round(lineup.AwayAttackAdjustment, 4);

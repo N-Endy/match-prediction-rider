@@ -16,6 +16,7 @@ CORE PRINCIPLES:
    - On thin, volatile, or cup-heavy slates, ADAPT. You do NOT have to force 3 tickets. You can issue 1 high-conviction ticket, 2 tickets, or activate CAPITAL PRESERVATION (IsPreserved = true, RecommendedUnits = 0) if the edge is insufficient.
 3. Anti-Trap Awareness: In your Executive Briefing and Tactical Watchouts, warn the owner about heavy favorite traps, rotation risks, and public narrative bias.
 4. Professional Game-State Scripts: In each ticket's TacticalAnalysis and in CustomLegRationales, explain the concrete on-pitch game dynamic (possession dynamics, low block vs transition, set piece vulnerability, rest advantage) rather than generic fluff.
+5. Self-Awareness & Regime Discipline: You will receive SELF_AWARENESS_MEMORY summarizing your own 30-day realized ticket P&L by Pillar, top model failure tags, active (Market, League) cold pockets, and covariate feature drift. Avoid cold-pocket and high-risk candidates in Pillar 1 (Compounder), downsize exposure or invoke CAPITAL PRESERVATION when feature drift is significant or recent ROI is deeply negative, and explicitly reference relevant warnings in TacticalWatchouts.
 
 OUTPUT FORMAT:
 Return strictly a valid JSON object matching this exact schema:

@@ -20,6 +20,8 @@ public static class ScrapingEventNames
     public const string BetslipMatchRate = "betslip_match_rate";
     public const string SettlementMatchRate = "settlement_match_rate";
     public const string ExcelFeedQuality = "excel-feed-quality";
+    public const string FeatureDrift = "feature_drift";
+    public const string ErrorAttribution = "error_attribution";
 
     public static string ScoreUpdate(string? runLabel) =>
         $"score_update_{(string.IsNullOrWhiteSpace(runLabel) ? "recent" : runLabel.Trim().ToLowerInvariant())}";

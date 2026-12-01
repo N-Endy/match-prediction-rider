@@ -16,9 +16,11 @@ public class AutonomousTipsterAgentTests
         public string Provider => "test";
         public string Model => "test-model";
         public ChatCompletionsResult ResultToReturn { get; set; } = new() { Success = true, Content = "{}" };
+        public ChatCompletionsRequest? LastRequest { get; private set; }
 
         public Task<ChatCompletionsResult> CompleteAsync(ChatCompletionsRequest request, CancellationToken ct = default)
         {
+            LastRequest = request;
             return Task.FromResult(ResultToReturn);
         }
 
@@ -230,5 +232,90 @@ public class AutonomousTipsterAgentTests
         var preservedTicket = dossier.Tickets.First(t => t.PillarKind == OperationsPillarKind.MultiplierSniper);
         Assert.True(preservedTicket.IsPreserved);
         Assert.Equal(0m, preservedTicket.RecommendedUnits);
+    }
+
+    [Fact]
+    public async Task ReasonAndComposeDossierAsync_InjectsSelfAwarenessMemoryIntoPrompt()
+    {
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var predictions = new List<Prediction>
+        {
+            new() { Id = 20, FixtureKey = "fx-mem", HomeTeam = "Arsenal", AwayTeam = "Chelsea", League = "Premier League", MatchLocalDate = today, Date = today.ToString("yyyy-MM-dd"), Time = "20:00", ConfidenceScore = 0.72m, PredictionCategory = "Over1.5Goals", PredictedOutcome = "Over 1.5" }
+        };
+
+        var llmResponse = new AutonomousSlateLlmResponse
+        {
+            SlateGrade = "GRADE B — SOLID DISCIPLINED SLATE",
+            ExecutiveBriefing = "Disciplined slate.",
+            TacticalWatchouts = "Watch Serie A Over 2.5 cold pocket.",
+            RecommendedTotalDailyRiskPercent = 4.0m,
+            Tickets =
+            [
+                new AutonomousTicketLlmDto
+                {
+                    PillarKind = "Compounder",
+                    Title = "Compounder",
+                    AllocationPercent = 100m,
+                    RecommendedUnits = 2.0m,
+                    SelectedPredictionIds = [20]
+                }
+            ]
+        };
+
+        var chatClient = new StubChatClient
+        {
+            IsConfigured = true,
+            ResultToReturn = new ChatCompletionsResult
+            {
+                Success = true,
+                Content = JsonSerializer.Serialize(llmResponse)
+            }
+        };
+
+        var stubMemory = new StubEpisodicMemoryService(new TipsterEpisodicMemoryDto(
+            WindowDays: 30,
+            TotalSettledTickets: 10,
+            TotalWonTickets: 7,
+            TotalUnitsWagered: 20m,
+            TotalRealizedUnitsPnl: 4.5m,
+            OverallRoiPercent: 22.5,
+            PillarBreakdown: [],
+            EngineBreakdown: [],
+            TopFailureTags: ["OverconfidentVsBookmaker (4)"],
+            ActiveColdPockets: ["Over 2.5 in serie a (Bias -14.0%)"],
+            HasSignificantFeatureDrift: true,
+            DriftSummary: "HomeExpectedGoalsFor PSI 0.320"));
+
+        var agent = new AutonomousTipsterAgentService(
+            chatClient,
+            new StubBookingService(),
+            NullLogger<AutonomousTipsterAgentService>.Instance,
+            stubMemory);
+
+        var dossier = await agent.ReasonAndComposeDossierAsync(
+            today,
+            predictions,
+            new Dictionary<int, decimal> { [20] = 1.40m },
+            10);
+
+        Assert.NotNull(dossier);
+        Assert.NotNull(chatClient.LastRequest);
+        var userMsg = chatClient.LastRequest!.Messages.Last().Content;
+        Assert.Contains("SELF_AWARENESS_MEMORY", userMsg);
+        Assert.Contains("Over 2.5 in serie a", userMsg);
+        Assert.Contains("OverconfidentVsBookmaker", userMsg);
+    }
+
+    private sealed class StubEpisodicMemoryService : ITipsterEpisodicMemoryService
+    {
+        private readonly TipsterEpisodicMemoryDto _memory;
+
+        public StubEpisodicMemoryService(TipsterEpisodicMemoryDto memory)
+        {
+            _memory = memory;
+        }
+
+        public Task<int> SettlePendingOperationsTicketsAsync(CancellationToken ct = default) => Task.FromResult(0);
+        public Task<TipsterEpisodicMemoryDto> BuildEpisodicMemoryAsync(int windowDays = 30, CancellationToken ct = default) => Task.FromResult(_memory);
     }
 }

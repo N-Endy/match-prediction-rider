@@ -21,6 +21,7 @@ public class Health : PageModel
         new("Score Backfill", ScrapingEventNames.ScoreUpdateBackfill, TimeSpan.FromHours(2), false),
         new("Daily Analysis", ScrapingEventNames.DailyAnalysis, TimeSpan.FromHours(30), true),
         new("Source Quality", ScrapingEventNames.SourceQuality, TimeSpan.FromHours(36), false),
+        new("Error Attribution", ScrapingEventNames.ErrorAttribution, TimeSpan.FromHours(36), false),
         new("Betslip Generation", ScrapingEventNames.BetslipGeneration, TimeSpan.FromHours(17), false)
     ];
 

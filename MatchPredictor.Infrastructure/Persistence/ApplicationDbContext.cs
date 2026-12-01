@@ -44,6 +44,15 @@ public class ApplicationDbContext : DbContext, IDataProtectionKeyContext
     public DbSet<MatchLineupSnapshot> MatchLineupSnapshots => Set<MatchLineupSnapshot>();
     public DbSet<ModelShadowEvaluation> ModelShadowEvaluations => Set<ModelShadowEvaluation>();
     public DbSet<LeagueCalibrationProfile> LeagueCalibrationProfiles => Set<LeagueCalibrationProfile>();
+    public DbSet<LeagueThresholdProfile> LeagueThresholdProfiles => Set<LeagueThresholdProfile>();
+    public DbSet<FeatureDriftSnapshot> FeatureDriftSnapshots => Set<FeatureDriftSnapshot>();
+    public DbSet<PredictionErrorAttribution> PredictionErrorAttributions => Set<PredictionErrorAttribution>();
+    public DbSet<BiasSliceReport> BiasSliceReports => Set<BiasSliceReport>();
+    public DbSet<ColdPocketSuppressionProfile> ColdPocketSuppressionProfiles => Set<ColdPocketSuppressionProfile>();
+    public DbSet<DisagreementShrinkageProfile> DisagreementShrinkageProfiles => Set<DisagreementShrinkageProfile>();
+    public DbSet<OperationsDossierRecord> OperationsDossierRecords => Set<OperationsDossierRecord>();
+    public DbSet<OperationsTicketRecord> OperationsTicketRecords => Set<OperationsTicketRecord>();
+    public DbSet<OperationsTicketLegRecord> OperationsTicketLegRecords => Set<OperationsTicketLegRecord>();
     // Required by IDataProtectionKeyContext
     public DbSet<DataProtectionKey> DataProtectionKeys { get; set; }
 
@@ -82,6 +91,9 @@ public class ApplicationDbContext : DbContext, IDataProtectionKeyContext
 
         modelBuilder.Entity<Prediction>(entity =>
         {
+            entity.Property(e => e.RiskLevel).HasMaxLength(16);
+            entity.Property(e => e.RiskFlagsJson).HasMaxLength(1024);
+            entity.Property(e => e.RiskReason).HasMaxLength(512);
             entity.HasIndex(e => new { e.MatchLocalDate, e.IsCurrentRevision, e.PredictionCategory, e.MatchLocalTime });
             entity.HasIndex(e => new { e.MatchLocalDate, e.IsCurrentRevision, e.League });
             entity.HasIndex(e => new { e.FixtureKey, e.IsCurrentRevision });
@@ -338,6 +350,94 @@ public class ApplicationDbContext : DbContext, IDataProtectionKeyContext
         modelBuilder.Entity<LeagueCalibrationProfile>(entity =>
         {
             entity.HasIndex(e => new { e.Market, e.League }).IsUnique();
+        });
+
+        modelBuilder.Entity<LeagueThresholdProfile>(entity =>
+        {
+            entity.Property(e => e.League).HasMaxLength(160);
+            entity.HasIndex(e => new { e.Market, e.League }).IsUnique();
+        });
+
+        modelBuilder.Entity<FeatureDriftSnapshot>(entity =>
+        {
+            entity.Property(e => e.TopDriftedFeature).HasMaxLength(120);
+            entity.Property(e => e.RecommendedAction).HasMaxLength(512);
+            entity.HasIndex(e => e.GeneratedAtUtc);
+        });
+
+        modelBuilder.Entity<PredictionErrorAttribution>(entity =>
+        {
+            entity.Property(e => e.FixtureKey).HasMaxLength(200);
+            entity.Property(e => e.League).HasMaxLength(160);
+            entity.Property(e => e.HomeTeam).HasMaxLength(120);
+            entity.Property(e => e.AwayTeam).HasMaxLength(120);
+            entity.Property(e => e.PredictedOutcome).HasMaxLength(64);
+            entity.Property(e => e.BestSignalName).HasMaxLength(32);
+            entity.Property(e => e.WorstSignalName).HasMaxLength(32);
+            entity.Property(e => e.PrimaryFailureTag).HasMaxLength(64);
+            entity.Property(e => e.RiskLevelAtPublish).HasMaxLength(16);
+            entity.HasIndex(e => e.ForecastObservationId).IsUnique();
+            entity.HasIndex(e => new { e.MatchLocalDate, e.Market });
+            entity.HasIndex(e => new { e.MatchLocalDate, e.PrimaryFailureTag });
+        });
+
+        modelBuilder.Entity<BiasSliceReport>(entity =>
+        {
+            entity.Property(e => e.SliceDimension).HasMaxLength(64);
+            entity.Property(e => e.SliceKey).HasMaxLength(200);
+            entity.HasIndex(e => new { e.WindowDays, e.SliceDimension, e.IsColdPocket });
+            entity.HasIndex(e => new { e.WindowDays, e.SliceDimension, e.SliceKey }).IsUnique();
+        });
+
+        modelBuilder.Entity<ColdPocketSuppressionProfile>(entity =>
+        {
+            entity.Property(e => e.League).HasMaxLength(160);
+            entity.Property(e => e.Reason).HasMaxLength(512);
+            entity.HasIndex(e => new { e.Market, e.League }).IsUnique();
+            entity.HasIndex(e => e.IsSuppressed);
+        });
+
+        modelBuilder.Entity<DisagreementShrinkageProfile>(entity =>
+        {
+            entity.HasIndex(e => e.Market).IsUnique();
+        });
+
+        modelBuilder.Entity<OperationsDossierRecord>(entity =>
+        {
+            entity.Property(e => e.SlateGrade).HasMaxLength(120);
+            entity.Property(e => e.EngineMode).HasMaxLength(80);
+            entity.Property(e => e.ExecutiveSummary).HasMaxLength(2000);
+            entity.HasIndex(e => e.SlateDate).IsUnique();
+            entity.HasMany(e => e.Tickets)
+                .WithOne(t => t.Dossier)
+                .HasForeignKey(t => t.OperationsDossierRecordId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<OperationsTicketRecord>(entity =>
+        {
+            entity.Property(e => e.Title).HasMaxLength(160);
+            entity.Property(e => e.EngineMode).HasMaxLength(80);
+            entity.Property(e => e.Status).HasMaxLength(24);
+            entity.HasIndex(e => new { e.SlateDate, e.PillarKind });
+            entity.HasIndex(e => e.Status);
+            entity.HasMany(e => e.Legs)
+                .WithOne(l => l.Ticket)
+                .HasForeignKey(l => l.OperationsTicketRecordId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<OperationsTicketLegRecord>(entity =>
+        {
+            entity.Property(e => e.FixtureKey).HasMaxLength(200);
+            entity.Property(e => e.HomeTeam).HasMaxLength(120);
+            entity.Property(e => e.AwayTeam).HasMaxLength(120);
+            entity.Property(e => e.League).HasMaxLength(160);
+            entity.Property(e => e.Market).HasMaxLength(64);
+            entity.Property(e => e.PredictedOutcome).HasMaxLength(64);
+            entity.Property(e => e.Status).HasMaxLength(24);
+            entity.HasIndex(e => e.PredictionId);
+            entity.HasIndex(e => e.Status);
         });
     }
 }

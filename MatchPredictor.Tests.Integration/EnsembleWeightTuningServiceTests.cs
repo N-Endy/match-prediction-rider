@@ -98,6 +98,46 @@ public class EnsembleWeightTuningServiceTests
         Assert.Empty(await context.EnsembleWeightProfiles.ToListAsync());
     }
 
+    [Fact]
+    public async Task RebuildProfilesAsync_TunesMlWeight_WhenSufficientMlSignalsAreAvailable()
+    {
+        await using var context = CreateContext();
+        var random = new Random(20261201);
+
+        for (var i = 0; i < 320; i++)
+        {
+            var trueProbability = 0.2 + 0.6 * ((i % 97) / 96.0);
+            var outcome = random.NextDouble() < trueProbability;
+
+            var signals = new Dictionary<string, object?>
+            {
+                ["calculatorSignal"] = new Dictionary<string, double> { ["over25"] = 0.5 },
+                ["bookmakerSignal"] = new Dictionary<string, double> { ["over25"] = 1.0 - trueProbability },
+                ["statisticalSignal"] = new Dictionary<string, double> { ["over25"] = 1.0 - trueProbability },
+                ["mlSignal"] = trueProbability
+            };
+
+            context.ForecastObservations.Add(BuildObservation(
+                index: i,
+                featureContributionsJson: JsonSerializer.Serialize(signals),
+                outcomeOccurred: outcome));
+        }
+        await context.SaveChangesAsync();
+
+        var service = CreateService(context);
+        await service.RebuildProfilesAsync();
+
+        var profile = await context.EnsembleWeightProfiles
+            .SingleAsync(p => p.Market == PredictionMarket.Over25Goals);
+
+        Assert.True(profile.MlWeight > profile.BookmakerWeight);
+        Assert.True(profile.MlWeight > profile.DixonColesWeight);
+        Assert.True(profile.CandidateHoldoutBrier < profile.BaselineHoldoutBrier);
+
+        var resolved = service.GetWeights(PredictionMarket.Over25Goals, EnsembleWeights.ProductionDefault);
+        Assert.Equal(profile.MlWeight, resolved.Ml, 9);
+    }
+
     private static ApplicationDbContext CreateContext()
     {
         var options = new DbContextOptionsBuilder<ApplicationDbContext>()

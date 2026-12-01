@@ -72,6 +72,228 @@
             Diagnostics combine recent feature contributions, feed/model promotion state, and real-history backtest trend so regressions are visible before they reach the public card.
         </div>
 
+        @if (Model.LatestFeatureDrift is not null)
+        {
+            var drift = Model.LatestFeatureDrift;
+            var driftBadgeClass = drift.HasSignificantDrift
+                ? "mp-read-badge-avoid"
+                : drift.HasModerateDrift
+                    ? "mp-read-badge-caution"
+                    : "mp-read-badge-strong";
+            var driftLabel = drift.HasSignificantDrift
+                ? "Significant Drift"
+                : drift.HasModerateDrift
+                    ? "Moderate Drift"
+                    : "Stable";
+
+            <div class="mp-category-stats mp-analytics-panel-gap">
+                <div class="mp-cat-header">
+                    <h3 class="mp-analytics-panel-title">Covariate Feature Drift</h3>
+                    <span class="mp-read-badge @driftBadgeClass">@driftLabel</span>
+                </div>
+                <div class="mp-read-detail">
+                    Checked @MatchPredictor.Infrastructure.Utils.DateTimeProvider.ConvertUtcToLocal(drift.GeneratedAtUtc).ToString("dd MMM HH:mm")
+                    (@drift.ReferenceSnapshotCount ref / @drift.CurrentSnapshotCount cur snapshots) ·
+                    Max PSI @drift.MaxPsi.ToString("0.000") · Max Wasserstein @drift.MaxWassersteinDistance.ToString("0.000")
+                    @if (!string.IsNullOrWhiteSpace(drift.TopDriftedFeature))
+                    {
+                        <span>· Top: @drift.TopDriftedFeature</span>
+                    }
+                    @if (drift.TriggeredChallengerRetrain)
+                    {
+                        <span>· Challenger retrain triggered</span>
+                    }
+                </div>
+                <div class="mp-read-detail">@drift.RecommendedAction</div>
+            </div>
+        }
+
+        @if (Model.SelfAwarenessSummary is not null)
+        {
+            var awareness = Model.SelfAwarenessSummary;
+
+            <div class="mp-category-stats mp-analytics-panel-gap">
+                <div class="mp-cat-header">
+                    <h3 class="mp-analytics-panel-title">Self-Awareness: Error Attribution &amp; Bias (@awareness.WindowDays d)</h3>
+                    <span class="mp-cat-details">@awareness.TotalAttributedCount attributed · @awareness.TotalMissCount misses</span>
+                </div>
+
+                @if (awareness.TotalAttributedCount == 0)
+                {
+                    <p class="mp-read-detail">No settled published picks have been attributed yet. Run <code>error-attribution-job</code> to populate failure taxonomy and bias slices.</p>
+                }
+                else
+                {
+                    <div class="mp-category-row">
+                        <div class="mp-cat-header">
+                            <span class="mp-cat-name">Sub-Model Brier Leaderboard</span>
+                            <span class="mp-cat-details">Lower Brier = sharper probability</span>
+                        </div>
+                        <div class="mp-read-strip">
+                            @foreach (var signal in awareness.SignalLeaderboard)
+                            {
+                                var isTop = signal == awareness.SignalLeaderboard.First();
+                                <span class="mp-read-badge @(isTop ? "mp-read-badge-strong" : "mp-read-badge-caution")">
+                                    @signal.SignalName: Brier @signal.AverageBrierLoss.ToString("0.000") · Hit @signal.HitRate.ToString("P1") (@signal.SampleCount)
+                                </span>
+                            }
+                        </div>
+                    </div>
+
+                    @if (awareness.FailureTaxonomy.Any())
+                    {
+                        <div class="mp-category-row">
+                            <div class="mp-cat-header">
+                                <span class="mp-cat-name">Failure Taxonomy (Why Misses Happened)</span>
+                                <span class="mp-cat-details">@awareness.TotalMissCount total misses</span>
+                            </div>
+                            <div class="mp-read-strip">
+                                @foreach (var failure in awareness.FailureTaxonomy)
+                                {
+                                    <span class="mp-read-badge mp-read-badge-avoid">
+                                        @failure.FailureTag: @failure.Count (@failure.SharePercent.ToString("0.0")%) · Brier @failure.AverageBrierLoss.ToString("0.000")
+                                    </span>
+                                }
+                            </div>
+                        </div>
+                    }
+
+                    @if (awareness.ColdPockets.Any())
+                    {
+                        <div class="mp-category-row">
+                            <div class="mp-cat-header">
+                                <span class="mp-cat-name">Active Cold Pockets &amp; Bias Alerts</span>
+                                <span class="mp-cat-details">n &ge; 15 with ROI &lt; -5% or Bias &lt; -8%</span>
+                            </div>
+                            <div class="mp-read-strip">
+                                @foreach (var pocket in awareness.ColdPockets.Take(8))
+                                {
+                                    <span class="mp-read-badge mp-read-badge-avoid">
+                                        @pocket.SliceDimension · @pocket.SliceKey: Hit @pocket.HitRate.ToString("P1") vs Exp @pocket.ExpectedProbability.ToString("P1") (Bias @pocket.CalibrationBias.ToString("+0.0%;-0.0%;0.0%")@(pocket.FlatStakeRoiPercent.HasValue ? $", ROI {pocket.FlatStakeRoiPercent.Value:+0.0;-0.0;0.0}%" : ""), n=@pocket.SampleCount)
+                                    </span>
+                                }
+                            </div>
+                        </div>
+                    }
+
+                    @if (awareness.DisagreementBuckets.Any())
+                    {
+                        <div class="mp-category-row">
+                            <div class="mp-cat-header">
+                                <span class="mp-cat-name">Model vs Bookmaker Disagreement Regimes</span>
+                                <span class="mp-cat-details">Calibrated Prob minus De-vigged Bookmaker</span>
+                            </div>
+                            <div class="mp-read-strip">
+                                @foreach (var bucket in awareness.DisagreementBuckets)
+                                {
+                                    var bucketBadge = bucket.IsColdPocket
+                                        ? "mp-read-badge-avoid"
+                                        : bucket.CalibrationBias >= -0.02
+                                            ? "mp-read-badge-strong"
+                                            : "mp-read-badge-caution";
+                                    <span class="mp-read-badge @bucketBadge">
+                                        @bucket.SliceKey: Hit @bucket.HitRate.ToString("P1") · Bias @bucket.CalibrationBias.ToString("+0.0%;-0.0%;0.0%")@(bucket.FlatStakeRoiPercent.HasValue ? $" · ROI {bucket.FlatStakeRoiPercent.Value:+0.0;-0.0;0.0}%" : "") (n=@bucket.SampleCount)
+                                    </span>
+                                }
+                            </div>
+                        </div>
+                    }
+
+                    @if (awareness.RiskAuditorLevels.Any())
+                    {
+                        <div class="mp-category-row">
+                            <div class="mp-cat-header">
+                                <span class="mp-cat-name">Risk Auditor Post-Settlement Scorecard</span>
+                                <span class="mp-cat-details">Verifies whether risk flags predict losses</span>
+                            </div>
+                            <div class="mp-read-strip">
+                                @foreach (var risk in awareness.RiskAuditorLevels)
+                                {
+                                    var riskBadge = risk.SliceKey.Contains("Blocked", StringComparison.OrdinalIgnoreCase) || risk.SliceKey.Contains("High", StringComparison.OrdinalIgnoreCase)
+                                        ? "mp-read-badge-avoid"
+                                        : risk.SliceKey.Contains("Low", StringComparison.OrdinalIgnoreCase)
+                                            ? "mp-read-badge-strong"
+                                            : "mp-read-badge-caution";
+                                    <span class="mp-read-badge @riskBadge">
+                                        @risk.SliceKey: Hit @risk.HitRate.ToString("P1") · Brier @risk.BrierScore.ToString("0.000")@(risk.FlatStakeRoiPercent.HasValue ? $" · ROI {risk.FlatStakeRoiPercent.Value:+0.0;-0.0;0.0}%" : "") (n=@risk.SampleCount)
+                                    </span>
+                                }
+                            </div>
+                        </div>
+                    }
+
+                    @if (awareness.LineupEffectiveness is not null)
+                    {
+                        var lineupSlice = awareness.LineupEffectiveness;
+                        var improved = lineupSlice.CalibrationBias >= 0;
+                        <div class="mp-category-row">
+                            <div class="mp-cat-header">
+                                <span class="mp-cat-name">Confirmed Lineup Adjustment Impact</span>
+                                <span class="mp-cat-details">n=@lineupSlice.SampleCount lineup-adjusted picks</span>
+                            </div>
+                            <div class="mp-read-strip">
+                                <span class="mp-read-badge mp-read-badge-caution">Pre-Lineup Brier @lineupSlice.ExpectedProbability.ToString("0.000")</span>
+                                <span class="mp-read-badge mp-read-badge-caution">Post-Lineup Brier @lineupSlice.BrierScore.ToString("0.000")</span>
+                                <span class="mp-read-badge @(improved ? "mp-read-badge-strong" : "mp-read-badge-avoid")">
+                                    Brier Improvement @lineupSlice.CalibrationBias.ToString("+0.000;-0.000;0.000")
+                                </span>
+                            </div>
+                        </div>
+                    }
+                }
+            </div>
+        }
+
+        @if (Model.ShrinkageProfiles.Any() || (Model.TipsterMemory is not null && Model.TipsterMemory.TotalSettledTickets > 0))
+        {
+            <div class="mp-category-stats mp-analytics-panel-gap">
+                <h3 class="mp-analytics-panel-title">Self-Correction &amp; AI Tipster Memory</h3>
+
+                @if (Model.ShrinkageProfiles.Any())
+                {
+                    <div class="mp-category-row">
+                        <div class="mp-cat-header">
+                            <span class="mp-cat-name">Bookmaker Disagreement Shrinkage</span>
+                            <span class="mp-cat-details">Holdout-gated pull toward market odds when divergence &gt; +10%</span>
+                        </div>
+                        <div class="mp-read-strip">
+                            @foreach (var sp in Model.ShrinkageProfiles)
+                            {
+                                <span class="mp-read-badge @(sp.IsPromoted ? "mp-read-badge-strong" : "mp-read-badge-caution")">
+                                    @sp.Market.ToDisplayName(): @(sp.IsPromoted ? $"Active α={sp.ShrinkageAlpha:P0}" : "Inactive") (Base @sp.BaselineHoldoutBrier.ToString("0.000") → @sp.CandidateHoldoutBrier.ToString("0.000"))
+                                </span>
+                            }
+                        </div>
+                    </div>
+                }
+
+                @if (Model.TipsterMemory is not null && Model.TipsterMemory.TotalSettledTickets > 0)
+                {
+                    var tip = Model.TipsterMemory;
+                    <div class="mp-category-row">
+                        <div class="mp-cat-header">
+                            <span class="mp-cat-name">Operations Tipster 30d P&amp;L (@tip.TotalWonTickets/@tip.TotalSettledTickets won)</span>
+                            <span class="mp-cat-details">Net @tip.TotalRealizedUnitsPnl.ToString("+0.00;-0.00;0.00")u · ROI @tip.OverallRoiPercent.ToString("+0.0;-0.0;0.0")%</span>
+                        </div>
+                        <div class="mp-read-strip">
+                            @foreach (var pillar in tip.PillarBreakdown)
+                            {
+                                <span class="mp-read-badge @(pillar.RealizedUnitsPnl >= 0 ? "mp-read-badge-strong" : "mp-read-badge-avoid")">
+                                    @pillar.PillarKind: @pillar.WonTickets/@pillar.SettledTickets · @pillar.RealizedUnitsPnl.ToString("+0.00;-0.00;0.00")u (@pillar.RoiPercent.ToString("+0.0;-0.0;0.0")%)
+                                </span>
+                            }
+                            @foreach (var engine in tip.EngineBreakdown)
+                            {
+                                <span class="mp-read-badge @(engine.RealizedUnitsPnl >= 0 ? "mp-read-badge-strong" : "mp-read-badge-caution")">
+                                    @engine.EngineMode: @engine.WonTickets/@engine.SettledTickets · @engine.RoiPercent.ToString("+0.0;-0.0;0.0")%
+                                </span>
+                            }
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+
         <div class="mp-stat-grid">
             <div class="mp-stat-card">
                 <div class="mp-stat-label">Feature Samples</div>

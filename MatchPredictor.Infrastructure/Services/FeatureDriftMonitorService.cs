@@ -1,3 +1,4 @@
+using System.Text.Json;
 using MatchPredictor.Domain.Interfaces;
 using MatchPredictor.Domain.Models;
 using MatchPredictor.Infrastructure.Persistence;
@@ -10,13 +11,16 @@ public sealed class FeatureDriftMonitorService : IFeatureDriftMonitorService
 {
     private readonly ApplicationDbContext _db;
     private readonly ILogger<FeatureDriftMonitorService> _logger;
+    private readonly IMarketPredictionModelService? _marketPredictionModelService;
 
     public FeatureDriftMonitorService(
         ApplicationDbContext db,
-        ILogger<FeatureDriftMonitorService> logger)
+        ILogger<FeatureDriftMonitorService> logger,
+        IMarketPredictionModelService? marketPredictionModelService = null)
     {
         _db = db ?? throw new ArgumentNullException(nameof(db));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _marketPredictionModelService = marketPredictionModelService;
     }
 
     public async Task<FeatureDriftReport> ComputeDriftReportAsync(
@@ -83,5 +87,73 @@ public sealed class FeatureDriftMonitorService : IFeatureDriftMonitorService
             HasSignificantDrift: hasSignificant,
             HasModerateDrift: hasModerate,
             RecommendedAction: recommendedAction);
+    }
+
+    public async Task<FeatureDriftReport> RunNightlyDriftCheckAsync(CancellationToken ct = default)
+    {
+        var report = await ComputeDriftReportAsync(referenceWindowDays: 90, currentWindowDays: 30, ct);
+        var triggeredChallengerRetrain = false;
+
+        if (report.HasSignificantDrift && _marketPredictionModelService is not null)
+        {
+            try
+            {
+                _logger.LogWarning(
+                    "Significant covariate drift detected ({Action}). Triggering shadow challenger retraining while preserving promotion gates.",
+                    report.RecommendedAction);
+                await _marketPredictionModelService.TrainChallengerProfilesAsync(ct);
+                triggeredChallengerRetrain = true;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Challenger retraining triggered by feature drift failed.");
+            }
+        }
+
+        var topFeature = report.FeatureResults
+            .OrderByDescending(result => result.PopulationStabilityIndex)
+            .ThenByDescending(result => result.WassersteinDistance)
+            .FirstOrDefault();
+
+        var snapshot = new FeatureDriftSnapshot
+        {
+            GeneratedAtUtc = report.GeneratedAtUtc,
+            ReferenceWindowDays = report.ReferenceWindowDays,
+            CurrentWindowDays = report.CurrentWindowDays,
+            ReferenceSnapshotCount = report.ReferenceSnapshotCount,
+            CurrentSnapshotCount = report.CurrentSnapshotCount,
+            HasSignificantDrift = report.HasSignificantDrift,
+            HasModerateDrift = report.HasModerateDrift,
+            MaxPsi = report.FeatureResults.Count > 0
+                ? report.FeatureResults.Max(result => result.PopulationStabilityIndex)
+                : 0.0,
+            MaxWassersteinDistance = report.FeatureResults.Count > 0
+                ? report.FeatureResults.Max(result => result.WassersteinDistance)
+                : 0.0,
+            TopDriftedFeature = topFeature?.FeatureName ?? string.Empty,
+            RecommendedAction = report.RecommendedAction,
+            FeatureResultsJson = JsonSerializer.Serialize(report.FeatureResults),
+            TriggeredChallengerRetrain = triggeredChallengerRetrain
+        };
+
+        await _db.FeatureDriftSnapshots.AddAsync(snapshot, ct);
+
+        var status = report.HasSignificantDrift ? "Warning" : "Success";
+        var summaryMessage = report.HasSignificantDrift
+            ? $"⚠️ Significant feature drift on {topFeature?.FeatureName ?? "features"} (PSI {snapshot.MaxPsi:0.000}). Challenger retrain={(triggeredChallengerRetrain ? "triggered" : "skipped")}."
+            : report.HasModerateDrift
+                ? $"Moderate feature drift on {topFeature?.FeatureName ?? "features"} (PSI {snapshot.MaxPsi:0.000})."
+                : $"✅ Feature distributions stable (max PSI {snapshot.MaxPsi:0.000}).";
+
+        await _db.ScrapingLogs.AddAsync(new ScrapingLog
+        {
+            EventName = ScrapingEventNames.FeatureDrift,
+            Timestamp = report.GeneratedAtUtc,
+            Status = status,
+            Message = summaryMessage
+        }, ct);
+
+        await _db.SaveChangesAsync(ct);
+        return report;
     }
 }

@@ -37,7 +37,8 @@ public class ThresholdTuningService : IThresholdTuningService
     private readonly ApplicationDbContext _dbContext;
     private readonly PredictionSettings _settings;
     private List<ThresholdProfile>? _profiles;
-    private Dictionary<(PredictionMarket Market, string League), double> _leagueThresholdAdjustments = new();
+    private Dictionary<(PredictionMarket Market, string League), double>? _leagueThresholdAdjustments;
+    private Dictionary<(PredictionMarket Market, string League), double>? _coldPocketBoosts;
 
     public ThresholdTuningService(ApplicationDbContext dbContext, IOptions<PredictionSettings> options)
     {
@@ -51,6 +52,21 @@ public class ThresholdTuningService : IThresholdTuningService
         .AsNoTracking()
         .Where(profile => ActiveThresholdMarkets.Contains(profile.Market))
         .ToList();
+
+    private Dictionary<(PredictionMarket Market, string League), double> LeagueThresholdAdjustments =>
+        _leagueThresholdAdjustments ??= _dbContext.LeagueThresholdProfiles
+            .AsNoTracking()
+            .ToList()
+            .GroupBy(profile => (profile.Market, NormalizeLeagueKey(profile.League)))
+            .ToDictionary(group => group.Key, group => group.First().ThresholdAdjustment);
+
+    private Dictionary<(PredictionMarket Market, string League), double> ColdPocketBoosts =>
+        _coldPocketBoosts ??= _dbContext.ColdPocketSuppressionProfiles
+            .AsNoTracking()
+            .Where(profile => profile.IsSuppressed && profile.ThresholdBoost > 0)
+            .ToList()
+            .GroupBy(profile => (profile.Market, NormalizeLeagueKey(profile.League)))
+            .ToDictionary(group => group.Key, group => group.Max(item => item.ThresholdBoost));
 
     public double GetThreshold(PredictionMarket market, double fallbackThreshold, string? league = null)
     {
@@ -79,7 +95,7 @@ public class ThresholdTuningService : IThresholdTuningService
         }
 
         if (!string.IsNullOrWhiteSpace(league) &&
-            _leagueThresholdAdjustments.TryGetValue((market, NormalizeLeagueKey(league)), out var adjustment))
+            LeagueThresholdAdjustments.TryGetValue((market, NormalizeLeagueKey(league)), out var adjustment))
         {
             decision = new ThresholdDecision
             {
@@ -88,6 +104,20 @@ public class ThresholdTuningService : IThresholdTuningService
                     GetLeagueThresholdFloor(fallbackThreshold),
                     GetMaximumThreshold(market)),
                 ThresholdSource = decision.ThresholdSource == "Tuned" ? "Tuned+League" : "Configured+League"
+            };
+        }
+
+        if (!string.IsNullOrWhiteSpace(league) &&
+            ColdPocketBoosts.TryGetValue((market, NormalizeLeagueKey(league)), out var coldPocketBoost) &&
+            coldPocketBoost > 0)
+        {
+            decision = new ThresholdDecision
+            {
+                Threshold = Math.Clamp(
+                    decision.Threshold + coldPocketBoost,
+                    GetLeagueThresholdFloor(fallbackThreshold),
+                    GetMaximumThreshold(market)),
+                ThresholdSource = $"{decision.ThresholdSource}+ColdPocket"
             };
         }
 
@@ -197,6 +227,7 @@ public class ThresholdTuningService : IThresholdTuningService
         }
 
         var promotionHistory = BuildPromotionHistory(previousProfiles, rebuiltProfiles);
+        var leagueProfiles = BuildLeagueThresholdProfiles(pointInTimeForecasts, rebuiltProfiles);
 
         try
         {
@@ -208,7 +239,21 @@ public class ThresholdTuningService : IThresholdTuningService
             _dbContext.ThresholdProfiles.RemoveRange(existingProfiles);
         }
 
+        try
+        {
+            await _dbContext.LeagueThresholdProfiles.ExecuteDeleteAsync();
+        }
+        catch (InvalidOperationException)
+        {
+            var existingLeagueProfiles = await _dbContext.LeagueThresholdProfiles.ToListAsync();
+            _dbContext.LeagueThresholdProfiles.RemoveRange(existingLeagueProfiles);
+        }
+
         await _dbContext.ThresholdProfiles.AddRangeAsync(rebuiltProfiles);
+        if (leagueProfiles.Count > 0)
+        {
+            await _dbContext.LeagueThresholdProfiles.AddRangeAsync(leagueProfiles);
+        }
         if (promotionHistory.Count > 0)
         {
             await _dbContext.PromotionHistories.AddRangeAsync(promotionHistory);
@@ -216,14 +261,18 @@ public class ThresholdTuningService : IThresholdTuningService
         await _dbContext.SaveChangesAsync();
 
         _profiles = rebuiltProfiles;
-        _leagueThresholdAdjustments = BuildLeagueThresholdAdjustments(pointInTimeForecasts, rebuiltProfiles);
+        _leagueThresholdAdjustments = leagueProfiles.ToDictionary(
+            profile => (profile.Market, profile.League),
+            profile => profile.ThresholdAdjustment);
+        _coldPocketBoosts = null;
     }
 
-    private Dictionary<(PredictionMarket Market, string League), double> BuildLeagueThresholdAdjustments(
+    private List<LeagueThresholdProfile> BuildLeagueThresholdProfiles(
         IReadOnlyCollection<ForecastObservation> forecasts,
         IReadOnlyCollection<ThresholdProfile> profiles)
     {
-        var adjustments = new Dictionary<(PredictionMarket, string), double>();
+        var leagueProfiles = new List<LeagueThresholdProfile>();
+        var nowUtc = DateTime.UtcNow;
         foreach (var group in forecasts
                      .Where(forecast => !string.IsNullOrWhiteSpace(forecast.League))
                      .GroupBy(forecast => (forecast.Market, League: NormalizeLeagueKey(forecast.League))))
@@ -264,11 +313,20 @@ public class ThresholdTuningService : IThresholdTuningService
             var adjustment = Math.Clamp((averageProbability - hitRate) * 0.15, -MaxLeagueThresholdAdjustment, MaxLeagueThresholdAdjustment);
             if (Math.Abs(adjustment) >= 0.005)
             {
-                adjustments[group.Key] = adjustment;
+                leagueProfiles.Add(new LeagueThresholdProfile
+                {
+                    Market = group.Key.Market,
+                    League = group.Key.League,
+                    ThresholdAdjustment = adjustment,
+                    SampleCount = published.Count,
+                    HitRate = hitRate,
+                    AverageCalibratedProbability = averageProbability,
+                    LastUpdated = nowUtc
+                });
             }
         }
 
-        return adjustments;
+        return leagueProfiles;
     }
 
     private static string NormalizeLeagueKey(string league) => league.Trim().ToLowerInvariant();

@@ -1,4 +1,5 @@
 using System.Globalization;
+using MatchPredictor.Application.Helpers;
 using MatchPredictor.Domain.Interfaces;
 using MatchPredictor.Domain.Models;
 using MatchPredictor.Infrastructure.Persistence;
@@ -13,17 +14,20 @@ public class OperationsTipsterService : IOperationsTipsterService
     private readonly ISportyBetBookingService _bookingService;
     private readonly ILogger<OperationsTipsterService> _logger;
     private readonly IAutonomousTipsterAgentService? _agentService;
+    private readonly ITipsterEpisodicMemoryService? _episodicMemoryService;
 
     public OperationsTipsterService(
         ApplicationDbContext dbContext,
         ISportyBetBookingService bookingService,
         ILogger<OperationsTipsterService> logger,
-        IAutonomousTipsterAgentService? agentService = null)
+        IAutonomousTipsterAgentService? agentService = null,
+        ITipsterEpisodicMemoryService? episodicMemoryService = null)
     {
         _dbContext = dbContext;
         _bookingService = bookingService;
         _logger = logger;
         _agentService = agentService;
+        _episodicMemoryService = episodicMemoryService;
     }
 
     public async Task<OperationsDossierDto> GetOperationsDossierAsync(DateOnly? targetDate = null, CancellationToken ct = default)
@@ -47,9 +51,19 @@ public class OperationsTipsterService : IOperationsTipsterService
             .Where(p => p.IsCurrentRevision && p.WasPublished && p.MatchLocalDate == date)
             .ToListAsync(ct);
 
-        // Filter out matches that started more than 5 minutes ago
+        // Filter out matches that started more than 5 minutes ago or were flagged do-not-publish by the risk auditor
+        var riskExcludedCount = predictions.Count(p => p.RecommendPublish == false);
+        if (riskExcludedCount > 0)
+        {
+            _logger.LogInformation(
+                "Operations Tipster excluded {ExcludedCount} prediction(s) with RecommendPublish=false from today's slate.",
+                riskExcludedCount);
+        }
+
         var upcomingPredictions = predictions
-            .Where(p => !p.MatchDateTime.HasValue || p.MatchDateTime.Value > nowUtc.AddMinutes(-5))
+            .Where(p =>
+                p.RecommendPublish != false &&
+                (!p.MatchDateTime.HasValue || p.MatchDateTime.Value > nowUtc.AddMinutes(-5)))
             .ToList();
 
         var totalFixturesOnDate = await _dbContext.MatchDatas
@@ -107,6 +121,19 @@ public class OperationsTipsterService : IOperationsTipsterService
         }
 
         var resolvedOddsLookup = candidates.ToDictionary(c => c.Prediction.Id, c => c.Odds);
+        var coldPockets = await PublishedMarketSuppressor.EvaluateColdPocketsAsync(_dbContext, ct);
+        TipsterEpisodicMemoryDto? episodicMemory = null;
+        if (_episodicMemoryService is not null)
+        {
+            try
+            {
+                episodicMemory = await _episodicMemoryService.BuildEpisodicMemoryAsync(30, ct);
+            }
+            catch (Exception memEx)
+            {
+                _logger.LogWarning(memEx, "Failed to load episodic memory for Operations Dossier.");
+            }
+        }
 
         // Attempt Autonomous AI Tipster Reasoning Agent first
         if (_agentService is not null)
@@ -122,6 +149,8 @@ public class OperationsTipsterService : IOperationsTipsterService
 
                 if (autonomousDossier is not null)
                 {
+                    autonomousDossier.EpisodicMemory = episodicMemory;
+                    await PersistDossierAsync(autonomousDossier, upcomingPredictions, ct);
                     _logger.LogInformation("Successfully composed Operations Dossier via Autonomous AI Tipster Agent.");
                     return autonomousDossier;
                 }
@@ -138,12 +167,12 @@ public class OperationsTipsterService : IOperationsTipsterService
         // Build 3 Pillars
         var tickets = new List<OperationsPillarTicketDto>
         {
-            await BuildCompounderTicketAsync(candidates, ct),
+            await BuildCompounderTicketAsync(candidates, coldPockets, ct),
             await BuildValueEdgeTicketAsync(candidates, ct),
             await BuildMultiplierSniperTicketAsync(candidates, ct)
         };
 
-        return new OperationsDossierDto
+        var fallbackDossier = new OperationsDossierDto
         {
             SlateDate = date,
             GeneratedAtUtc = DateTime.UtcNow,
@@ -157,8 +186,12 @@ public class OperationsTipsterService : IOperationsTipsterService
             TotalDailyRiskBudgetPercent = 5.0m,
             EngineMode = "Algorithmic Fallback Engine",
             EngineBadgeColor = "#38bdf8",
-            Tickets = tickets
+            Tickets = tickets,
+            EpisodicMemory = episodicMemory
         };
+
+        await PersistDossierAsync(fallbackDossier, upcomingPredictions, ct);
+        return fallbackDossier;
     }
 
     private static (string Grade, string Color, string Summary, string Watchouts) AssessSlate(
@@ -195,15 +228,19 @@ public class OperationsTipsterService : IOperationsTipsterService
     }
 
     private async Task<OperationsPillarTicketDto> BuildCompounderTicketAsync(
-        List<EvaluatedCandidate> pool, 
+        List<EvaluatedCandidate> pool,
+        IReadOnlyDictionary<(string Category, string League), ColdPocketSuppressionProfile> coldPockets,
         CancellationToken ct)
     {
         // Pillar 1: 1.50 - 2.25x odds, lowest variance, high model confidence (>= 0.65)
         // Strictly restrict Double Chance to 1X and X2 (exclude 12 to guarantee draw absorption safety)
         var eligible = pool
             .Where(c => c.ModelProbability >= 0.65m && c.Odds >= 1.22m && c.Odds <= 2.20m)
+            .Where(c => !string.Equals(c.Prediction.RiskLevel, "high", StringComparison.OrdinalIgnoreCase))
+            .Where(c => !coldPockets.ContainsKey((c.Prediction.PredictionCategory, (c.Prediction.League ?? string.Empty).Trim().ToLowerInvariant())))
             .Where(c => !(c.Prediction.PredictionCategory == "DoubleChance" && (c.Prediction.PredictedOutcome == "12" || c.Prediction.PredictedOutcome == "1/2")))
-            .OrderByDescending(c => c.ModelProbability)
+            .OrderBy(c => string.Equals(c.Prediction.RiskLevel, "medium", StringComparison.OrdinalIgnoreCase) ? 1 : 0)
+            .ThenByDescending(c => c.ModelProbability)
             .ThenByDescending(c => c.Edge)
             .ToList();
 
@@ -562,6 +599,95 @@ public class OperationsTipsterService : IOperationsTipsterService
 
         var code = $"OP-{new string(chars)}";
         return (code, string.Empty);
+    }
+
+    private async Task PersistDossierAsync(
+        OperationsDossierDto dossier,
+        IReadOnlyList<Prediction> upcomingPredictions,
+        CancellationToken ct)
+    {
+        if (dossier.Tickets.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var fixtureLookup = upcomingPredictions.ToDictionary(p => p.Id, p => p.FixtureKey ?? string.Empty);
+            var existing = await _dbContext.OperationsDossierRecords
+                .Include(d => d.Tickets)
+                    .ThenInclude(t => t.Legs)
+                .FirstOrDefaultAsync(d => d.SlateDate == dossier.SlateDate, ct);
+
+            if (existing is not null &&
+                existing.Tickets.Any(t => t.Status is "Won" or "Lost" or "Void"))
+            {
+                // Preserve already-settled historical tickets for this slate date.
+                return;
+            }
+
+            if (existing is null)
+            {
+                existing = new OperationsDossierRecord
+                {
+                    SlateDate = dossier.SlateDate
+                };
+                await _dbContext.OperationsDossierRecords.AddAsync(existing, ct);
+            }
+            else
+            {
+                _dbContext.OperationsTicketRecords.RemoveRange(existing.Tickets);
+                existing.Tickets.Clear();
+            }
+
+            existing.GeneratedAtUtc = dossier.GeneratedAtUtc;
+            existing.SlateGrade = dossier.SlateGrade.Length > 120 ? dossier.SlateGrade[..120] : dossier.SlateGrade;
+            existing.EngineMode = dossier.EngineMode.Length > 80 ? dossier.EngineMode[..80] : dossier.EngineMode;
+            existing.TotalDailyRiskBudgetPercent = dossier.TotalDailyRiskBudgetPercent;
+            existing.TotalFixturesAnalyzed = dossier.TotalFixturesAnalyzed;
+            existing.PublishedPicksCount = dossier.PublishedPicksCount;
+            existing.ExecutiveSummary = dossier.ExecutiveSummary.Length > 2000 ? dossier.ExecutiveSummary[..2000] : dossier.ExecutiveSummary;
+
+            foreach (var ticketDto in dossier.Tickets)
+            {
+                var ticketRecord = new OperationsTicketRecord
+                {
+                    SlateDate = dossier.SlateDate,
+                    PillarKind = ticketDto.PillarKind,
+                    Title = ticketDto.Title.Length > 160 ? ticketDto.Title[..160] : ticketDto.Title,
+                    EngineMode = existing.EngineMode,
+                    CombinedOdds = ticketDto.CombinedOdds,
+                    ModelProbability = ticketDto.ModelProbability,
+                    ImpliedProbability = ticketDto.ImpliedProbability,
+                    EdgePercent = ticketDto.EdgePercent,
+                    RecommendedUnits = ticketDto.RecommendedUnits,
+                    IsPreserved = ticketDto.IsPreserved,
+                    Status = ticketDto.IsPreserved || ticketDto.Legs.Count == 0 ? "Preserved" : "Pending",
+                    RealizedUnitsPnl = 0m,
+                    Legs = ticketDto.Legs.Select(leg => new OperationsTicketLegRecord
+                    {
+                        PredictionId = leg.PredictionId,
+                        FixtureKey = fixtureLookup.GetValueOrDefault(leg.PredictionId, string.Empty),
+                        HomeTeam = leg.HomeTeam.Length > 120 ? leg.HomeTeam[..120] : leg.HomeTeam,
+                        AwayTeam = leg.AwayTeam.Length > 120 ? leg.AwayTeam[..120] : leg.AwayTeam,
+                        League = leg.League.Length > 160 ? leg.League[..160] : leg.League,
+                        Market = leg.Market.Length > 64 ? leg.Market[..64] : leg.Market,
+                        PredictedOutcome = leg.Prediction.Length > 64 ? leg.Prediction[..64] : leg.Prediction,
+                        Odds = leg.Odds,
+                        ModelProbability = leg.ModelProbability,
+                        Status = "Pending"
+                    }).ToList()
+                };
+
+                existing.Tickets.Add(ticketRecord);
+            }
+
+            await _dbContext.SaveChangesAsync(ct);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to persist Operations Dossier snapshot for {SlateDate}.", dossier.SlateDate);
+        }
     }
 
     private sealed class EvaluatedCandidate

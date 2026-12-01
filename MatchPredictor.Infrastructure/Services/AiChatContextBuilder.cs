@@ -388,6 +388,9 @@ public static partial class AiChatContextBuilder
             EdgePoints = edgePoints,
             FeatureContributionsJson = featureContributionsJson,
             SignalBreakdown = signalBreakdown,
+            RiskLevel = prediction.RiskLevel,
+            RecommendPublish = prediction.RecommendPublish,
+            RiskReason = prediction.RiskReason,
             FixtureKey = $"{prediction.League}|{prediction.HomeTeam}|{prediction.AwayTeam}|{prediction.Time}",
             SearchTokens = Tokenize(searchableText)
         };
@@ -1530,6 +1533,9 @@ public static partial class AiChatContextBuilder
         public double? FootballSupportScore { get; set; }
         public string? FeatureContributionsJson { get; init; }
         public SignalBreakdownSnapshot? SignalBreakdown { get; init; }
+        public string? RiskLevel { get; init; }
+        public bool? RecommendPublish { get; init; }
+        public string? RiskReason { get; init; }
         internal HashSet<string> SearchTokens { get; init; } = new(StringComparer.OrdinalIgnoreCase);
         internal string FixtureKey { get; init; } = string.Empty;
     }

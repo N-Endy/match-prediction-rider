@@ -14,6 +14,7 @@ public class EnsembleWeightProfile
     /// <summary>Weight of the sports-ai.dev feed signal (ProbabilityCalculator output).</summary>
     public double CalculatorWeight { get; set; }
     public double DixonColesWeight { get; set; }
+    public double MlWeight { get; set; } = EnsembleWeights.ProductionDefault.Ml;
     public int SampleCount { get; set; }
     public int HoldoutCount { get; set; }
     public double BaselineHoldoutBrier { get; set; }
