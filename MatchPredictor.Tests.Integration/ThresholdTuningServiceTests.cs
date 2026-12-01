@@ -334,6 +334,36 @@ public class ThresholdTuningServiceTests
         Assert.Equal(0.58, healthyDecision.Threshold, 3);
     }
 
+    [Fact]
+    public async Task RebuildProfilesAsync_BuildsProfilesForOver15AndDoubleChance_WithBankerMinimumFloor()
+    {
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString("N"))
+            .Options;
+
+        await using var context = new ApplicationDbContext(options);
+        var now = DateTime.UtcNow;
+
+        SeedForecasts(context, now, PredictionMarket.Over15Goals, 40, 0.78, true, "Over15High");
+        SeedForecasts(context, now, PredictionMarket.Over15Goals, 20, 0.56, true, "Over15Low");
+        SeedForecasts(context, now, PredictionMarket.DoubleChance, 40, 0.79, true, "DcHigh");
+        SeedForecasts(context, now, PredictionMarket.DoubleChance, 20, 0.58, true, "DcLow");
+        await context.SaveChangesAsync();
+
+        var service = CreateService(context);
+        await service.RebuildProfilesAsync();
+
+        var over15Profile = await context.ThresholdProfiles
+            .SingleAsync(p => p.Market == PredictionMarket.Over15Goals);
+        var dcProfile = await context.ThresholdProfiles
+            .SingleAsync(p => p.Market == PredictionMarket.DoubleChance);
+
+        Assert.True(over15Profile.Threshold >= 0.65);
+        Assert.True(dcProfile.Threshold >= 0.65);
+        Assert.True(over15Profile.SampleCount > 0);
+        Assert.True(dcProfile.SampleCount > 0);
+    }
+
     private static ThresholdTuningService CreateService(ApplicationDbContext context)
     {
         return new ThresholdTuningService(

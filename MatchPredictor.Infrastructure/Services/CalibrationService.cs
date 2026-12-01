@@ -24,8 +24,7 @@ public class CalibrationService : ICalibrationService
         PredictionMarket.HomeWin,
         PredictionMarket.AwayWin,
         PredictionMarket.Draw,
-        PredictionMarket.Over15Goals,
-        PredictionMarket.DoubleChance
+        PredictionMarket.Over15Goals
     ];
     private readonly ApplicationDbContext _dbContext;
     private List<MarketCalibrationProfile>? _profiles;
@@ -68,6 +67,17 @@ public class CalibrationService : ICalibrationService
     public CalibrationDecision CalibrateWithDecision(PredictionMarket market, double rawProbability, string? league = null)
     {
         rawProbability = Math.Clamp(rawProbability, 0.0, 1.0);
+
+        if (market == PredictionMarket.DoubleChance)
+        {
+            // Double Chance probabilities are algebraically derived from the normalized
+            // 1X2 simplex in DataAnalyzerService.NormalizeSimplexProbabilities.
+            return new CalibrationDecision
+            {
+                Probability = rawProbability,
+                CalibratorUsed = "1X2-Derived"
+            };
+        }
 
         var isotonicProfile = IsotonicProfiles.FirstOrDefault(profile => profile.Market == market && profile.IsRecommended);
         CalibrationDecision decision;

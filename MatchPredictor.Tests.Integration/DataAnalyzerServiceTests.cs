@@ -296,6 +296,8 @@ public class DataAnalyzerServiceTests
         public double Under25 { get; set; }
         public double HomeWin { get; set; }
         public double AwayWin { get; set; }
+        public double DoubleChance1X { get; set; }
+        public double DoubleChanceX2 { get; set; }
         public int CalculateProbabilitiesCalls { get; private set; }
         public int SingleMarketCalls { get; private set; }
 
@@ -308,7 +310,9 @@ public class DataAnalyzerServiceTests
                 Under25: Under25,
                 Draw: Math.Clamp(1.0 - (HomeWin + AwayWin), 0.0, 1.0),
                 HomeWin: HomeWin,
-                AwayWin: AwayWin);
+                AwayWin: AwayWin,
+                DoubleChance1X: DoubleChance1X,
+                DoubleChanceX2: DoubleChanceX2);
         }
 
         public double CalculateBttsProbability(MatchData match)
@@ -450,5 +454,37 @@ public class DataAnalyzerServiceTests
         Assert.Equal(0.62, over25.CalibratedProbability, 3);
         Assert.Equal(0.38, under25.CalibratedProbability, 3);
         Assert.Contains("\"shrinkageApplied\":true", over25.FeatureContributionsJson);
+    }
+
+    [Fact]
+    public void BuildForecastCandidates_IncludesExplicitDoubleChanceBookmakerSignals_InFeatureContributionsJson()
+    {
+        var analyzer = new DataAnalyzerService(
+            new FakeProbabilityCalculator
+            {
+                Over25 = 0.55,
+                Under25 = 0.45,
+                HomeWin = 0.52,
+                AwayWin = 0.20,
+                DoubleChance1X = 0.80,
+                DoubleChanceX2 = 0.48
+            },
+            new FakeCalibrationService((_, raw) => raw),
+            new FakeThresholdTuningService(),
+            new IdentityProbabilityCorrectionService(),
+            Options.Create(new PredictionSettings()));
+
+        var match = CreateMatch();
+        var bookmakerSignals = new BookmakerSignalSet();
+        bookmakerSignals.Add(match, new PartialMatchProbabilities(
+            DoubleChance1X: 0.79,
+            DoubleChanceX2: 0.47,
+            DoubleChance12: 0.73));
+
+        var candidates = analyzer.BuildForecastCandidates([match], bookmakerSignals);
+        var dcCandidate = candidates.First(c => c.Market == PredictionMarket.DoubleChance && c.PredictedOutcome == "1X");
+
+        Assert.Contains("\"doubleChance1X\":0.79", dcCandidate.FeatureContributionsJson);
+        Assert.Contains("\"doubleChanceX2\":0.47", dcCandidate.FeatureContributionsJson);
     }
 }

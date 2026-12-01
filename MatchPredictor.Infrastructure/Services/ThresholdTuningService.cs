@@ -22,6 +22,7 @@ public class ThresholdTuningService : IThresholdTuningService
     private const double MaximumThreshold = 0.90;
     private const double DrawMinimumThreshold = 0.30;
     private const double DrawMaximumThreshold = 0.60;
+    private const double BankerMinimumThreshold = 0.65;
     private const int MinimumLeagueSegmentSampleCount = 30;
     private const double MaxLeagueThresholdAdjustment = 0.03;
     private static readonly PredictionMarket[] ActiveThresholdMarkets =
@@ -31,7 +32,9 @@ public class ThresholdTuningService : IThresholdTuningService
         PredictionMarket.Under25Goals,
         PredictionMarket.HomeWin,
         PredictionMarket.AwayWin,
-        PredictionMarket.Draw
+        PredictionMarket.Draw,
+        PredictionMarket.Over15Goals,
+        PredictionMarket.DoubleChance
     ];
 
     private readonly ApplicationDbContext _dbContext;
@@ -408,8 +411,12 @@ public class ThresholdTuningService : IThresholdTuningService
         }
     }
 
-    private static double GetMinimumThreshold(PredictionMarket market) =>
-        market == PredictionMarket.Draw ? DrawMinimumThreshold : MinimumThreshold;
+    private static double GetMinimumThreshold(PredictionMarket market) => market switch
+    {
+        PredictionMarket.Draw => DrawMinimumThreshold,
+        PredictionMarket.Over15Goals or PredictionMarket.DoubleChance => BankerMinimumThreshold,
+        _ => MinimumThreshold
+    };
 
     private static double GetMaximumThreshold(PredictionMarket market) =>
         market == PredictionMarket.Draw ? DrawMaximumThreshold : MaximumThreshold;

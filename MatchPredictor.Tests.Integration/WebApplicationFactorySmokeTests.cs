@@ -294,6 +294,7 @@ public class WebApplicationFactorySmokeTests
         Assert.Contains("42/100 settled live", html);
         Assert.Contains("Live Shadow Brier 0.182", html);
         Assert.Contains("Threshold: &gt; +0.0025", html);
+        Assert.Contains("1X2-Derived", html);
         Assert.Contains("/js/analytics.js", html);
         Assert.True(html.IndexOf("</head>", StringComparison.Ordinal) > html.IndexOf(".mp-analytics-mode-tabs", StringComparison.Ordinal));
     }
@@ -529,6 +530,31 @@ public class WebApplicationFactorySmokeTests
             {
                 SelfAwarenessSummary = summary,
                 TipsterMemory = new TipsterEpisodicMemoryDto(30, 0, 0, 0m, 0m, 0.0, [], [], [], [], false, null),
+                ThresholdProfiles = new Dictionary<PredictionMarket, ThresholdProfile>
+                {
+                    [PredictionMarket.Over15Goals] = new ThresholdProfile
+                    {
+                        Market = PredictionMarket.Over15Goals,
+                        BaselineThreshold = 0.74,
+                        Threshold = 0.76,
+                        IsPromoted = true,
+                        SampleCount = 30,
+                        HitRate = 0.83,
+                        PublishedPerWeek = 7.5,
+                        BrierScore = 0.145
+                    },
+                    [PredictionMarket.DoubleChance] = new ThresholdProfile
+                    {
+                        Market = PredictionMarket.DoubleChance,
+                        BaselineThreshold = 0.74,
+                        Threshold = 0.74,
+                        IsPromoted = false,
+                        SampleCount = 28,
+                        HitRate = 0.82,
+                        PublishedPerWeek = 7.0,
+                        BrierScore = 0.152
+                    }
+                },
                 MarketMlProfiles =
                 [
                     new MarketMlModelProfile

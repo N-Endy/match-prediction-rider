@@ -145,7 +145,7 @@ public class AnalyticsModel : PageModel
             marketStat.FallbackThreshold = fallbackThreshold;
             marketStat.ActiveThreshold = fallbackThreshold;
             marketStat.ThresholdSource = "Configured";
-            marketStat.ActiveCalibrator = "Bucket";
+            marketStat.ActiveCalibrator = marketStat.Market == PredictionMarket.DoubleChance ? "1X2-Derived" : "Bucket";
 
             if (thresholdProfiles.TryGetValue(marketStat.Market, out var thresholdProfile))
             {
@@ -156,6 +156,11 @@ public class AnalyticsModel : PageModel
                 marketStat.ThresholdPublishedPerWeek = thresholdProfile.PublishedPerWeek;
                 marketStat.ThresholdBrierScore = thresholdProfile.BrierScore;
                 marketStat.ThresholdLastUpdated = thresholdProfile.LastUpdated;
+            }
+
+            if (marketStat.Market == PredictionMarket.DoubleChance)
+            {
+                continue;
             }
 
             if (betaProfiles.TryGetValue(marketStat.Market, out var betaProfile))
@@ -217,12 +222,20 @@ public class AnalyticsModel : PageModel
             {
                 var fallbackThreshold = GetFallbackThreshold(market);
                 thresholdProfiles.TryGetValue(market, out var thresholdProfile);
-                betaProfiles.TryGetValue(market, out var betaProfile);
-                isotonicProfiles.TryGetValue(market, out var isotonicProfile);
+                var isDerivedMarket = market == PredictionMarket.DoubleChance;
+                BetaCalibrationProfile? betaProfile = null;
+                IsotonicCalibrationProfile? isotonicProfile = null;
+                if (!isDerivedMarket)
+                {
+                    betaProfiles.TryGetValue(market, out betaProfile);
+                    isotonicProfiles.TryGetValue(market, out isotonicProfile);
+                }
 
-                var activeCalibrator = isotonicProfile?.IsRecommended == true
-                    ? "Isotonic"
-                    : (betaProfile?.IsRecommended == true ? "Beta" : "Bucket");
+                var activeCalibrator = isDerivedMarket
+                    ? "1X2-Derived"
+                    : isotonicProfile?.IsRecommended == true
+                        ? "Isotonic"
+                        : (betaProfile?.IsRecommended == true ? "Beta" : "Bucket");
 
                 return new LiveMarketConfigStat
                 {

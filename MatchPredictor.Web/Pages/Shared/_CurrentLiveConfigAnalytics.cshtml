@@ -120,7 +120,11 @@
             <div class="mp-market-beta">
                 <div class="mp-market-beta-header">
                     <span>Beta Status</span>
-                    @if (market.BetaValidationBrierScore.HasValue)
+                    @if (market.ActiveCalibrator == "1X2-Derived")
+                    {
+                        <strong class="acc-high">1X2-Derived</strong>
+                    }
+                    else if (market.BetaValidationBrierScore.HasValue)
                     {
                         <strong class="@(market.BetaRecommended ? "acc-high" : "acc-med")">
                             @(market.BetaRecommended ? "Promoted" : "Tracking")
@@ -132,7 +136,13 @@
                     }
                 </div>
 
-                @if (market.BetaValidationBrierScore.HasValue)
+                @if (market.ActiveCalibrator == "1X2-Derived")
+                {
+                    <p class="mp-market-beta-empty">
+                        Double Chance probabilities are algebraically derived from calibrated Home Win, Draw, and Away Win probabilities on the 1X2 simplex.
+                    </p>
+                }
+                else if (market.BetaValidationBrierScore.HasValue)
                 {
                     <div class="mp-market-beta-grid">
                         <span>Bucket @market.BetaBaselineBrierScore?.ToString("F3")</span>

@@ -370,6 +370,41 @@ public class CalibrationServiceTests
         Assert.True(isotonicProfile.BaselineBrierScore < 0.24);
     }
 
+    [Fact]
+    public async Task CalibrateWithDecision_ReturnsDerivedLabel_AndSkipsIndependentProfiles_ForDoubleChance()
+    {
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString("N"))
+            .Options;
+
+        await using var context = new ApplicationDbContext(options);
+        var now = DateTime.UtcNow;
+
+        for (var index = 0; index < 50; index++)
+        {
+            var forecast = CreateForecast(
+                now.AddDays(-50 + index),
+                rawProbability: 0.76,
+                outcomeOccurred: index % 5 != 0,
+                index);
+            forecast.Market = PredictionMarket.DoubleChance;
+            forecast.PredictedOutcome = "1X";
+            context.ForecastObservations.Add(forecast);
+        }
+
+        await context.SaveChangesAsync();
+
+        var service = new CalibrationService(context);
+        await service.RebuildProfilesAsync();
+
+        Assert.False(await context.BetaCalibrationProfiles.AnyAsync(p => p.Market == PredictionMarket.DoubleChance));
+        Assert.False(await context.IsotonicCalibrationProfiles.AnyAsync(p => p.Market == PredictionMarket.DoubleChance));
+
+        var decision = service.CalibrateWithDecision(PredictionMarket.DoubleChance, 0.78);
+        Assert.Equal("1X2-Derived", decision.CalibratorUsed);
+        Assert.Equal(0.78, decision.Probability, 6);
+    }
+
     private static ForecastObservation CreateForecast(
         DateTime settledAt,
         double rawProbability,
