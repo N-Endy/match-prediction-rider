@@ -140,10 +140,23 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
         var ensembleWeights = await _dbContext.EnsembleWeightProfiles
             .AsNoTracking()
             .ToDictionaryAsync(p => p.Market, cancellationToken);
+        var existingChampions = await _dbContext.MarketMlModelProfiles
+            .AsNoTracking()
+            .Where(profile => profile.IsPromoted)
+            .ToDictionaryAsync(profile => profile.Market, cancellationToken);
         var nextProfiles = new List<MarketMlModelProfile>();
 
         foreach (var market in Markets)
         {
+            if (existingChampions.TryGetValue(market, out var activeChampion) &&
+                string.Equals(activeChampion.FeatureSchemaJson, _expectedFeatureSchemaJson, StringComparison.Ordinal))
+            {
+                // Keep the promoted champion in place so new challengers earn promotion
+                // through the shadow gate (100+ live settled predictions, p < 0.05).
+                nextProfiles.Add(CloneProfileForSave(activeChampion));
+                continue;
+            }
+
             var rows = pointInTime
                 .Where(forecast => forecast.Market == market)
                 .OrderBy(forecast => forecast.SettledAt ?? forecast.CreatedAt)
@@ -213,25 +226,6 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
             });
         }
 
-        var promotedMarkets = nextProfiles.Select(profile => profile.Market).ToHashSet();
-        var candidateRetained = await _dbContext.MarketMlModelProfiles
-            .AsNoTracking()
-            .Where(profile => profile.IsPromoted && !promotedMarkets.Contains(profile.Market))
-            .ToListAsync(cancellationToken);
-
-        foreach (var retained in candidateRetained)
-        {
-            if (!string.Equals(retained.FeatureSchemaJson, _expectedFeatureSchemaJson, StringComparison.Ordinal))
-            {
-                _logger.LogWarning(
-                    "Retiring champion ML model for {Market} because feature schema changed.",
-                    retained.Market);
-                continue;
-            }
-
-            nextProfiles.Add(retained);
-        }
-
         var candidateShadows = await _dbContext.MarketMlModelProfiles
             .AsNoTracking()
             .Where(profile => profile.IsShadow)
@@ -247,7 +241,7 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
                 continue;
             }
 
-            nextProfiles.Add(shadow);
+            nextProfiles.Add(CloneProfileForSave(shadow));
         }
 
         try
@@ -442,17 +436,30 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
             _logger.LogInformation("Settled {Count} shadow model evaluations.", settledCount);
         }
 
-        // Check promotion gates per market
+        // Check promotion gates per market for the active shadow challenger generation.
         foreach (var market in Markets)
         {
+            var shadowProfile = await _dbContext.MarketMlModelProfiles
+                .FirstOrDefaultAsync(p => p.Market == market && p.IsShadow, cancellationToken);
+
+            if (shadowProfile is null)
+            {
+                continue;
+            }
+
             var settledMarketEvals = await _dbContext.ModelShadowEvaluations
                 .AsNoTracking()
-                .Where(e => e.Market == market && e.IsSettled && e.ChampionBrierLoss.HasValue && e.ChallengerBrierLoss.HasValue)
+                .Where(e =>
+                    e.Market == market &&
+                    e.IsSettled &&
+                    e.ChampionBrierLoss.HasValue &&
+                    e.ChallengerBrierLoss.HasValue &&
+                    e.CapturedAtUtc >= shadowProfile.UpdatedAtUtc)
                 .OrderByDescending(e => e.SettledAtUtc)
                 .Take(250)
                 .ToListAsync(cancellationToken);
 
-            if (settledMarketEvals.Count < ModelPromotionGate.DefaultMinimumSampleCount)
+            if (settledMarketEvals.Count == 0)
             {
                 continue;
             }
@@ -462,41 +469,53 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
 
             var gateResult = ModelPromotionGate.Evaluate(champLosses, challLosses);
 
-            var shadowProfile = await _dbContext.MarketMlModelProfiles
-                .FirstOrDefaultAsync(p => p.Market == market && p.IsShadow, cancellationToken);
+            shadowProfile.ShadowSampleCount = gateResult.SampleCount;
+            shadowProfile.ShadowBrierScore = gateResult.ChallengerLoss;
+            shadowProfile.PromotionPValue = gateResult.PValue;
 
-            if (shadowProfile is not null)
+            if (gateResult.ShouldPromote)
             {
-                shadowProfile.ShadowSampleCount = gateResult.SampleCount;
-                shadowProfile.ShadowBrierScore = gateResult.ChallengerLoss;
-                shadowProfile.PromotionPValue = gateResult.PValue;
+                _logger.LogInformation(
+                    "🎉 Auto-promoting challenger model for {Market}! {Summary}",
+                    market,
+                    gateResult.Summary);
 
-                if (gateResult.ShouldPromote)
+                var currentChampion = await _dbContext.MarketMlModelProfiles
+                    .FirstOrDefaultAsync(p => p.Market == market && p.IsPromoted, cancellationToken);
+                if (currentChampion is not null)
                 {
-                    _logger.LogInformation(
-                        "🎉 Auto-promoting challenger model for {Market}! {Summary}",
-                        market,
-                        gateResult.Summary);
-
-                    var currentChampion = await _dbContext.MarketMlModelProfiles
-                        .FirstOrDefaultAsync(p => p.Market == market && p.IsPromoted, cancellationToken);
-                    if (currentChampion is not null)
-                    {
-                        _dbContext.MarketMlModelProfiles.Remove(currentChampion);
-                    }
-
-                    shadowProfile.IsPromoted = true;
-                    shadowProfile.IsShadow = false;
-                    shadowProfile.UpdatedAtUtc = DateTime.UtcNow;
-
-                    _engines = null;
-                    _challengerEngines = null;
+                    _dbContext.MarketMlModelProfiles.Remove(currentChampion);
                 }
+
+                shadowProfile.IsPromoted = true;
+                shadowProfile.IsShadow = false;
+                shadowProfile.UpdatedAtUtc = DateTime.UtcNow;
+
+                _engines = null;
+                _challengerEngines = null;
             }
 
             await _dbContext.SaveChangesAsync(cancellationToken);
         }
     }
+
+    private static MarketMlModelProfile CloneProfileForSave(MarketMlModelProfile source) => new()
+    {
+        Market = source.Market,
+        ModelBytes = source.ModelBytes,
+        TrainingSampleCount = source.TrainingSampleCount,
+        HoldoutSampleCount = source.HoldoutSampleCount,
+        BaselineBrierScore = source.BaselineBrierScore,
+        CandidateBrierScore = source.CandidateBrierScore,
+        Improvement = source.Improvement,
+        IsPromoted = source.IsPromoted,
+        IsShadow = source.IsShadow,
+        ShadowSampleCount = source.ShadowSampleCount,
+        ShadowBrierScore = source.ShadowBrierScore,
+        PromotionPValue = source.PromotionPValue,
+        FeatureSchemaJson = source.FeatureSchemaJson,
+        UpdatedAtUtc = source.UpdatedAtUtc
+    };
 
     private Dictionary<PredictionMarket, PredictionEngine<MarketModelInput, MarketModelOutput>> LoadEngines(bool isPromoted, bool isShadow)
     {

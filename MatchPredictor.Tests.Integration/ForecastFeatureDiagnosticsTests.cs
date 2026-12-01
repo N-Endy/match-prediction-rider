@@ -50,6 +50,39 @@ public class ForecastFeatureDiagnosticsTests
         Assert.Empty(diagnostic.Contributions);
     }
 
+    [Fact]
+    public void CalculateStats_PrioritizesForecastsWithStoredContributions_WhenRecentSettledRowsLackThem()
+    {
+        var service = new ForecastEvaluationService();
+        const string featureJson = """
+        {
+            "sourceSignals": { "bttsYes": 0.61 },
+            "modelOutputs": { "btts": 0.63 }
+        }
+        """;
+
+        var forecasts = new List<ForecastObservation>
+        {
+            CreateForecast(0.63, 0.66, occurred: true, featureJson)
+        };
+        forecasts[0].MatchDateTime = new DateTime(2026, 3, 1, 17, 0, 0, DateTimeKind.Utc);
+        forecasts[0].MatchLocalDate = new DateOnly(2026, 3, 1);
+        forecasts[0].CreatedAt = new DateTime(2026, 3, 1, 15, 0, 0, DateTimeKind.Utc);
+        forecasts[0].HomeTeam = "PopulatedHome";
+
+        for (var i = 0; i < 45; i++)
+        {
+            var emptyForecast = CreateForecast(0.55, 0.55, occurred: i % 2 == 0, "{}");
+            emptyForecast.MatchDateTime = new DateTime(2026, 3, 12, 17, 0, 0, DateTimeKind.Utc).AddMinutes(i);
+            forecasts.Add(emptyForecast);
+        }
+
+        var stats = service.CalculateStats(Array.Empty<Prediction>(), forecasts);
+
+        Assert.Equal(40, stats.FeatureDiagnostics.Count);
+        Assert.Contains(stats.FeatureDiagnostics, d => d.HomeTeam == "PopulatedHome" && d.Contributions.Count == 2);
+    }
+
     private static ForecastObservation CreateForecast(
         double rawProbability,
         double calibratedProbability,

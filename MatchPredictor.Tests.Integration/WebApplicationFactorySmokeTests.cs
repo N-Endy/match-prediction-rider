@@ -1,6 +1,9 @@
 using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
 using MatchPredictor.Domain.Interfaces;
 using MatchPredictor.Domain.Models;
+using MatchPredictor.Web.Services;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -261,6 +264,41 @@ public class WebApplicationFactorySmokeTests
     }
 
     [Fact]
+    public async Task Analytics_WithBasicAuth_RendersDiagnosticsAndEmptyStates()
+    {
+        await using var factory = CreateFactory().WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<IAnalyticsQueries>();
+                services.AddScoped<IAnalyticsQueries, StubAnalyticsQueries>();
+            });
+        });
+        using var client = CreateHttpsClient(factory);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Basic",
+            Convert.ToBase64String(Encoding.ASCII.GetBytes("test:test")));
+
+        var response = await client.GetAsync("/analytics");
+        var html = await response.Content.ReadAsStringAsync();
+
+        response.EnsureSuccessStatusCode();
+        Assert.Contains("id=\"diagnostics-view\"", html);
+        Assert.Contains("data-mode=\"diagnostics\"", html);
+        Assert.Contains("30d Confidence Band Calibration", html);
+        Assert.Contains("60-70%", html);
+        Assert.Contains("No covariate drift snapshot has been recorded yet.", html);
+        Assert.Contains("No bookmaker disagreement shrinkage profiles have been built yet.", html);
+        Assert.Contains("No settled Operations Tipster tickets in the 30d window yet.", html);
+        Assert.Contains("120 settled live (p = 0.012)", html);
+        Assert.Contains("42/100 settled live", html);
+        Assert.Contains("Live Shadow Brier 0.182", html);
+        Assert.Contains("Threshold: &gt; +0.0025", html);
+        Assert.Contains("/js/analytics.js", html);
+        Assert.True(html.IndexOf("</head>", StringComparison.Ordinal) > html.IndexOf(".mp-analytics-mode-tabs", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task ValueBets_ReturnsTooManyRequests_WhenRateLimitExceeded()
     {
         await using var factory = CreateFactory();
@@ -446,5 +484,93 @@ public class WebApplicationFactorySmokeTests
     private sealed class StubBetslipGenerationService : IBetslipGenerationService
     {
         public Task GenerateDailyBetslipsAsync(string? runLabel = null) => Task.CompletedTask;
+    }
+
+    private sealed class StubAnalyticsQueries : IAnalyticsQueries
+    {
+        public Task<AnalyticsDataSnapshot> GetSnapshotAsync(
+            IReadOnlyCollection<DateOnly> windowDates,
+            DateTime promotionCutoffUtc,
+            CancellationToken cancellationToken = default)
+        {
+            var summary = new SelfAwarenessSummaryDto(
+                WindowDays: 30,
+                TotalAttributedCount: 25,
+                TotalMissCount: 7,
+                LastUpdatedUtc: DateTime.UtcNow,
+                FailureTaxonomy:
+                [
+                    new FailureTaxonomyItem("EdgeOverconfidence", 4, 57.1, 0.24)
+                ],
+                SignalLeaderboard:
+                [
+                    new SubModelLeaderboardRow("Calibrated", 25, 0.19, 0.72)
+                ],
+                ColdPockets: [],
+                ConfidenceBands:
+                [
+                    new BiasSliceReport
+                    {
+                        WindowDays = 30,
+                        SliceDimension = "ConfidenceBand",
+                        SliceKey = "60-70%",
+                        SampleCount = 20,
+                        HitRate = 0.65,
+                        ExpectedProbability = 0.64,
+                        CalibrationBias = 0.01,
+                        BrierScore = 0.21
+                    }
+                ],
+                DisagreementBuckets: [],
+                RiskAuditorLevels: [],
+                LineupEffectiveness: null);
+
+            return Task.FromResult(new AnalyticsDataSnapshot
+            {
+                SelfAwarenessSummary = summary,
+                TipsterMemory = new TipsterEpisodicMemoryDto(30, 0, 0, 0m, 0m, 0.0, [], [], [], [], false, null),
+                MarketMlProfiles =
+                [
+                    new MarketMlModelProfile
+                    {
+                        Market = PredictionMarket.BothTeamsScore,
+                        HoldoutSampleCount = 120,
+                        BaselineBrierScore = 0.210,
+                        CandidateBrierScore = 0.195,
+                        Improvement = 0.015,
+                        IsPromoted = true,
+                        IsShadow = false,
+                        ShadowSampleCount = 120,
+                        ShadowBrierScore = 0.182,
+                        PromotionPValue = 0.012
+                    },
+                    new MarketMlModelProfile
+                    {
+                        Market = PredictionMarket.Over25Goals,
+                        HoldoutSampleCount = 110,
+                        BaselineBrierScore = 0.220,
+                        CandidateBrierScore = 0.215,
+                        Improvement = 0.005,
+                        IsPromoted = false,
+                        IsShadow = true,
+                        ShadowSampleCount = 42,
+                        ShadowBrierScore = 0.209,
+                        PromotionPValue = 1.0
+                    }
+                ],
+                IsotonicProfiles = new Dictionary<PredictionMarket, IsotonicCalibrationProfile>
+                {
+                    [PredictionMarket.BothTeamsScore] = new IsotonicCalibrationProfile
+                    {
+                        Market = PredictionMarket.BothTeamsScore,
+                        ValidationSampleCount = 60,
+                        BaselineBrierScore = 0.210,
+                        ValidationBrierScore = 0.205,
+                        Improvement = 0.005,
+                        IsRecommended = true
+                    }
+                }
+            });
+        }
     }
 }

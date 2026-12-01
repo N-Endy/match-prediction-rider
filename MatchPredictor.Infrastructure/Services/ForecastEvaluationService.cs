@@ -134,7 +134,8 @@ public class ForecastEvaluationService : IForecastEvaluationService
     private static List<ForecastFeatureDiagnostic> BuildFeatureDiagnostics(IReadOnlyCollection<ForecastObservation> settledForecasts)
     {
         return settledForecasts
-            .OrderByDescending(forecast => forecast.MatchDateTime ?? DateTime.MinValue)
+            .OrderByDescending(forecast => HasStoredContributions(forecast.FeatureContributionsJson))
+            .ThenByDescending(forecast => forecast.MatchDateTime ?? DateTime.MinValue)
             .ThenByDescending(forecast => forecast.CreatedAt)
             .Take(MaxFeatureDiagnostics)
             .Select(forecast => new ForecastFeatureDiagnostic
@@ -153,6 +154,10 @@ public class ForecastEvaluationService : IForecastEvaluationService
             })
             .ToList();
     }
+
+    private static bool HasStoredContributions(string? featureContributionsJson) =>
+        !string.IsNullOrWhiteSpace(featureContributionsJson) &&
+        !string.Equals(featureContributionsJson.Trim(), "{}", StringComparison.Ordinal);
 
     private static bool ReadStatisticalSignalApplied(string? featureContributionsJson)
     {

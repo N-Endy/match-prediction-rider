@@ -107,6 +107,16 @@
                 <div class="mp-read-detail">@drift.RecommendedAction</div>
             </div>
         }
+        else
+        {
+            <div class="mp-category-stats mp-analytics-panel-gap">
+                <div class="mp-cat-header">
+                    <h3 class="mp-analytics-panel-title">Covariate Feature Drift</h3>
+                    <span class="mp-read-badge mp-read-badge-caution">Pending</span>
+                </div>
+                <p class="mp-read-detail">No covariate drift snapshot has been recorded yet. Run <code>feature-drift-check</code> or wait for the nightly job to compare reference and current feature distributions.</p>
+            </div>
+        }
 
         @if (Model.SelfAwarenessSummary is not null)
         {
@@ -170,6 +180,29 @@
                                 {
                                     <span class="mp-read-badge mp-read-badge-avoid">
                                         @pocket.SliceDimension · @pocket.SliceKey: Hit @pocket.HitRate.ToString("P1") vs Exp @pocket.ExpectedProbability.ToString("P1") (Bias @pocket.CalibrationBias.ToString("+0.0%;-0.0%;0.0%")@(pocket.FlatStakeRoiPercent.HasValue ? $", ROI {pocket.FlatStakeRoiPercent.Value:+0.0;-0.0;0.0}%" : ""), n=@pocket.SampleCount)
+                                    </span>
+                                }
+                            </div>
+                        </div>
+                    }
+
+                    @if (awareness.ConfidenceBands.Any())
+                    {
+                        <div class="mp-category-row">
+                            <div class="mp-cat-header">
+                                <span class="mp-cat-name">30d Confidence Band Calibration</span>
+                                <span class="mp-cat-details">Realized hit rate vs expected probability by confidence tier</span>
+                            </div>
+                            <div class="mp-read-strip">
+                                @foreach (var band in awareness.ConfidenceBands)
+                                {
+                                    var bandBadge = band.IsColdPocket
+                                        ? "mp-read-badge-avoid"
+                                        : band.CalibrationBias >= -0.02
+                                            ? "mp-read-badge-strong"
+                                            : "mp-read-badge-caution";
+                                    <span class="mp-read-badge @bandBadge">
+                                        @band.SliceKey: Hit @band.HitRate.ToString("P1") vs Exp @band.ExpectedProbability.ToString("P1") (Bias @band.CalibrationBias.ToString("+0.0%;-0.0%;0.0%"), n=@band.SampleCount)
                                     </span>
                                 }
                             </div>
@@ -244,60 +277,75 @@
             </div>
         }
 
-        @if (Model.ShrinkageProfiles.Any() || (Model.TipsterMemory is not null && Model.TipsterMemory.TotalSettledTickets > 0))
-        {
-            <div class="mp-category-stats mp-analytics-panel-gap">
-                <h3 class="mp-analytics-panel-title">Self-Correction &amp; AI Tipster Memory</h3>
+        <div class="mp-category-stats mp-analytics-panel-gap">
+            <h3 class="mp-analytics-panel-title">Self-Correction &amp; AI Tipster Memory</h3>
 
+            <div class="mp-category-row">
+                <div class="mp-cat-header">
+                    <span class="mp-cat-name">Bookmaker Disagreement Shrinkage</span>
+                    <span class="mp-cat-details">Holdout-gated pull toward market odds when divergence &gt; +10%</span>
+                </div>
                 @if (Model.ShrinkageProfiles.Any())
                 {
-                    <div class="mp-category-row">
-                        <div class="mp-cat-header">
-                            <span class="mp-cat-name">Bookmaker Disagreement Shrinkage</span>
-                            <span class="mp-cat-details">Holdout-gated pull toward market odds when divergence &gt; +10%</span>
-                        </div>
-                        <div class="mp-read-strip">
-                            @foreach (var sp in Model.ShrinkageProfiles)
-                            {
-                                <span class="mp-read-badge @(sp.IsPromoted ? "mp-read-badge-strong" : "mp-read-badge-caution")">
-                                    @sp.Market.ToDisplayName(): @(sp.IsPromoted ? $"Active α={sp.ShrinkageAlpha:P0}" : "Inactive") (Base @sp.BaselineHoldoutBrier.ToString("0.000") → @sp.CandidateHoldoutBrier.ToString("0.000"))
-                                </span>
-                            }
-                        </div>
+                    <div class="mp-read-strip">
+                        @foreach (var sp in Model.ShrinkageProfiles)
+                        {
+                            <span class="mp-read-badge @(sp.IsPromoted ? "mp-read-badge-strong" : "mp-read-badge-caution")">
+                                @sp.Market.ToDisplayName(): @(sp.IsPromoted ? $"Active α={sp.ShrinkageAlpha:P0}" : "Inactive") (Base @sp.BaselineHoldoutBrier.ToString("0.000") → @sp.CandidateHoldoutBrier.ToString("0.000"))
+                            </span>
+                        }
                     </div>
                 }
+                else
+                {
+                    <p class="mp-read-detail">No bookmaker disagreement shrinkage profiles have been built yet. Run <code>daily-analysis</code> to evaluate holdout shrinkage.</p>
+                }
+            </div>
 
+            <div class="mp-category-row">
                 @if (Model.TipsterMemory is not null && Model.TipsterMemory.TotalSettledTickets > 0)
                 {
                     var tip = Model.TipsterMemory;
-                    <div class="mp-category-row">
-                        <div class="mp-cat-header">
-                            <span class="mp-cat-name">Operations Tipster 30d P&amp;L (@tip.TotalWonTickets/@tip.TotalSettledTickets won)</span>
-                            <span class="mp-cat-details">Net @tip.TotalRealizedUnitsPnl.ToString("+0.00;-0.00;0.00")u · ROI @tip.OverallRoiPercent.ToString("+0.0;-0.0;0.0")%</span>
-                        </div>
-                        <div class="mp-read-strip">
-                            @foreach (var pillar in tip.PillarBreakdown)
-                            {
-                                <span class="mp-read-badge @(pillar.RealizedUnitsPnl >= 0 ? "mp-read-badge-strong" : "mp-read-badge-avoid")">
-                                    @pillar.PillarKind: @pillar.WonTickets/@pillar.SettledTickets · @pillar.RealizedUnitsPnl.ToString("+0.00;-0.00;0.00")u (@pillar.RoiPercent.ToString("+0.0;-0.0;0.0")%)
-                                </span>
-                            }
-                            @foreach (var engine in tip.EngineBreakdown)
-                            {
-                                <span class="mp-read-badge @(engine.RealizedUnitsPnl >= 0 ? "mp-read-badge-strong" : "mp-read-badge-caution")">
-                                    @engine.EngineMode: @engine.WonTickets/@engine.SettledTickets · @engine.RoiPercent.ToString("+0.0;-0.0;0.0")%
-                                </span>
-                            }
-                        </div>
+                    <div class="mp-cat-header">
+                        <span class="mp-cat-name">Operations Tipster 30d P&amp;L (@tip.TotalWonTickets/@tip.TotalSettledTickets won)</span>
+                        <span class="mp-cat-details">Net @tip.TotalRealizedUnitsPnl.ToString("+0.00;-0.00;0.00")u · ROI @tip.OverallRoiPercent.ToString("+0.0;-0.0;0.0")%</span>
+                    </div>
+                    <div class="mp-read-strip">
+                        @foreach (var pillar in tip.PillarBreakdown)
+                        {
+                            <span class="mp-read-badge @(pillar.RealizedUnitsPnl >= 0 ? "mp-read-badge-strong" : "mp-read-badge-avoid")">
+                                @pillar.PillarKind: @pillar.WonTickets/@pillar.SettledTickets · @pillar.RealizedUnitsPnl.ToString("+0.00;-0.00;0.00")u (@pillar.RoiPercent.ToString("+0.0;-0.0;0.0")%)
+                            </span>
+                        }
+                        @foreach (var engine in tip.EngineBreakdown)
+                        {
+                            <span class="mp-read-badge @(engine.RealizedUnitsPnl >= 0 ? "mp-read-badge-strong" : "mp-read-badge-caution")">
+                                @engine.EngineMode: @engine.WonTickets/@engine.SettledTickets · @engine.RoiPercent.ToString("+0.0;-0.0;0.0")%
+                            </span>
+                        }
                     </div>
                 }
+                else
+                {
+                    <div class="mp-cat-header">
+                        <span class="mp-cat-name">Operations Tipster 30d P&amp;L</span>
+                        <span class="mp-cat-details">0 settled tickets</span>
+                    </div>
+                    <p class="mp-read-detail">No settled Operations Tipster tickets in the 30d window yet.</p>
+                }
             </div>
+        </div>
+
+        @{
+            var populatedFeatureDiagnostics = Model.Last7DaysStats.FeatureDiagnostics
+                .Where(diagnostic => diagnostic.Contributions.Any())
+                .ToList();
         }
 
         <div class="mp-stat-grid">
             <div class="mp-stat-card">
-                <div class="mp-stat-label">Feature Samples</div>
-                <div class="mp-stat-value mp-stat-value-compact">@Model.Last7DaysStats.FeatureDiagnostics.Count</div>
+                <div class="mp-stat-label">Feature Samples (7d)</div>
+                <div class="mp-stat-value mp-stat-value-compact">@populatedFeatureDiagnostics.Count</div>
             </div>
             <div class="mp-stat-card">
                 <div class="mp-stat-label">Backtest Runs</div>
@@ -318,15 +366,28 @@
         </div>
 
         <div class="mp-category-stats mp-analytics-panel-gap">
-            <h3 class="mp-analytics-panel-title">Recent Feature Contributions</h3>
-            @if (Model.Last7DaysStats.FeatureDiagnostics.Any())
+            <h3 class="mp-analytics-panel-title">Recent Feature Contributions (7d Settled)</h3>
+            @if (populatedFeatureDiagnostics.Any())
             {
-                @foreach (var diagnostic in Model.Last7DaysStats.FeatureDiagnostics.Take(8))
+                @foreach (var diagnostic in populatedFeatureDiagnostics.Take(8))
                 {
+                    var hitClass = diagnostic.OutcomeOccurred == true
+                        ? "mp-read-badge-strong"
+                        : diagnostic.OutcomeOccurred == false
+                            ? "mp-read-badge-avoid"
+                            : "mp-read-badge-caution";
+                    var hitLabel = diagnostic.OutcomeOccurred == true
+                        ? "Hit"
+                        : diagnostic.OutcomeOccurred == false
+                            ? "Miss"
+                            : "Pending";
                     <div class="mp-category-row">
                         <div class="mp-cat-header">
                             <span class="mp-cat-name">@diagnostic.HomeTeam vs @diagnostic.AwayTeam · @diagnostic.MarketName</span>
-                            <span class="mp-cat-details">@diagnostic.CalibratedProbability.ToString("P1") calibrated</span>
+                            <span class="mp-cat-details">
+                                @diagnostic.RawProbability.ToString("P0") → @diagnostic.CalibratedProbability.ToString("P1") calibrated
+                                <span class="mp-read-badge @hitClass">@hitLabel</span>
+                            </span>
                         </div>
                         <div class="mp-read-detail">
                             @diagnostic.League · @diagnostic.PredictedOutcome · statistical signal @(diagnostic.StatisticalSignalApplied ? "applied" : "not applied")
@@ -342,7 +403,7 @@
             }
             else
             {
-                <p class="mp-read-detail">No settled forecasts with stored feature contributions are available in this window yet.</p>
+                <p class="mp-read-detail">No settled forecasts with stored feature contributions are available in the 7-day window yet.</p>
             }
         </div>
 
@@ -377,7 +438,7 @@
         <div class="mp-category-stats mp-analytics-panel-gap">
             <h3 class="mp-analytics-panel-title">ML Promotion Status</h3>
             <p class="mp-read-detail" style="margin-bottom: 12px;">
-                Models are trained per-market on 180-day settled history. Promoted champions blend into live probabilities. Challengers run in shadow mode until reaching 100+ live settled predictions with statistically significant improvement (p &lt; 0.05).
+                Models are trained per-market on 180-day settled history. Initial champions bootstrap on holdout improvement (&ge; +0.0015), after which challengers run in shadow mode until reaching 100+ live settled predictions with statistically significant improvement (p &lt; 0.05).
             </p>
             @if (Model.MarketMlProfiles.Any())
             {
@@ -391,9 +452,16 @@
                             <span class="mp-cat-details">
                                 <span class="mp-read-badge @badgeClass" style="margin-right: 4px;">@statusLabel</span>
                                 @profile.HoldoutSampleCount holdout
-                                @if (profile.IsShadow && profile.ShadowSampleCount > 0)
+                                @if (profile.ShadowSampleCount > 0)
                                 {
-                                    <span> · @profile.ShadowSampleCount settled live (p = @(profile.PromotionPValue?.ToString("0.000") ?? "--"))</span>
+                                    if (profile.ShadowSampleCount >= 100)
+                                    {
+                                        <span> · @profile.ShadowSampleCount settled live (p = @(profile.PromotionPValue?.ToString("0.000") ?? "--"))</span>
+                                    }
+                                    else
+                                    {
+                                        <span> · @profile.ShadowSampleCount/100 settled live</span>
+                                    }
                                 }
                             </span>
                         </div>
@@ -418,7 +486,7 @@
         <div class="mp-category-stats">
             <h3 class="mp-analytics-panel-title">Isotonic Calibration Profiles</h3>
             <p class="mp-read-detail" style="margin-bottom: 12px;">
-                Non-parametric step calibration. Requires holdout Brier improvement &gt; +0.0025 over parametric Beta calibration to be recommended for live promotion, preventing step-function overfitting on thin tails.
+                Non-parametric step calibration. Requires holdout Brier improvement &gt; +0.0025 over the active baseline calibrator (Beta or Bucket) to be recommended for live promotion, preventing step-function overfitting on thin tails.
             </p>
             @if (Model.IsotonicProfiles.Any())
             {
@@ -438,7 +506,7 @@
                             <span class="mp-read-badge mp-read-badge-caution">Base @profile.BaselineBrierScore.ToString("0.000")</span>
                             <span class="mp-read-badge mp-read-badge-caution">Iso @profile.ValidationBrierScore.ToString("0.000")</span>
                             <span class="mp-read-badge @(profile.Improvement > 0 ? "mp-read-badge-strong" : "mp-read-badge-avoid")">Delta @profile.Improvement.ToString("+0.000;-0.000;0.000")</span>
-                            <span class="mp-read-badge @(profile.Improvement >= 0.0025 ? "mp-read-badge-strong" : "mp-read-badge-caution")">Threshold: +0.0025</span>
+                            <span class="mp-read-badge @(profile.Improvement > 0.0025 ? "mp-read-badge-strong" : "mp-read-badge-caution")">Threshold: &gt; +0.0025</span>
                         </div>
                     </div>
                 }
@@ -545,8 +613,10 @@
 </div>
 
 @section Scripts {
-<script src="~/js/analytics.js" asp-append-version="true"></script>
+    <script src="~/js/analytics.js" asp-append-version="true"></script>
+}
 
+@section Head {
 <style>
     .mp-analytics-mode-tabs,
     .mp-analytics-tabs {

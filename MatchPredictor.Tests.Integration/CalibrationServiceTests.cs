@@ -331,6 +331,45 @@ public class CalibrationServiceTests
         Assert.True(weightedHitRate > 0.55);
     }
 
+    [Fact]
+    public async Task RebuildProfilesAsync_BenchmarksIsotonicAgainstBucketCalibration_WhenBetaIsNotRecommended()
+    {
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString("N"))
+            .Options;
+
+        await using var context = new ApplicationDbContext(options);
+        var now = DateTime.UtcNow;
+
+        // Constant raw probability (0.35) where true outcome rate is ~0.70.
+        // Beta calibration stays non-recommended (no probability spread), while Bucket
+        // calibration adapts the 0.35 bucket toward ~0.70 — so Isotonic should NOT claim
+        // huge improvement over an uncalibrated 0.35 baseline.
+        for (var index = 0; index < 80; index++)
+        {
+            context.ForecastObservations.Add(CreateForecast(
+                now.AddDays(-80 + index),
+                rawProbability: 0.35,
+                outcomeOccurred: index % 10 < 7,
+                index));
+        }
+
+        await context.SaveChangesAsync();
+
+        var service = new CalibrationService(context);
+        await service.RebuildProfilesAsync();
+
+        var betaProfile = await context.BetaCalibrationProfiles
+            .SingleAsync(profile => profile.Market == PredictionMarket.Over25Goals);
+        var isotonicProfile = await context.IsotonicCalibrationProfiles
+            .SingleAsync(profile => profile.Market == PredictionMarket.Over25Goals);
+
+        Assert.False(betaProfile.IsRecommended);
+        Assert.False(isotonicProfile.IsRecommended);
+        // Baseline Brier against Bucket calibration (~0.21) must not reflect raw 0.35 Brier (~0.33).
+        Assert.True(isotonicProfile.BaselineBrierScore < 0.24);
+    }
+
     private static ForecastObservation CreateForecast(
         DateTime settledAt,
         double rawProbability,
