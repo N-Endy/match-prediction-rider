@@ -357,6 +357,21 @@ public class AnalyticsModel : PageModel
 
     private static string BuildTimelineDetail(PromotionHistory history)
     {
+        if (history.ChangeType == "ColdPocket")
+        {
+            if (history.NewNumericValue is > 0)
+            {
+                return $"Threshold boost +{history.NewNumericValue.Value:F2}, betslip penalty 15 (7d cooldown)";
+            }
+
+            if (history.PreviousNumericValue is > 0)
+            {
+                return $"Cleared +{history.PreviousNumericValue.Value:F2} threshold boost after cooldown";
+            }
+
+            return "League cold-pocket state updated";
+        }
+
         if (history.Improvement.HasValue)
         {
             return $"Delta {history.Improvement.Value:+0.000;-0.000;0.000}";

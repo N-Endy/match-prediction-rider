@@ -295,6 +295,7 @@ public class WebApplicationFactorySmokeTests
         Assert.Contains("Live Shadow Brier 0.182", html);
         Assert.Contains("Threshold: &gt; +0.0025", html);
         Assert.Contains("1X2-Derived", html);
+        Assert.Contains("Threshold boost &#x2B;0.04, betslip penalty 15 (7d cooldown)", html);
         Assert.Contains("/js/analytics.js", html);
         Assert.True(html.IndexOf("</head>", StringComparison.Ordinal) > html.IndexOf(".mp-analytics-mode-tabs", StringComparison.Ordinal));
     }
@@ -555,6 +556,19 @@ public class WebApplicationFactorySmokeTests
                         BrierScore = 0.152
                     }
                 },
+                RecentPromotionHistory =
+                [
+                    new PromotionHistory
+                    {
+                        Market = PredictionMarket.BothTeamsScore,
+                        ChangeType = "ColdPocket",
+                        PreviousValue = "Normal",
+                        NewValue = "Suppressed (afc - champions league elite)",
+                        PreviousNumericValue = 0.0,
+                        NewNumericValue = 0.04,
+                        EffectiveAt = DateTime.UtcNow
+                    }
+                ],
                 MarketMlProfiles =
                 [
                     new MarketMlModelProfile
