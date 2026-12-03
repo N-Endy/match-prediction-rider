@@ -28,6 +28,7 @@ public sealed class AnalyticsDataSnapshot
     public FeatureDriftSnapshot? LatestFeatureDrift { get; init; }
     public SelfAwarenessSummaryDto? SelfAwarenessSummary { get; init; }
     public TipsterEpisodicMemoryDto? TipsterMemory { get; init; }
+    public MlXgFeatureReadinessResult? XgFeatureReadiness { get; init; }
 }
 
 public interface IAnalyticsQueries
@@ -43,15 +44,18 @@ public sealed class AnalyticsQueries : IAnalyticsQueries
     private readonly ApplicationDbContext _dbContext;
     private readonly IErrorAttributionService? _errorAttributionService;
     private readonly ITipsterEpisodicMemoryService? _tipsterEpisodicMemoryService;
+    private readonly IMlXgFeatureReadiness? _mlXgFeatureReadiness;
 
     public AnalyticsQueries(
         ApplicationDbContext dbContext,
         IErrorAttributionService? errorAttributionService = null,
-        ITipsterEpisodicMemoryService? tipsterEpisodicMemoryService = null)
+        ITipsterEpisodicMemoryService? tipsterEpisodicMemoryService = null,
+        IMlXgFeatureReadiness? mlXgFeatureReadiness = null)
     {
         _dbContext = dbContext;
         _errorAttributionService = errorAttributionService;
         _tipsterEpisodicMemoryService = tipsterEpisodicMemoryService;
+        _mlXgFeatureReadiness = mlXgFeatureReadiness;
     }
 
     public async Task<AnalyticsDataSnapshot> GetSnapshotAsync(
@@ -103,10 +107,13 @@ public sealed class AnalyticsQueries : IAnalyticsQueries
             .OrderBy(profile => profile.Market)
             .ToListAsync(cancellationToken);
 
-        var shrinkageProfiles = await _dbContext.DisagreementShrinkageProfiles
-            .AsNoTracking()
+        var shrinkageProfiles = (await _dbContext.DisagreementShrinkageProfiles
+                .AsNoTracking()
+                .ToListAsync(cancellationToken))
             .OrderBy(profile => profile.Market)
-            .ToListAsync(cancellationToken);
+            .ThenBy(profile => string.Equals(profile.LeagueTier, "Global", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+            .ThenBy(profile => profile.LeagueTier, StringComparer.OrdinalIgnoreCase)
+            .ToList();
 
         var recentPromotionHistory = await _dbContext.PromotionHistories
             .AsNoTracking()
@@ -145,6 +152,9 @@ public sealed class AnalyticsQueries : IAnalyticsQueries
             new TipsterEpisodicMemoryService(_dbContext, NullLogger<TipsterEpisodicMemoryService>.Instance);
         var tipsterMemory = await memoryService.BuildEpisodicMemoryAsync(30, cancellationToken);
 
+        var xgReadinessService = _mlXgFeatureReadiness ?? new MlXgFeatureReadiness(_dbContext);
+        var xgFeatureReadiness = await xgReadinessService.EvaluateAsync(cancellationToken);
+
         return new AnalyticsDataSnapshot
         {
             Predictions = predictions,
@@ -162,7 +172,8 @@ public sealed class AnalyticsQueries : IAnalyticsQueries
             LatestSettlementMatchRateLog = latestSettlementMatchRateLog,
             LatestFeatureDrift = latestFeatureDrift,
             SelfAwarenessSummary = selfAwarenessSummary,
-            TipsterMemory = tipsterMemory
+            TipsterMemory = tipsterMemory,
+            XgFeatureReadiness = xgFeatureReadiness
         };
     }
 }

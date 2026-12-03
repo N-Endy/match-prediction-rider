@@ -13,6 +13,9 @@ public sealed class LineupAvailabilityService : ILineupAvailabilityService
     private const double MaxDefenseAdjustment = 0.25;
     private const double PerMissingStarPenalty = 0.08;
     private const double PerMissingStarterDefensePenalty = 0.06;
+    private const int MinThrottleEvaluationSamples = 20;
+    private const double MildDegradationBrierThreshold = -0.002;
+    private const double SevereDegradationBrierThreshold = -0.008;
 
     private readonly ApplicationDbContext _db;
     private readonly ILogger<LineupAvailabilityService> _logger;
@@ -131,6 +134,8 @@ public sealed class LineupAvailabilityService : ILineupAvailabilityService
             .GroupBy(s => s.FixtureKey, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
 
+        var throttleMultiplier = await ResolveLineupThrottleMultiplierAsync(ct);
+
         foreach (var observation in upcomingObservations)
         {
             if (!latestLineups.TryGetValue(observation.FixtureKey, out var lineup))
@@ -155,8 +160,30 @@ public sealed class LineupAvailabilityService : ILineupAvailabilityService
                     catch (JsonException) { }
                 }
 
+                var netHomeAdvantage = (lineup.HomeAttackAdjustment - lineup.AwayDefenseAdjustment)
+                                     - (lineup.AwayAttackAdjustment - lineup.HomeDefenseAdjustment);
+                var netGoalShift = (lineup.HomeAttackAdjustment + lineup.AwayAttackAdjustment)
+                                 + (lineup.HomeDefenseAdjustment + lineup.AwayDefenseAdjustment);
+
+                var rawProbShift = observation.Market switch
+                {
+                    PredictionMarket.HomeWin => netHomeAdvantage * 0.15,
+                    PredictionMarket.AwayWin => -netHomeAdvantage * 0.15,
+                    PredictionMarket.Over25Goals => netGoalShift * 0.10,
+                    PredictionMarket.Under25Goals => -netGoalShift * 0.10,
+                    PredictionMarket.BothTeamsScore => Math.Min(lineup.HomeAttackAdjustment, lineup.AwayAttackAdjustment) * 0.10,
+                    PredictionMarket.Draw => -Math.Abs(netHomeAdvantage) * 0.08,
+                    _ => 0.0
+                };
+
+                var probShift = rawProbShift * throttleMultiplier;
+                var isThrottled = throttleMultiplier <= 0.0;
+
                 contributions["lineupConfirmed"] = true;
-                contributions["lineupAdjusted"] = true;
+                contributions["lineupAdjusted"] = !isThrottled;
+                contributions["lineupThrottleMultiplier"] = throttleMultiplier;
+                contributions["lineupThrottled"] = isThrottled;
+                contributions["proposedLineupShift"] = Math.Round(rawProbShift, 6);
                 if (!contributions.ContainsKey("preLineupCalibratedProbability") && observation.CalibratedProbability > 0)
                 {
                     contributions["preLineupCalibratedProbability"] = Math.Round(observation.CalibratedProbability, 6);
@@ -178,23 +205,7 @@ public sealed class LineupAvailabilityService : ILineupAvailabilityService
 
                 observation.FeatureContributionsJson = JsonSerializer.Serialize(contributions);
 
-                var netHomeAdvantage = (lineup.HomeAttackAdjustment - lineup.AwayDefenseAdjustment)
-                                     - (lineup.AwayAttackAdjustment - lineup.HomeDefenseAdjustment);
-                var netGoalShift = (lineup.HomeAttackAdjustment + lineup.AwayAttackAdjustment)
-                                 + (lineup.HomeDefenseAdjustment + lineup.AwayDefenseAdjustment);
-
-                var probShift = observation.Market switch
-                {
-                    PredictionMarket.HomeWin => netHomeAdvantage * 0.15,
-                    PredictionMarket.AwayWin => -netHomeAdvantage * 0.15,
-                    PredictionMarket.Over25Goals => netGoalShift * 0.10,
-                    PredictionMarket.Under25Goals => -netGoalShift * 0.10,
-                    PredictionMarket.BothTeamsScore => Math.Min(lineup.HomeAttackAdjustment, lineup.AwayAttackAdjustment) * 0.10,
-                    PredictionMarket.Draw => -Math.Abs(netHomeAdvantage) * 0.08,
-                    _ => 0.0
-                };
-
-                if (Math.Abs(probShift) > 0.0001)
+                if (!isThrottled && Math.Abs(probShift) > 0.0001)
                 {
                     if (observation.CorrectedProbability > 0)
                     {
@@ -213,30 +224,81 @@ public sealed class LineupAvailabilityService : ILineupAvailabilityService
             }
         }
 
-        NormalizeUpcomingObservations(upcomingObservations);
+        if (throttleMultiplier > 0.0)
+        {
+            NormalizeUpcomingObservations(upcomingObservations);
+        }
 
         var matchingPredictions = await _db.Predictions
             .Where(p => fixtureKeys.Contains(p.FixtureKey) && p.IsCurrentRevision)
             .ToListAsync(ct);
 
-        foreach (var observation in upcomingObservations)
+        if (throttleMultiplier > 0.0)
         {
-            var matchingPred = matchingPredictions.FirstOrDefault(p =>
-                p.FixtureKey == observation.FixtureKey &&
-                PredictionMarketExtensions.TryFromCategory(p.PredictionCategory, out var m) &&
-                m == observation.Market);
-
-            if (matchingPred != null && observation.CalibratedProbability > 0)
+            foreach (var observation in upcomingObservations)
             {
-                matchingPred.ConfidenceScore = (decimal)observation.CalibratedProbability;
-                if (observation.CorrectedProbability > 0)
+                var matchingPred = matchingPredictions.FirstOrDefault(p =>
+                    p.FixtureKey == observation.FixtureKey &&
+                    PredictionMarketExtensions.TryFromCategory(p.PredictionCategory, out var m) &&
+                    m == observation.Market &&
+                    (observation.Market is not (PredictionMarket.DoubleChance or PredictionMarket.BothTeamsScore) ||
+                     string.Equals(p.PredictedOutcome, observation.PredictedOutcome, StringComparison.OrdinalIgnoreCase)));
+
+                if (matchingPred != null && observation.CalibratedProbability > 0)
                 {
-                    matchingPred.RawConfidenceScore = (decimal)observation.CorrectedProbability;
+                    matchingPred.ConfidenceScore = (decimal)observation.CalibratedProbability;
+                    if (observation.CorrectedProbability > 0)
+                    {
+                        matchingPred.RawConfidenceScore = (decimal)observation.CorrectedProbability;
+                    }
                 }
             }
         }
 
         await _db.SaveChangesAsync(ct);
+    }
+
+    internal static double CalculateThrottleMultiplier(BiasSliceReport? lineupSlice)
+    {
+        if (lineupSlice is null || lineupSlice.SampleCount < MinThrottleEvaluationSamples)
+        {
+            return 1.0;
+        }
+
+        // CalibrationBias on LineupEffectiveness stores (PreLineupBrier - PostLineupBrier).
+        // Negative values mean lineup shifts worsened Brier loss.
+        if (lineupSlice.CalibrationBias < SevereDegradationBrierThreshold)
+        {
+            return 0.0;
+        }
+
+        if (lineupSlice.CalibrationBias < MildDegradationBrierThreshold)
+        {
+            return 0.5;
+        }
+
+        return 1.0;
+    }
+
+    private async Task<double> ResolveLineupThrottleMultiplierAsync(CancellationToken ct)
+    {
+        var lineupSlice = await _db.BiasSliceReports
+            .AsNoTracking()
+            .Where(s => s.SliceDimension == ErrorAttributionService.SliceDimensionLineupEffectiveness)
+            .OrderByDescending(s => s.UpdatedAtUtc)
+            .FirstOrDefaultAsync(ct);
+
+        var multiplier = CalculateThrottleMultiplier(lineupSlice);
+        if (multiplier < 1.0 && lineupSlice is not null)
+        {
+            _logger.LogInformation(
+                "Lineup adjustment auto-throttled to {Multiplier:0.0}x based on 30d LineupEffectiveness (n={Samples}, Brier delta={Delta:+0.000;-0.000;0.000}).",
+                multiplier,
+                lineupSlice.SampleCount,
+                lineupSlice.CalibrationBias);
+        }
+
+        return multiplier;
     }
 
     private static void NormalizeUpcomingObservations(List<ForecastObservation> observations)
@@ -256,6 +318,18 @@ public sealed class LineupAvailabilityService : ILineupAvailabilityService
                     home.CalibratedProbability = Math.Clamp(home.CalibratedProbability / sum, 0.01, 0.98);
                     draw.CalibratedProbability = Math.Clamp(draw.CalibratedProbability / sum, 0.01, 0.98);
                     away.CalibratedProbability = Math.Clamp(1.0 - home.CalibratedProbability - draw.CalibratedProbability, 0.01, 0.98);
+                }
+
+                foreach (var dc in obsList.Where(o => o.Market == PredictionMarket.DoubleChance))
+                {
+                    var normOutcome = (dc.PredictedOutcome ?? string.Empty).Trim().ToUpperInvariant();
+                    dc.CalibratedProbability = normOutcome switch
+                    {
+                        "1X" or "1/X" => Math.Clamp(home.CalibratedProbability + draw.CalibratedProbability, 0.01, 0.99),
+                        "X2" or "X/2" => Math.Clamp(away.CalibratedProbability + draw.CalibratedProbability, 0.01, 0.99),
+                        "12" or "1/2" => Math.Clamp(home.CalibratedProbability + away.CalibratedProbability, 0.01, 0.99),
+                        _ => dc.CalibratedProbability
+                    };
                 }
             }
 

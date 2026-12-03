@@ -249,7 +249,8 @@ public class ApplicationDbContext : DbContext, IDataProtectionKeyContext
 
         modelBuilder.Entity<EnsembleWeightProfile>(entity =>
         {
-            entity.HasIndex(e => e.Market).IsUnique();
+            entity.Property(e => e.LeagueTier).HasMaxLength(32).HasDefaultValue("Global");
+            entity.HasIndex(e => new { e.Market, e.LeagueTier }).IsUnique();
         });
 
         modelBuilder.Entity<BetaCalibrationProfile>(entity =>
@@ -399,7 +400,8 @@ public class ApplicationDbContext : DbContext, IDataProtectionKeyContext
 
         modelBuilder.Entity<DisagreementShrinkageProfile>(entity =>
         {
-            entity.HasIndex(e => e.Market).IsUnique();
+            entity.Property(e => e.LeagueTier).HasMaxLength(32).HasDefaultValue("Global");
+            entity.HasIndex(e => new { e.Market, e.LeagueTier }).IsUnique();
         });
 
         modelBuilder.Entity<OperationsDossierRecord>(entity =>

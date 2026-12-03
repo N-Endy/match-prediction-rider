@@ -1,4 +1,5 @@
 using System.Text.Json;
+using MatchPredictor.Domain.Helpers;
 using MatchPredictor.Domain.Interfaces;
 using MatchPredictor.Domain.Models;
 using MatchPredictor.Infrastructure.Persistence;
@@ -33,7 +34,7 @@ public sealed class BookmakerShrinkageTuningService : IBookmakerShrinkageTuningS
 
     private readonly ApplicationDbContext _dbContext;
     private readonly ILogger<BookmakerShrinkageTuningService> _logger;
-    private Dictionary<PredictionMarket, DisagreementShrinkageProfile>? _profiles;
+    private Dictionary<(PredictionMarket Market, string LeagueTier), DisagreementShrinkageProfile>? _profiles;
     private bool? _cachedSignificantDrift;
 
     public BookmakerShrinkageTuningService(
@@ -44,11 +45,11 @@ public sealed class BookmakerShrinkageTuningService : IBookmakerShrinkageTuningS
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    private Dictionary<PredictionMarket, DisagreementShrinkageProfile> Profiles =>
+    private Dictionary<(PredictionMarket Market, string LeagueTier), DisagreementShrinkageProfile> Profiles =>
         _profiles ??= _dbContext.DisagreementShrinkageProfiles
             .AsNoTracking()
             .ToList()
-            .GroupBy(p => p.Market)
+            .GroupBy(p => (p.Market, LeagueEfficiencyTierClassifier.NormalizeTier(p.LeagueTier)))
             .ToDictionary(g => g.Key, g => g.First());
 
     private bool IsSignificantDriftRecentlyActive()
@@ -76,13 +77,44 @@ public sealed class BookmakerShrinkageTuningService : IBookmakerShrinkageTuningS
         bool hasSignificantDrift,
         out bool shrinkageApplied)
     {
+        return ApplyShrinkage(
+            market,
+            calibratedProbability,
+            bookmakerProbability,
+            hasSignificantDrift,
+            out shrinkageApplied,
+            league: null);
+    }
+
+    public double ApplyShrinkage(
+        PredictionMarket market,
+        double calibratedProbability,
+        double? bookmakerProbability,
+        bool hasSignificantDrift,
+        out bool shrinkageApplied,
+        string? league)
+    {
         shrinkageApplied = false;
         if (bookmakerProbability is null || bookmakerProbability <= 0.0 || bookmakerProbability >= 1.0)
         {
             return calibratedProbability;
         }
 
-        if (!Profiles.TryGetValue(market, out var profile) || !profile.IsPromoted || profile.ShrinkageAlpha <= 0.0)
+        var tier = LeagueEfficiencyTierClassifier.Classify(league);
+        DisagreementShrinkageProfile? profile = null;
+        if (tier != LeagueEfficiencyTierClassifier.Global &&
+            Profiles.TryGetValue((market, tier), out var tierProfile) &&
+            tierProfile.IsPromoted &&
+            tierProfile.ShrinkageAlpha > 0.0)
+        {
+            profile = tierProfile;
+        }
+        else if (Profiles.TryGetValue((market, LeagueEfficiencyTierClassifier.Global), out var globalProfile))
+        {
+            profile = globalProfile;
+        }
+
+        if (profile is null || !profile.IsPromoted || profile.ShrinkageAlpha <= 0.0)
         {
             return calibratedProbability;
         }
@@ -135,43 +167,21 @@ public sealed class BookmakerShrinkageTuningService : IBookmakerShrinkageTuningS
                 .Cast<ShrinkageSample>()
                 .ToList();
 
-            if (samples.Count < MinimumTrainingSamples + MinimumHoldoutSamples)
+            var globalProfile = EvaluateTierProfile(market, LeagueEfficiencyTierClassifier.Global, samples, nowUtc);
+            if (globalProfile is not null)
             {
-                continue;
+                rebuilt.Add(globalProfile);
             }
 
-            var splitIndex = Math.Clamp(
-                (int)Math.Round(samples.Count * 0.7),
-                MinimumTrainingSamples,
-                samples.Count - MinimumHoldoutSamples);
-
-            var training = samples.Take(splitIndex).ToList();
-            var holdout = samples.Skip(splitIndex).ToList();
-
-            var bestAlpha = SelectBestAlpha(training);
-            if (bestAlpha <= 0.0)
+            foreach (var tier in LeagueEfficiencyTierClassifier.SpecificTiers)
             {
-                continue;
+                var tierSamples = samples.Where(s => s.LeagueTier == tier).ToList();
+                var tierProfile = EvaluateTierProfile(market, tier, tierSamples, nowUtc);
+                if (tierProfile is not null)
+                {
+                    rebuilt.Add(tierProfile);
+                }
             }
-
-            var baselineBrier = EvaluateHoldoutBrier(holdout, alpha: 0.0);
-            var candidateBrier = EvaluateHoldoutBrier(holdout, bestAlpha);
-            var improvement = baselineBrier - candidateBrier;
-            var isPromoted = improvement >= MinimumBrierImprovement && candidateBrier < baselineBrier;
-
-            rebuilt.Add(new DisagreementShrinkageProfile
-            {
-                Market = market,
-                ShrinkageAlpha = bestAlpha,
-                DivergenceThreshold = DefaultDivergenceThreshold,
-                DriftBonusAlpha = DefaultDriftBonusAlpha,
-                TrainingSampleCount = training.Count,
-                HoldoutSampleCount = holdout.Count,
-                BaselineHoldoutBrier = baselineBrier,
-                CandidateHoldoutBrier = candidateBrier,
-                IsPromoted = isPromoted,
-                UpdatedAtUtc = nowUtc
-            });
         }
 
         var promotions = BuildPromotionHistory(previousProfiles, rebuilt, nowUtc);
@@ -197,13 +207,59 @@ public sealed class BookmakerShrinkageTuningService : IBookmakerShrinkageTuningS
         }
 
         await _dbContext.SaveChangesAsync(ct);
-        _profiles = rebuilt.ToDictionary(p => p.Market);
+        _profiles = rebuilt.ToDictionary(p => (p.Market, LeagueEfficiencyTierClassifier.NormalizeTier(p.LeagueTier)));
         _cachedSignificantDrift = null;
 
         _logger.LogInformation(
             "Bookmaker shrinkage tuning completed: {TotalCount} profiles evaluated, {PromotedCount} promoted.",
             rebuilt.Count,
             rebuilt.Count(p => p.IsPromoted));
+    }
+
+    private static DisagreementShrinkageProfile? EvaluateTierProfile(
+        PredictionMarket market,
+        string leagueTier,
+        IReadOnlyList<ShrinkageSample> samples,
+        DateTime nowUtc)
+    {
+        if (samples.Count < MinimumTrainingSamples + MinimumHoldoutSamples)
+        {
+            return null;
+        }
+
+        var splitIndex = Math.Clamp(
+            (int)Math.Round(samples.Count * 0.7),
+            MinimumTrainingSamples,
+            samples.Count - MinimumHoldoutSamples);
+
+        var training = samples.Take(splitIndex).ToList();
+        var holdout = samples.Skip(splitIndex).ToList();
+
+        var bestAlpha = SelectBestAlpha(training);
+        if (bestAlpha <= 0.0)
+        {
+            return null;
+        }
+
+        var baselineBrier = EvaluateHoldoutBrier(holdout, alpha: 0.0);
+        var candidateBrier = EvaluateHoldoutBrier(holdout, bestAlpha);
+        var improvement = baselineBrier - candidateBrier;
+        var isPromoted = improvement >= MinimumBrierImprovement && candidateBrier < baselineBrier;
+
+        return new DisagreementShrinkageProfile
+        {
+            Market = market,
+            LeagueTier = leagueTier,
+            ShrinkageAlpha = bestAlpha,
+            DivergenceThreshold = DefaultDivergenceThreshold,
+            DriftBonusAlpha = DefaultDriftBonusAlpha,
+            TrainingSampleCount = training.Count,
+            HoldoutSampleCount = holdout.Count,
+            BaselineHoldoutBrier = baselineBrier,
+            CandidateHoldoutBrier = candidateBrier,
+            IsPromoted = isPromoted,
+            UpdatedAtUtc = nowUtc
+        };
     }
 
     private static double SelectBestAlpha(IReadOnlyList<ShrinkageSample> training)
@@ -278,14 +334,15 @@ public sealed class BookmakerShrinkageTuningService : IBookmakerShrinkageTuningS
     }
 
     private static List<PromotionHistory> BuildPromotionHistory(
-        IReadOnlyDictionary<PredictionMarket, DisagreementShrinkageProfile> previous,
+        IReadOnlyDictionary<(PredictionMarket Market, string LeagueTier), DisagreementShrinkageProfile> previous,
         IReadOnlyCollection<DisagreementShrinkageProfile> next,
         DateTime nowUtc)
     {
         var history = new List<PromotionHistory>();
         foreach (var profile in next)
         {
-            previous.TryGetValue(profile.Market, out var prev);
+            var normalizedTier = LeagueEfficiencyTierClassifier.NormalizeTier(profile.LeagueTier);
+            previous.TryGetValue((profile.Market, normalizedTier), out var prev);
             var prevPromoted = prev?.IsPromoted == true;
             if (prevPromoted == profile.IsPromoted &&
                 Math.Abs((prev?.ShrinkageAlpha ?? 0.0) - profile.ShrinkageAlpha) < 0.001)
@@ -298,12 +355,16 @@ public sealed class BookmakerShrinkageTuningService : IBookmakerShrinkageTuningS
                 continue;
             }
 
+            var tierSuffix = normalizedTier == LeagueEfficiencyTierClassifier.Global
+                ? string.Empty
+                : $" [{normalizedTier}]";
+
             history.Add(new PromotionHistory
             {
                 Market = profile.Market,
                 ChangeType = "Shrinkage",
-                PreviousValue = prevPromoted ? $"Active ({prev!.ShrinkageAlpha:P0})" : "Inactive",
-                NewValue = profile.IsPromoted ? $"Active ({profile.ShrinkageAlpha:P0})" : "Inactive",
+                PreviousValue = (prevPromoted ? $"Active ({prev!.ShrinkageAlpha:P0})" : "Inactive") + tierSuffix,
+                NewValue = (profile.IsPromoted ? $"Active ({profile.ShrinkageAlpha:P0})" : "Inactive") + tierSuffix,
                 PreviousNumericValue = prevPromoted ? prev!.ShrinkageAlpha : 0.0,
                 NewNumericValue = profile.IsPromoted ? profile.ShrinkageAlpha : 0.0,
                 BaselineScore = profile.BaselineHoldoutBrier,
@@ -354,7 +415,8 @@ public sealed class BookmakerShrinkageTuningService : IBookmakerShrinkageTuningS
                 ModelProbability: Math.Clamp(forecast.CalibratedProbability, 1e-6, 1.0 - 1e-6),
                 BookmakerProbability: Math.Clamp(bkProb.Value, 1e-6, 1.0 - 1e-6),
                 Outcome: forecast.OutcomeOccurred == true,
-                Weight: RecencyWeighting.CalculateWeight(forecast.SettledAt ?? forecast.CreatedAt, RecencyHalfLifeDays));
+                Weight: RecencyWeighting.CalculateWeight(forecast.SettledAt ?? forecast.CreatedAt, RecencyHalfLifeDays),
+                LeagueTier: LeagueEfficiencyTierClassifier.Classify(forecast.League));
         }
         catch (JsonException)
         {
@@ -381,5 +443,6 @@ public sealed class BookmakerShrinkageTuningService : IBookmakerShrinkageTuningS
         double ModelProbability,
         double BookmakerProbability,
         bool Outcome,
-        double Weight);
+        double Weight,
+        string LeagueTier);
 }

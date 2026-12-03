@@ -25,6 +25,9 @@ public class ThresholdTuningService : IThresholdTuningService
     private const double BankerMinimumThreshold = 0.65;
     private const int MinimumLeagueSegmentSampleCount = 30;
     private const double MaxLeagueThresholdAdjustment = 0.03;
+    private const int MinimumEconomicGuardrailSamples = 15;
+    private const double MaxAllowedRoiDegradation = 0.03;
+    private const double MaxAllowedClvDegradation = 0.015;
     private static readonly PredictionMarket[] ActiveThresholdMarkets =
     [
         PredictionMarket.BothTeamsScore,
@@ -142,6 +145,8 @@ public class ThresholdTuningService : IThresholdTuningService
             .Where(forecast => ActiveThresholdMarkets.Contains(forecast.Market))
             .ToList();
 
+        var oddsLookup = await LoadForecastOddsLookupAsync(pointInTimeForecasts);
+
         var rebuiltProfiles = new List<ThresholdProfile>();
 
         var markets = ActiveThresholdMarkets
@@ -204,7 +209,8 @@ public class ThresholdTuningService : IThresholdTuningService
                 validationSelected.SampleCount >= Math.Min(MinimumValidationPublishedSampleCount, validationForecasts.Count) &&
                 validationSelected.PublishedPerWeek >= Math.Min(MinimumPublishedPerWeek, validationWindowDays / 7.0) &&
                 Math.Abs(trainingSelected.Threshold - fallbackThreshold) > 0.0001 &&
-                IsSignificantThresholdPromotion(validationForecasts, fallbackThreshold, trainingSelected.Threshold);
+                IsSignificantThresholdPromotion(validationForecasts, fallbackThreshold, trainingSelected.Threshold) &&
+                PassesEconomicNonDegradationGuardrail(validationForecasts, fallbackThreshold, trainingSelected.Threshold, oddsLookup);
 
             var activeValidation = isPromoted ? validationSelected : baselineValidation;
 
@@ -392,6 +398,152 @@ public class ThresholdTuningService : IThresholdTuningService
         var lowerBoundIndex = (int)Math.Floor(bootstrapIterations * 0.05);
         return bootstrapImprovements[lowerBoundIndex] > MinimumValidationImprovement;
     }
+
+    private async Task<Dictionary<string, ForecastOddsPair>> LoadForecastOddsLookupAsync(
+        IReadOnlyCollection<ForecastObservation> forecasts)
+    {
+        var runIds = forecasts
+            .Select(forecast => forecast.PredictionRunId)
+            .Where(id => id != Guid.Empty)
+            .Distinct()
+            .ToList();
+
+        if (runIds.Count == 0)
+        {
+            return new Dictionary<string, ForecastOddsPair>(StringComparer.OrdinalIgnoreCase);
+        }
+
+        var rows = await (from snapshot in _dbContext.PredictionOddsSnapshots.AsNoTracking()
+                          where runIds.Contains(snapshot.PredictionRunId) &&
+                                snapshot.DecimalOdds > 1.0 &&
+                                (snapshot.SnapshotKind == PredictionOddsSnapshotKind.Publish ||
+                                 snapshot.SnapshotKind == PredictionOddsSnapshotKind.Close)
+                          join prediction in _dbContext.Predictions.AsNoTracking()
+                              on snapshot.PredictionId equals prediction.Id
+                          select new
+                          {
+                              prediction.PredictionRunId,
+                              prediction.FixtureKey,
+                              prediction.PredictionCategory,
+                              prediction.PredictedOutcome,
+                              snapshot.SnapshotKind,
+                              snapshot.DecimalOdds,
+                              snapshot.CapturedAtUtc
+                          })
+            .ToListAsync();
+
+        var lookup = new Dictionary<string, ForecastOddsPair>(StringComparer.OrdinalIgnoreCase);
+        foreach (var group in rows.GroupBy(row =>
+                     BuildForecastOddsKey(row.PredictionRunId, row.FixtureKey, row.PredictionCategory, row.PredictedOutcome),
+                     StringComparer.OrdinalIgnoreCase))
+        {
+            var publishOdds = group
+                .Where(row => row.SnapshotKind == PredictionOddsSnapshotKind.Publish)
+                .OrderBy(row => row.CapturedAtUtc)
+                .Select(row => (double?)row.DecimalOdds)
+                .FirstOrDefault();
+
+            var closeOdds = group
+                .Where(row => row.SnapshotKind == PredictionOddsSnapshotKind.Close)
+                .OrderByDescending(row => row.CapturedAtUtc)
+                .Select(row => (double?)row.DecimalOdds)
+                .FirstOrDefault();
+
+            if (publishOdds is > 1.0)
+            {
+                lookup[group.Key] = new ForecastOddsPair(publishOdds.Value, closeOdds is > 1.0 ? closeOdds : null);
+            }
+        }
+
+        return lookup;
+    }
+
+    internal static bool PassesEconomicNonDegradationGuardrail(
+        IReadOnlyList<ForecastObservation> validationForecasts,
+        double fallbackThreshold,
+        double candidateThreshold,
+        IReadOnlyDictionary<string, ForecastOddsPair> oddsLookup)
+    {
+        if (oddsLookup.Count == 0)
+        {
+            return true;
+        }
+
+        var baselineMetrics = EvaluateEconomicMetrics(validationForecasts, fallbackThreshold, oddsLookup);
+        var candidateMetrics = EvaluateEconomicMetrics(validationForecasts, candidateThreshold, oddsLookup);
+
+        if (baselineMetrics.RoiSampleCount >= MinimumEconomicGuardrailSamples &&
+            candidateMetrics.RoiSampleCount >= MinimumEconomicGuardrailSamples &&
+            candidateMetrics.FlatStakeRoi < baselineMetrics.FlatStakeRoi - MaxAllowedRoiDegradation)
+        {
+            return false;
+        }
+
+        if (baselineMetrics.ClvSampleCount >= MinimumEconomicGuardrailSamples &&
+            candidateMetrics.ClvSampleCount >= MinimumEconomicGuardrailSamples &&
+            candidateMetrics.AverageClv < baselineMetrics.AverageClv - MaxAllowedClvDegradation)
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    private static (int RoiSampleCount, double FlatStakeRoi, int ClvSampleCount, double AverageClv) EvaluateEconomicMetrics(
+        IReadOnlyList<ForecastObservation> forecasts,
+        double threshold,
+        IReadOnlyDictionary<string, ForecastOddsPair> oddsLookup)
+    {
+        var roiCount = 0;
+        var roiSum = 0.0;
+        var clvCount = 0;
+        var clvSum = 0.0;
+
+        foreach (var forecast in forecasts)
+        {
+            if (forecast.CalibratedProbability < threshold || forecast.PredictionRunId == Guid.Empty)
+            {
+                continue;
+            }
+
+            var key = BuildForecastOddsKey(
+                forecast.PredictionRunId,
+                forecast.FixtureKey,
+                forecast.Market.ToCategory(),
+                forecast.PredictedOutcome);
+
+            if (!oddsLookup.TryGetValue(key, out var odds) || odds.PublishDecimalOdds <= 1.0)
+            {
+                continue;
+            }
+
+            roiCount++;
+            roiSum += forecast.OutcomeOccurred == true ? odds.PublishDecimalOdds - 1.0 : -1.0;
+
+            if (odds.CloseDecimalOdds is > 1.0)
+            {
+                clvCount++;
+                clvSum += (odds.PublishDecimalOdds / odds.CloseDecimalOdds.Value) - 1.0;
+            }
+        }
+
+        return (
+            RoiSampleCount: roiCount,
+            FlatStakeRoi: roiCount > 0 ? roiSum / roiCount : 0.0,
+            ClvSampleCount: clvCount,
+            AverageClv: clvCount > 0 ? clvSum / clvCount : 0.0);
+    }
+
+    internal static string BuildForecastOddsKey(
+        Guid predictionRunId,
+        string fixtureKey,
+        string predictionCategory,
+        string predictedOutcome)
+    {
+        return $"{predictionRunId:N}|{fixtureKey.Trim()}|{predictionCategory.Trim()}|{predictedOutcome.Trim()}";
+    }
+
+    internal sealed record ForecastOddsPair(double PublishDecimalOdds, double? CloseDecimalOdds);
 
     private static IEnumerable<ThresholdCandidate> BuildCandidates(
         PredictionMarket market,

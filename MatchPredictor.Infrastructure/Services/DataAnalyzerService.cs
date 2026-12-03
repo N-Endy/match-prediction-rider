@@ -47,9 +47,9 @@ public class DataAnalyzerService : IDataAnalyzerService
         _ensembleWeights = EnsembleWeights.ProductionDefault;
     }
 
-    private EnsembleWeights ResolveWeights(PredictionMarket market)
+    private EnsembleWeights ResolveWeights(PredictionMarket market, string? league = null)
     {
-        return _ensembleWeightProvider?.GetWeights(market, _ensembleWeights) ?? _ensembleWeights;
+        return _ensembleWeightProvider?.GetWeights(market, _ensembleWeights, league) ?? _ensembleWeights;
     }
 
     public IReadOnlyList<PredictionCandidate> BuildForecastCandidates(IEnumerable<MatchData> matches)
@@ -886,7 +886,8 @@ public class DataAnalyzerService : IDataAnalyzerService
                     preShrinkage,
                     bkProb,
                     hasSignificantDrift: false,
-                    out var shrinkageApplied);
+                    out var shrinkageApplied,
+                    match.League);
 
                 if (shrinkageApplied)
                 {
@@ -1087,7 +1088,7 @@ public class DataAnalyzerService : IDataAnalyzerService
     {
         (double Probability, bool HasMl) BlendFor(PredictionMarket market, double? bookmakerValue, double calculatorValue, double? statisticalValue)
         {
-            var weights = ResolveWeights(market);
+            var weights = ResolveWeights(market, match.League);
             var mlValue = _marketPredictionModelService?.TryPredict(match, market, calculatorValue, statisticalValue, bookmakerValue);
             var hasMl = mlValue is not null;
             var marketWeight = weights.Market;

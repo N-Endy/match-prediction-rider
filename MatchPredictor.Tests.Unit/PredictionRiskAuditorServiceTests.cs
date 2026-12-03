@@ -1,4 +1,5 @@
 using System.Text.Json;
+using MatchPredictor.Domain.Interfaces;
 using MatchPredictor.Domain.Models;
 using MatchPredictor.Infrastructure.Services;
 using MatchPredictor.Infrastructure.Services.Llm;
@@ -15,16 +16,88 @@ public class PredictionRiskAuditorServiceTests
         public string Provider => "test";
         public string Model => "test-model";
         public ChatCompletionsResult ResultToReturn { get; set; } = new() { Success = true, Content = "{}" };
+        public ChatCompletionsRequest? LastRequest { get; private set; }
 
         public Task<ChatCompletionsResult> CompleteAsync(ChatCompletionsRequest request, CancellationToken ct = default)
         {
+            LastRequest = request;
             return Task.FromResult(ResultToReturn);
         }
 
         public async IAsyncEnumerable<string> StreamAsync(ChatCompletionsRequest request, CancellationToken ct = default)
         {
+            LastRequest = request;
             yield return ResultToReturn.Content;
         }
+    }
+
+    private sealed class StubErrorAttributionService : IErrorAttributionService
+    {
+        public SelfAwarenessSummaryDto Summary { get; init; } = new(
+            WindowDays: 30,
+            TotalAttributedCount: 50,
+            TotalMissCount: 15,
+            LastUpdatedUtc: DateTime.UtcNow,
+            FailureTaxonomy: [new FailureTaxonomyItem("EdgeOverconfidence", 8, 53.3, 0.28)],
+            SignalLeaderboard: [new SubModelLeaderboardRow("Calibrated", 50, 0.20, 0.70)],
+            ColdPockets:
+            [
+                new BiasSliceReport
+                {
+                    WindowDays = 30,
+                    SliceDimension = "MarketLeague",
+                    SliceKey = "BothTeamsScore|Premier League",
+                    SampleCount = 24,
+                    HitRate = 0.46,
+                    ExpectedProbability = 0.64,
+                    CalibrationBias = -0.18,
+                    BrierScore = 0.27,
+                    FlatStakeRoiPercent = -12.4,
+                    IsColdPocket = true
+                }
+            ],
+            ConfidenceBands: [],
+            DisagreementBuckets: [],
+            RiskAuditorLevels:
+            [
+                new BiasSliceReport
+                {
+                    WindowDays = 30,
+                    SliceDimension = "RiskAuditor",
+                    SliceKey = "Blocked (RecommendPublish=false)",
+                    SampleCount = 25,
+                    HitRate = 0.72,
+                    ExpectedProbability = 0.62,
+                    CalibrationBias = 0.10,
+                    BrierScore = 0.21
+                }
+            ],
+            LineupEffectiveness: null);
+
+        public Task<int> RunNightlyAttributionAsync(CancellationToken ct = default) => Task.FromResult(0);
+
+        public Task<SelfAwarenessSummaryDto> GetSelfAwarenessSummaryAsync(int windowDays = 30, CancellationToken ct = default)
+            => Task.FromResult(Summary);
+    }
+
+    private sealed class StubTipsterMemoryService : ITipsterEpisodicMemoryService
+    {
+        public Task<int> SettlePendingOperationsTicketsAsync(CancellationToken ct = default) => Task.FromResult(0);
+
+        public Task<TipsterEpisodicMemoryDto> BuildEpisodicMemoryAsync(int windowDays = 30, CancellationToken ct = default)
+            => Task.FromResult(new TipsterEpisodicMemoryDto(
+                windowDays,
+                10,
+                6,
+                10m,
+                1.5m,
+                15.0,
+                [],
+                [],
+                [],
+                [],
+                true,
+                "Max PSI 0.29 on HomeXgRolling5"));
     }
 
     [Fact]
@@ -102,5 +175,65 @@ public class PredictionRiskAuditorServiceTests
         Assert.Equal("low", candidates[1].RiskLevel);
         Assert.True(candidates[1].RecommendPublish);
         Assert.Equal("All signals aligned.", candidates[1].RiskReason);
+    }
+
+    [Fact]
+    public async Task AuditPublishedCandidatesAsync_IncludesSelfAwarenessContext_WhenServicesProvided()
+    {
+        var candidates = new List<PredictionCandidate>
+        {
+            new()
+            {
+                HomeTeam = "Arsenal",
+                AwayTeam = "Chelsea",
+                League = "Premier League",
+                PredictionCategory = "BothTeamsScore",
+                PredictedOutcome = "BTTS",
+                CalibratedProbability = 0.65,
+                ThresholdUsed = 0.58,
+                ThresholdSource = "Tuned",
+                FeatureContributionsJson = "{}"
+            }
+        };
+
+        var chatClient = new StubChatClient
+        {
+            IsConfigured = true,
+            ResultToReturn = new ChatCompletionsResult
+            {
+                Success = true,
+                Content = JsonSerializer.Serialize(new
+                {
+                    audits = new[]
+                    {
+                        new
+                        {
+                            candidateId = 0,
+                            riskLevel = "medium",
+                            flags = new[] { "cold_pocket" },
+                            recommendPublish = true,
+                            reason = "Flagged cold pocket but calibrated against overly aggressive blocks."
+                        }
+                    }
+                })
+            }
+        };
+
+        var auditor = new PredictionRiskAuditorService(
+            chatClient,
+            NullLogger<PredictionRiskAuditorService>.Instance,
+            new StubErrorAttributionService(),
+            new StubTipsterMemoryService());
+
+        await auditor.AuditPublishedCandidatesAsync(candidates);
+
+        Assert.NotNull(chatClient.LastRequest);
+        var userPrompt = chatClient.LastRequest!.Messages.Last().Content;
+        Assert.Contains("selfAwarenessContext", userPrompt);
+        Assert.Contains("Blocked (RecommendPublish=false)", userPrompt);
+        Assert.Contains("BothTeamsScore|Premier League", userPrompt);
+        Assert.Contains("EdgeOverconfidence", userPrompt);
+        Assert.Contains("hasSignificantFeatureDrift\":true", userPrompt);
+        Assert.Contains("Max PSI 0.29 on HomeXgRolling5", userPrompt);
     }
 }

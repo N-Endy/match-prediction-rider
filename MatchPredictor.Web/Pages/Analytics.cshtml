@@ -259,12 +259,23 @@
                     {
                         var lineupSlice = awareness.LineupEffectiveness;
                         var improved = lineupSlice.CalibrationBias >= 0;
+                        var throttleLabel = lineupSlice.SampleCount >= 20 && lineupSlice.CalibrationBias < -0.008
+                            ? "Throttled 0.0x"
+                            : lineupSlice.SampleCount >= 20 && lineupSlice.CalibrationBias < -0.002
+                                ? "Dampened 0.5x"
+                                : "Active 1.0x";
+                        var throttleBadge = throttleLabel.StartsWith("Throttled")
+                            ? "mp-read-badge-avoid"
+                            : throttleLabel.StartsWith("Dampened")
+                                ? "mp-read-badge-caution"
+                                : "mp-read-badge-strong";
                         <div class="mp-category-row">
                             <div class="mp-cat-header">
                                 <span class="mp-cat-name">Confirmed Lineup Adjustment Impact</span>
                                 <span class="mp-cat-details">n=@lineupSlice.SampleCount lineup-adjusted picks</span>
                             </div>
                             <div class="mp-read-strip">
+                                <span class="mp-read-badge @throttleBadge">@throttleLabel</span>
                                 <span class="mp-read-badge mp-read-badge-caution">Pre-Lineup Brier @lineupSlice.ExpectedProbability.ToString("0.000")</span>
                                 <span class="mp-read-badge mp-read-badge-caution">Post-Lineup Brier @lineupSlice.BrierScore.ToString("0.000")</span>
                                 <span class="mp-read-badge @(improved ? "mp-read-badge-strong" : "mp-read-badge-avoid")">
@@ -290,8 +301,11 @@
                     <div class="mp-read-strip">
                         @foreach (var sp in Model.ShrinkageProfiles)
                         {
+                            var tierTag = !string.IsNullOrWhiteSpace(sp.LeagueTier) && !string.Equals(sp.LeagueTier, "Global", StringComparison.OrdinalIgnoreCase)
+                                ? $" [{sp.LeagueTier}]"
+                                : string.Empty;
                             <span class="mp-read-badge @(sp.IsPromoted ? "mp-read-badge-strong" : "mp-read-badge-caution")">
-                                @sp.Market.ToDisplayName(): @(sp.IsPromoted ? $"Active α={sp.ShrinkageAlpha:P0}" : "Inactive") (Base @sp.BaselineHoldoutBrier.ToString("0.000") → @sp.CandidateHoldoutBrier.ToString("0.000"))
+                                @sp.Market.ToDisplayName()@tierTag: @(sp.IsPromoted ? $"Active α={sp.ShrinkageAlpha:P0}" : "Inactive") (Base @sp.BaselineHoldoutBrier.ToString("0.000") → @sp.CandidateHoldoutBrier.ToString("0.000"))
                             </span>
                         }
                     </div>
@@ -440,6 +454,19 @@
             <p class="mp-read-detail" style="margin-bottom: 12px;">
                 Models are trained per-market on 180-day settled history. Initial champions bootstrap on holdout improvement (&ge; +0.0015), after which challengers run in shadow mode until reaching 100+ live settled predictions with statistically significant improvement (p &lt; 0.05).
             </p>
+            @if (Model.XgFeatureReadiness is not null)
+            {
+                var xg = Model.XgFeatureReadiness;
+                <div class="mp-category-row">
+                    <div class="mp-cat-header">
+                        <span class="mp-cat-name">xG Feature Schema Readiness</span>
+                        <span class="mp-read-badge @(xg.MayBumpFeatureSchema ? "mp-read-badge-strong" : "mp-read-badge-caution")">
+                            @(xg.MayBumpFeatureSchema ? "xG Ready" : "xG Gated") (@xg.XgCoverage.ToString("P1"), @xg.WithXg/@xg.SampleSize)
+                        </span>
+                    </div>
+                    <div class="mp-read-detail">@xg.Reason</div>
+                </div>
+            }
             @if (Model.MarketMlProfiles.Any())
             {
                 @foreach (var profile in Model.MarketMlProfiles)

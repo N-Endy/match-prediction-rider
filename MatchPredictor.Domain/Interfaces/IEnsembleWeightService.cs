@@ -9,6 +9,9 @@ namespace MatchPredictor.Domain.Interfaces;
 public interface IEnsembleWeightProvider
 {
     EnsembleWeights GetWeights(PredictionMarket market, EnsembleWeights fallback);
+
+    EnsembleWeights GetWeights(PredictionMarket market, EnsembleWeights fallback, string? league)
+        => GetWeights(market, fallback);
 }
 
 /// <summary>

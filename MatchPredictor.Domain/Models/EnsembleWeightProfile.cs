@@ -1,3 +1,5 @@
+using MatchPredictor.Domain.Helpers;
+
 namespace MatchPredictor.Domain.Models;
 
 /// <summary>
@@ -9,6 +11,7 @@ public class EnsembleWeightProfile
 {
     public int Id { get; set; }
     public PredictionMarket Market { get; set; }
+    public string LeagueTier { get; set; } = LeagueEfficiencyTierClassifier.Global;
     public double BookmakerWeight { get; set; }
 
     /// <summary>Weight of the sports-ai.dev feed signal (ProbabilityCalculator output).</summary>

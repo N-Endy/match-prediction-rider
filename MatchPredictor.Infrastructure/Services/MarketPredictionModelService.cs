@@ -137,9 +137,13 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
             .Where(snapshot => snapshot.CapturedAtUtc >= cutoff.AddDays(-14))
             .ToListAsync(cancellationToken);
         var pointInTime = PointInTimeBacktestingSelector.SelectForecasts(forecasts);
-        var ensembleWeights = await _dbContext.EnsembleWeightProfiles
-            .AsNoTracking()
-            .ToDictionaryAsync(p => p.Market, cancellationToken);
+        var ensembleWeights = (await _dbContext.EnsembleWeightProfiles
+                .AsNoTracking()
+                .ToListAsync(cancellationToken))
+            .GroupBy(p => p.Market)
+            .ToDictionary(
+                g => g.Key,
+                g => g.FirstOrDefault(p => p.LeagueTier == MatchPredictor.Domain.Helpers.LeagueEfficiencyTierClassifier.Global) ?? g.First());
         var existingChampions = await _dbContext.MarketMlModelProfiles
             .AsNoTracking()
             .Where(profile => profile.IsPromoted)
@@ -283,9 +287,13 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
             .ToListAsync(cancellationToken);
 
         var pointInTime = PointInTimeBacktestingSelector.SelectForecasts(forecasts);
-        var ensembleWeights = await _dbContext.EnsembleWeightProfiles
-            .AsNoTracking()
-            .ToDictionaryAsync(p => p.Market, cancellationToken);
+        var ensembleWeights = (await _dbContext.EnsembleWeightProfiles
+                .AsNoTracking()
+                .ToListAsync(cancellationToken))
+            .GroupBy(p => p.Market)
+            .ToDictionary(
+                g => g.Key,
+                g => g.FirstOrDefault(p => p.LeagueTier == MatchPredictor.Domain.Helpers.LeagueEfficiencyTierClassifier.Global) ?? g.First());
         var challengerProfiles = new List<MarketMlModelProfile>();
 
         foreach (var market in Markets)

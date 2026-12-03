@@ -1,4 +1,5 @@
 using System.Text.Json;
+using MatchPredictor.Domain.Helpers;
 using MatchPredictor.Domain.Interfaces;
 using MatchPredictor.Domain.Models;
 using MatchPredictor.Infrastructure.Persistence;
@@ -44,7 +45,7 @@ public class EnsembleWeightTuningService : IEnsembleWeightTuningService
     private readonly ApplicationDbContext _dbContext;
     private readonly ILogger<EnsembleWeightTuningService> _logger;
     private readonly bool _retireCalculatorWhenMlPromoted;
-    private Dictionary<PredictionMarket, EnsembleWeightProfile>? _profiles;
+    private Dictionary<(PredictionMarket Market, string LeagueTier), EnsembleWeightProfile>? _profiles;
 
     public EnsembleWeightTuningService(
         ApplicationDbContext dbContext,
@@ -56,16 +57,34 @@ public class EnsembleWeightTuningService : IEnsembleWeightTuningService
         _retireCalculatorWhenMlPromoted = predictionOptions?.Value.RetireProbabilityCalculatorWhenMlPromoted ?? true;
     }
 
-    private Dictionary<PredictionMarket, EnsembleWeightProfile> Profiles =>
+    private Dictionary<(PredictionMarket Market, string LeagueTier), EnsembleWeightProfile> Profiles =>
         _profiles ??= _dbContext.EnsembleWeightProfiles
             .AsNoTracking()
             .ToList()
-            .GroupBy(profile => profile.Market)
+            .GroupBy(profile => (profile.Market, LeagueEfficiencyTierClassifier.NormalizeTier(profile.LeagueTier)))
             .ToDictionary(group => group.Key, group => group.First());
 
     public EnsembleWeights GetWeights(PredictionMarket market, EnsembleWeights fallback)
     {
-        if (!Profiles.TryGetValue(market, out var profile))
+        return GetWeights(market, fallback, league: null);
+    }
+
+    public EnsembleWeights GetWeights(PredictionMarket market, EnsembleWeights fallback, string? league)
+    {
+        var tier = LeagueEfficiencyTierClassifier.Classify(league);
+        EnsembleWeightProfile? profile = null;
+
+        if (tier != LeagueEfficiencyTierClassifier.Global &&
+            Profiles.TryGetValue((market, tier), out var tierProfile))
+        {
+            profile = tierProfile;
+        }
+        else if (Profiles.TryGetValue((market, LeagueEfficiencyTierClassifier.Global), out var globalProfile))
+        {
+            profile = globalProfile;
+        }
+
+        if (profile is null)
         {
             return fallback;
         }
@@ -103,77 +122,44 @@ public class EnsembleWeightTuningService : IEnsembleWeightTuningService
                 .Cast<SignalSample>()
                 .ToList();
 
-            if (samples.Count < MinimumTrainingSampleCount + MinimumHoldoutSampleCount)
-            {
-                continue;
-            }
-
-            var splitIndex = Math.Max(
-                MinimumTrainingSampleCount,
-                (int)Math.Round(samples.Count * 0.7));
-            if (splitIndex >= samples.Count - MinimumHoldoutSampleCount + 1)
-            {
-                splitIndex = samples.Count - MinimumHoldoutSampleCount;
-            }
-
-            var training = samples.Take(splitIndex).ToList();
-            var holdout = samples.Skip(splitIndex).ToList();
-
-            // Compare against what production is actually running today: a promoted profile
-            // when one exists, otherwise the configured ProductionDefault stacking.
-            var incumbent = ResolvePromotionIncumbent(market);
-            var candidate = SelectBestWeights(training);
-            if (candidate is null)
-            {
-                continue;
-            }
-
-            var incumbentHoldoutBrier = EvaluateBrier(holdout, incumbent);
-            var candidateHoldoutBrier = EvaluateBrier(holdout, candidate);
-
-            if (candidateHoldoutBrier >= incumbentHoldoutBrier - MinimumBrierImprovement)
-            {
-                _logger.LogInformation(
-                    "Ensemble weights for {Market} not promoted: candidate holdout Brier {Candidate:F4} vs incumbent {Incumbent:F4}.",
-                    market,
-                    candidateHoldoutBrier,
-                    incumbentHoldoutBrier);
-                continue;
-            }
-
-            rebuiltProfiles.Add(new EnsembleWeightProfile
-            {
-                Market = market,
-                BookmakerWeight = candidate.Bookmaker,
-                CalculatorWeight = candidate.Market,
-                DixonColesWeight = candidate.DixonColes,
-                MlWeight = candidate.Ml,
-                SampleCount = training.Count,
-                HoldoutCount = holdout.Count,
-                BaselineHoldoutBrier = incumbentHoldoutBrier,
-                CandidateHoldoutBrier = candidateHoldoutBrier,
-                UpdatedAt = DateTime.UtcNow
-            });
-
-            _logger.LogInformation(
-                "Promoted ensemble weights for {Market}: bookmaker={Bookmaker:F2} calculator={Calculator:F2} dixonColes={DixonColes:F2} ml={Ml:F2} (holdout Brier {Candidate:F4} vs {Incumbent:F4}).",
+            var globalProfile = TryTuneTier(
                 market,
-                candidate.Bookmaker,
-                candidate.Market,
-                candidate.DixonColes,
-                candidate.Ml,
-                candidateHoldoutBrier,
-                incumbentHoldoutBrier);
+                LeagueEfficiencyTierClassifier.Global,
+                samples,
+                ResolvePromotionIncumbent(market, LeagueEfficiencyTierClassifier.Global, fallbackIncumbent: null));
+
+            if (globalProfile is not null)
+            {
+                rebuiltProfiles.Add(globalProfile);
+            }
+
+            var effectiveGlobalWeights = globalProfile is not null
+                ? ToEnsembleWeights(globalProfile)
+                : ResolvePromotionIncumbent(market, LeagueEfficiencyTierClassifier.Global, fallbackIncumbent: null);
+
+            foreach (var tier in LeagueEfficiencyTierClassifier.SpecificTiers)
+            {
+                var tierSamples = samples.Where(sample => sample.LeagueTier == tier).ToList();
+                var tierIncumbent = ResolvePromotionIncumbent(market, tier, effectiveGlobalWeights);
+                var tierProfile = TryTuneTier(market, tier, tierSamples, tierIncumbent);
+                if (tierProfile is not null)
+                {
+                    rebuiltProfiles.Add(tierProfile);
+                }
+            }
         }
 
-        // Keep incumbent profiles for markets that did not earn a new promotion this run
-        // but previously had one — deleting them would silently revert to defaults.
-        var promotedMarkets = rebuiltProfiles.Select(profile => profile.Market).ToHashSet();
+        // Keep incumbent profiles for (Market, LeagueTier) keys that did not earn a new promotion
+        // this run but previously had one — deleting them would silently revert to defaults.
+        var promotedKeys = rebuiltProfiles
+            .Select(profile => (profile.Market, LeagueEfficiencyTierClassifier.NormalizeTier(profile.LeagueTier)))
+            .ToHashSet();
         var retainedProfiles = Profiles.Values
-            .Where(profile => !promotedMarkets.Contains(profile.Market))
+            .Where(profile => !promotedKeys.Contains((profile.Market, LeagueEfficiencyTierClassifier.NormalizeTier(profile.LeagueTier))))
             .Select(profile => new EnsembleWeightProfile
             {
                 Market = profile.Market,
+                LeagueTier = LeagueEfficiencyTierClassifier.NormalizeTier(profile.LeagueTier),
                 BookmakerWeight = profile.BookmakerWeight,
                 CalculatorWeight = profile.CalculatorWeight,
                 DixonColesWeight = profile.DixonColesWeight,
@@ -202,8 +188,77 @@ public class EnsembleWeightTuningService : IEnsembleWeightTuningService
         await _dbContext.SaveChangesAsync();
 
         _profiles = nextProfiles
-            .GroupBy(profile => profile.Market)
+            .GroupBy(profile => (profile.Market, LeagueEfficiencyTierClassifier.NormalizeTier(profile.LeagueTier)))
             .ToDictionary(group => group.Key, group => group.First());
+    }
+
+    private EnsembleWeightProfile? TryTuneTier(
+        PredictionMarket market,
+        string leagueTier,
+        IReadOnlyList<SignalSample> samples,
+        EnsembleWeights incumbent)
+    {
+        if (samples.Count < MinimumTrainingSampleCount + MinimumHoldoutSampleCount)
+        {
+            return null;
+        }
+
+        var splitIndex = Math.Max(
+            MinimumTrainingSampleCount,
+            (int)Math.Round(samples.Count * 0.7));
+        if (splitIndex >= samples.Count - MinimumHoldoutSampleCount + 1)
+        {
+            splitIndex = samples.Count - MinimumHoldoutSampleCount;
+        }
+
+        var training = samples.Take(splitIndex).ToList();
+        var holdout = samples.Skip(splitIndex).ToList();
+
+        var candidate = SelectBestWeights(training);
+        if (candidate is null)
+        {
+            return null;
+        }
+
+        var incumbentHoldoutBrier = EvaluateBrier(holdout, incumbent);
+        var candidateHoldoutBrier = EvaluateBrier(holdout, candidate);
+
+        if (candidateHoldoutBrier >= incumbentHoldoutBrier - MinimumBrierImprovement)
+        {
+            _logger.LogInformation(
+                "Ensemble weights for {Market} ({LeagueTier}) not promoted: candidate holdout Brier {Candidate:F4} vs incumbent {Incumbent:F4}.",
+                market,
+                leagueTier,
+                candidateHoldoutBrier,
+                incumbentHoldoutBrier);
+            return null;
+        }
+
+        _logger.LogInformation(
+            "Promoted ensemble weights for {Market} ({LeagueTier}): bookmaker={Bookmaker:F2} calculator={Calculator:F2} dixonColes={DixonColes:F2} ml={Ml:F2} (holdout Brier {Candidate:F4} vs {Incumbent:F4}).",
+            market,
+            leagueTier,
+            candidate.Bookmaker,
+            candidate.Market,
+            candidate.DixonColes,
+            candidate.Ml,
+            candidateHoldoutBrier,
+            incumbentHoldoutBrier);
+
+        return new EnsembleWeightProfile
+        {
+            Market = market,
+            LeagueTier = leagueTier,
+            BookmakerWeight = candidate.Bookmaker,
+            CalculatorWeight = candidate.Market,
+            DixonColesWeight = candidate.DixonColes,
+            MlWeight = candidate.Ml,
+            SampleCount = training.Count,
+            HoldoutCount = holdout.Count,
+            BaselineHoldoutBrier = incumbentHoldoutBrier,
+            CandidateHoldoutBrier = candidateHoldoutBrier,
+            UpdatedAt = DateTime.UtcNow
+        };
     }
 
     private EnsembleWeights? SelectBestWeights(IReadOnlyList<SignalSample> training)
@@ -298,24 +353,32 @@ public class EnsembleWeightTuningService : IEnsembleWeightTuningService
 
     /// <summary>
     /// Incumbent weights for the promotion gate — matches live inference defaults until
-    /// a market-specific profile has already been promoted.
+    /// a market/tier-specific profile has already been promoted.
     /// </summary>
-    private EnsembleWeights ResolvePromotionIncumbent(PredictionMarket market)
+    private EnsembleWeights ResolvePromotionIncumbent(
+        PredictionMarket market,
+        string leagueTier,
+        EnsembleWeights? fallbackIncumbent)
     {
-        if (Profiles.TryGetValue(market, out var profile))
+        if (Profiles.TryGetValue((market, leagueTier), out var profile))
         {
-            return new EnsembleWeights
-            {
-                Bookmaker = profile.BookmakerWeight,
-                Market = profile.CalculatorWeight,
-                Base = 0.0,
-                DixonColes = profile.DixonColesWeight,
-                Elo = 0.0,
-                Ml = profile.MlWeight
-            };
+            return ToEnsembleWeights(profile);
         }
 
-        return EnsembleWeights.ProductionDefault;
+        return fallbackIncumbent ?? EnsembleWeights.ProductionDefault;
+    }
+
+    private static EnsembleWeights ToEnsembleWeights(EnsembleWeightProfile profile)
+    {
+        return new EnsembleWeights
+        {
+            Bookmaker = profile.BookmakerWeight,
+            Market = profile.CalculatorWeight,
+            Base = 0.0,
+            DixonColes = profile.DixonColesWeight,
+            Elo = 0.0,
+            Ml = profile.MlWeight
+        };
     }
 
     private static SignalSample? BuildSample(ForecastObservation forecast, PredictionMarket market)
@@ -354,7 +417,8 @@ public class EnsembleWeightTuningService : IEnsembleWeightTuningService
                 Outcome: forecast.OutcomeOccurred == true,
                 RecencyWeight: RecencyWeighting.CalculateWeight(
                     forecast.SettledAt ?? forecast.CreatedAt,
-                    RecencyHalfLifeDays));
+                    RecencyHalfLifeDays),
+                LeagueTier: LeagueEfficiencyTierClassifier.Classify(forecast.League));
         }
         catch (JsonException)
         {
@@ -408,5 +472,6 @@ public class EnsembleWeightTuningService : IEnsembleWeightTuningService
         double? DixonColes,
         double? Ml,
         bool Outcome,
-        double RecencyWeight);
+        double RecencyWeight,
+        string LeagueTier);
 }

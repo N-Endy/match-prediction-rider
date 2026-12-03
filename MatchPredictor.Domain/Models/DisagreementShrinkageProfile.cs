@@ -1,3 +1,5 @@
+using MatchPredictor.Domain.Helpers;
+
 namespace MatchPredictor.Domain.Models;
 
 /// <summary>
@@ -8,6 +10,7 @@ public class DisagreementShrinkageProfile
 {
     public int Id { get; set; }
     public PredictionMarket Market { get; set; }
+    public string LeagueTier { get; set; } = LeagueEfficiencyTierClassifier.Global;
     public double ShrinkageAlpha { get; set; }
     public double DivergenceThreshold { get; set; } = 0.10;
     public double DriftBonusAlpha { get; set; } = 0.10;

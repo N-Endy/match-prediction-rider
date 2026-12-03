@@ -14,13 +14,19 @@ public sealed class PredictionRiskAuditorService : IPredictionRiskAuditorService
 
     private readonly IChatCompletionsClient _chatClient;
     private readonly ILogger<PredictionRiskAuditorService> _logger;
+    private readonly IErrorAttributionService? _errorAttributionService;
+    private readonly ITipsterEpisodicMemoryService? _tipsterEpisodicMemoryService;
 
     public PredictionRiskAuditorService(
         IChatCompletionsClient chatClient,
-        ILogger<PredictionRiskAuditorService> logger)
+        ILogger<PredictionRiskAuditorService> logger,
+        IErrorAttributionService? errorAttributionService = null,
+        ITipsterEpisodicMemoryService? tipsterEpisodicMemoryService = null)
     {
         _chatClient = chatClient;
         _logger = logger;
+        _errorAttributionService = errorAttributionService;
+        _tipsterEpisodicMemoryService = tipsterEpisodicMemoryService;
     }
 
     public async Task AuditPublishedCandidatesAsync(
@@ -38,13 +44,15 @@ public sealed class PredictionRiskAuditorService : IPredictionRiskAuditorService
             return;
         }
 
+        var (awareness, memory) = await LoadSelfAwarenessContextAsync(cancellationToken);
+
         var batches = publishedCandidates
             .Take(MaxCandidatesPerRun)
             .Chunk(MaxCandidatesPerBatch);
 
         foreach (var batch in batches)
         {
-            var payload = BuildBatchPayload(batch);
+            var payload = BuildBatchPayload(batch, awareness, memory);
 
             try
             {
@@ -58,11 +66,47 @@ public sealed class PredictionRiskAuditorService : IPredictionRiskAuditorService
         }
     }
 
-    private static string BuildBatchPayload(PredictionCandidate[] batch)
+    private async Task<(SelfAwarenessSummaryDto? Awareness, TipsterEpisodicMemoryDto? Memory)> LoadSelfAwarenessContextAsync(
+        CancellationToken cancellationToken)
     {
-        return JsonSerializer.Serialize(new
+        SelfAwarenessSummaryDto? awareness = null;
+        TipsterEpisodicMemoryDto? memory = null;
+
+        if (_errorAttributionService is not null)
         {
-            candidates = batch.Select((candidate, index) =>
+            try
+            {
+                awareness = await _errorAttributionService.GetSelfAwarenessSummaryAsync(30, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Failed to load self-awareness summary for prediction risk auditor.");
+            }
+        }
+
+        if (_tipsterEpisodicMemoryService is not null)
+        {
+            try
+            {
+                memory = await _tipsterEpisodicMemoryService.BuildEpisodicMemoryAsync(30, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Failed to load episodic memory for prediction risk auditor.");
+            }
+        }
+
+        return (awareness, memory);
+    }
+
+    private static string BuildBatchPayload(
+        PredictionCandidate[] batch,
+        SelfAwarenessSummaryDto? awareness,
+        TipsterEpisodicMemoryDto? memory)
+    {
+        var payload = new Dictionary<string, object?>
+        {
+            ["candidates"] = batch.Select((candidate, index) =>
             {
                 var signalBreakdown = SignalBreakdownParser.TryParse(
                     candidate.FeatureContributionsJson,
@@ -84,7 +128,78 @@ public sealed class PredictionRiskAuditorService : IPredictionRiskAuditorService
                     signalAgreement = SignalBreakdownParser.ToAgreementPayloadObject(signalBreakdown)
                 };
             })
-        });
+        };
+
+        var selfAwarenessContext = BuildSelfAwarenessPayload(batch, awareness, memory);
+        if (selfAwarenessContext is not null)
+        {
+            payload["selfAwarenessContext"] = selfAwarenessContext;
+        }
+
+        return JsonSerializer.Serialize(payload);
+    }
+
+    private static object? BuildSelfAwarenessPayload(
+        PredictionCandidate[] batch,
+        SelfAwarenessSummaryDto? awareness,
+        TipsterEpisodicMemoryDto? memory)
+    {
+        if (awareness is null && memory is null)
+        {
+            return null;
+        }
+
+        var batchLeagues = batch
+            .Select(c => c.League?.Trim())
+            .Where(l => !string.IsNullOrWhiteSpace(l))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var matchingColdPockets = awareness?.ColdPockets
+            .Where(pocket =>
+                batchLeagues.Count == 0 ||
+                batchLeagues.Any(league => pocket.SliceKey.Contains(league!, StringComparison.OrdinalIgnoreCase)))
+            .Take(8)
+            .Select(pocket => new
+            {
+                slice = pocket.SliceKey,
+                sampleCount = pocket.SampleCount,
+                hitRatePct = Math.Round(pocket.HitRate * 100, 1),
+                calibrationBiasPct = Math.Round(pocket.CalibrationBias * 100, 1),
+                roiPct = pocket.FlatStakeRoiPercent.HasValue ? Math.Round(pocket.FlatStakeRoiPercent.Value, 1) : (double?)null
+            })
+            .Cast<object>()
+            .ToList() ?? [];
+
+        var riskScorecard = awareness?.RiskAuditorLevels
+            .Select(level => new
+            {
+                level = level.SliceKey,
+                sampleCount = level.SampleCount,
+                hitRatePct = Math.Round(level.HitRate * 100, 1),
+                brier = Math.Round(level.BrierScore, 4),
+                roiPct = level.FlatStakeRoiPercent.HasValue ? Math.Round(level.FlatStakeRoiPercent.Value, 1) : (double?)null
+            })
+            .ToList() ?? [];
+
+        var topFailureTags = awareness?.FailureTaxonomy
+            .Take(3)
+            .Select(item => $"{item.FailureTag} ({item.SharePercent:F1}%, n={item.Count})")
+            .ToList();
+
+        if (topFailureTags is null or { Count: 0 } && memory?.TopFailureTags is { Count: > 0 })
+        {
+            topFailureTags = memory.TopFailureTags.Take(3).ToList();
+        }
+
+        return new
+        {
+            riskScorecard,
+            matchingColdPockets,
+            activeColdPocketCount = awareness?.ColdPockets.Count ?? memory?.ActiveColdPockets.Count ?? 0,
+            topFailureTags = topFailureTags ?? [],
+            hasSignificantFeatureDrift = memory?.HasSignificantFeatureDrift ?? false,
+            driftSummary = memory?.DriftSummary
+        };
     }
 
     private void ApplyAndLogAuditResults(PredictionCandidate[] batch, string rawResponse)
@@ -247,6 +362,8 @@ public sealed class PredictionRiskAuditorService : IPredictionRiskAuditorService
             RULES:
             - Echo each candidate's candidateId, fixture, and market exactly.
             - recommendPublish=false only when signalAgreement indicates thin history or strong disagreement AND calibrated confidence is only slightly above threshold.
+            - Use selfAwarenessContext when provided: apply extra scrutiny to candidates in matchingColdPockets, recurring topFailureTags, or active feature drift.
+            - Check riskScorecard for self-calibration: if your Blocked slice shows >65% hit rate over >=20 samples, be stricter before setting recommendPublish=false.
             - Never change probabilities. Never invent injuries or lineups.
             - Default to recommendPublish=true when uncertain.
             - Flags are persisted and used to filter or down-rank risky picks in automated betslips and the AI tipster; be conservative with false recommendations.

@@ -85,4 +85,53 @@ public class BookmakerShrinkageTuningServiceTests
         Assert.False(alignedApplied);
         Assert.Equal(0.52, unshrunk, 6);
     }
+
+    [Fact]
+    public async Task ApplyShrinkage_PrefersLeagueTierProfile_AndFallsBackToGlobal()
+    {
+        await using var context = CreateContext();
+        context.DisagreementShrinkageProfiles.AddRange(
+            new DisagreementShrinkageProfile
+            {
+                Market = PredictionMarket.Over25Goals,
+                LeagueTier = "Global",
+                ShrinkageAlpha = 0.10,
+                DivergenceThreshold = 0.10,
+                DriftBonusAlpha = 0.0,
+                IsPromoted = true
+            },
+            new DisagreementShrinkageProfile
+            {
+                Market = PredictionMarket.Over25Goals,
+                LeagueTier = "TopTier",
+                ShrinkageAlpha = 0.35,
+                DivergenceThreshold = 0.10,
+                DriftBonusAlpha = 0.0,
+                IsPromoted = true
+            });
+        await context.SaveChangesAsync();
+
+        var service = new BookmakerShrinkageTuningService(context, NullLogger<BookmakerShrinkageTuningService>.Instance);
+
+        var topTierProb = service.ApplyShrinkage(
+            PredictionMarket.Over25Goals,
+            calibratedProbability: 0.72,
+            bookmakerProbability: 0.45,
+            hasSignificantDrift: false,
+            out var topTierApplied,
+            league: "England - Premier League");
+
+        var secondaryProb = service.ApplyShrinkage(
+            PredictionMarket.Over25Goals,
+            calibratedProbability: 0.72,
+            bookmakerProbability: 0.45,
+            hasSignificantDrift: false,
+            out var secondaryApplied,
+            league: "Belgium - First Division A");
+
+        Assert.True(topTierApplied);
+        Assert.True(secondaryApplied);
+        // Stronger alpha (0.35) pulls TopTier closer to bookmaker (0.45) than Global fallback (0.10).
+        Assert.True(topTierProb < secondaryProb);
+    }
 }

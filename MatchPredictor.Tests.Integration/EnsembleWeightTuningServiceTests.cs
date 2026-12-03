@@ -138,6 +138,69 @@ public class EnsembleWeightTuningServiceTests
         Assert.Equal(profile.MlWeight, resolved.Ml, 9);
     }
 
+    [Fact]
+    public async Task RebuildProfilesAsync_PromotesTierSpecificWeights_AndFallsBackToGlobal()
+    {
+        await using var context = CreateContext();
+        var random = new Random(20261203);
+
+        // TopTier (Premier League): Bookmaker is sharp, Statistical is anti-correlated.
+        for (var i = 0; i < 200; i++)
+        {
+            var trueProb = 0.2 + 0.6 * ((i % 97) / 96.0);
+            var outcome = random.NextDouble() < trueProb;
+            var signals = new Dictionary<string, object?>
+            {
+                ["calculatorSignal"] = new Dictionary<string, double> { ["over25"] = 0.5 },
+                ["bookmakerSignal"] = new Dictionary<string, double> { ["over25"] = trueProb },
+                ["statisticalSignal"] = new Dictionary<string, double> { ["over25"] = 1.0 - trueProb }
+            };
+            var obs = BuildObservation(i, JsonSerializer.Serialize(signals), outcome);
+            obs.League = "England - Premier League";
+            context.ForecastObservations.Add(obs);
+        }
+
+        // Secondary (AFC Champions League): Statistical is sharp, Bookmaker is anti-correlated.
+        for (var i = 200; i < 400; i++)
+        {
+            var trueProb = 0.2 + 0.6 * ((i % 97) / 96.0);
+            var outcome = random.NextDouble() < trueProb;
+            var signals = new Dictionary<string, object?>
+            {
+                ["calculatorSignal"] = new Dictionary<string, double> { ["over25"] = 0.5 },
+                ["bookmakerSignal"] = new Dictionary<string, double> { ["over25"] = 1.0 - trueProb },
+                ["statisticalSignal"] = new Dictionary<string, double> { ["over25"] = trueProb }
+            };
+            var obs = BuildObservation(i, JsonSerializer.Serialize(signals), outcome);
+            obs.League = "AFC - Champions League Elite";
+            context.ForecastObservations.Add(obs);
+        }
+
+        await context.SaveChangesAsync();
+
+        var service = CreateService(context);
+        await service.RebuildProfilesAsync();
+
+        var topTierWeights = service.GetWeights(
+            PredictionMarket.Over25Goals,
+            EnsembleWeights.ProductionDefault,
+            "England - Premier League");
+        var secondaryWeights = service.GetWeights(
+            PredictionMarket.Over25Goals,
+            EnsembleWeights.ProductionDefault,
+            "AFC - Champions League Elite");
+
+        Assert.True(topTierWeights.Bookmaker > topTierWeights.DixonColes);
+        Assert.True(secondaryWeights.DixonColes > secondaryWeights.Bookmaker);
+
+        // Blank league resolves to Global / fallback without throwing.
+        var globalWeights = service.GetWeights(
+            PredictionMarket.Over25Goals,
+            EnsembleWeights.ProductionDefault,
+            league: null);
+        Assert.NotNull(globalWeights);
+    }
+
     private static ApplicationDbContext CreateContext()
     {
         var options = new DbContextOptionsBuilder<ApplicationDbContext>()

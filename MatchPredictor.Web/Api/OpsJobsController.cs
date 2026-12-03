@@ -58,6 +58,14 @@ public class OpsJobsController : ControllerBase
                 service => service.RunNightlyDriftCheckAsync(CancellationToken.None)),
             "error-attribution" => _backgroundJobs.Enqueue<IErrorAttributionService>(
                 service => service.RunNightlyAttributionAsync(CancellationToken.None)),
+            "historical-backtest" => _backgroundJobs.Enqueue<IHistoricalBacktestService>(
+                service => service.RunNightlyBacktestAsync(CancellationToken.None)),
+            "challenger-training" => _backgroundJobs.Enqueue<IMarketPredictionModelService>(
+                service => service.TrainChallengerProfilesAsync(CancellationToken.None)),
+            "shadow-evaluation-settle" => _backgroundJobs.Enqueue<IMarketPredictionModelService>(
+                service => service.EvaluateAndSettleShadowPredictionsAsync(CancellationToken.None)),
+            "bookmaker-shrinkage" => _backgroundJobs.Enqueue<IBookmakerShrinkageTuningService>(
+                service => service.RebuildProfilesAsync(CancellationToken.None)),
             "startup-catchup" => EnqueueStartupCatchup(),
             _ => null
         };

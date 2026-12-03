@@ -296,6 +296,9 @@ public class WebApplicationFactorySmokeTests
         Assert.Contains("Threshold: &gt; +0.0025", html);
         Assert.Contains("1X2-Derived", html);
         Assert.Contains("Threshold boost &#x2B;0.04, betslip penalty 15 (7d cooldown)", html);
+        Assert.Contains("Dampened 0.5x", html);
+        Assert.Contains("xG Feature Schema Readiness", html);
+        Assert.Contains("xG Gated (0.0%, 0/12)", html);
         Assert.Contains("/js/analytics.js", html);
         Assert.True(html.IndexOf("</head>", StringComparison.Ordinal) > html.IndexOf(".mp-analytics-mode-tabs", StringComparison.Ordinal));
     }
@@ -525,12 +528,29 @@ public class WebApplicationFactorySmokeTests
                 ],
                 DisagreementBuckets: [],
                 RiskAuditorLevels: [],
-                LineupEffectiveness: null);
+                LineupEffectiveness: new BiasSliceReport
+                {
+                    WindowDays = 30,
+                    SliceDimension = "LineupEffectiveness",
+                    SliceKey = "LineupAdjusted",
+                    SampleCount = 24,
+                    ExpectedProbability = 0.201,
+                    BrierScore = 0.205,
+                    CalibrationBias = -0.004
+                });
 
             return Task.FromResult(new AnalyticsDataSnapshot
             {
                 SelfAwarenessSummary = summary,
                 TipsterMemory = new TipsterEpisodicMemoryDto(30, 0, 0, 0m, 0m, 0.0, [], [], [], [], false, null),
+                XgFeatureReadiness = new MlXgFeatureReadinessResult
+                {
+                    XgCoverage = 0.0,
+                    SampleSize = 12,
+                    WithXg = 0,
+                    MayBumpFeatureSchema = false,
+                    Reason = "SofaScore has no stored xG; wire a licensed source first."
+                },
                 ThresholdProfiles = new Dictionary<PredictionMarket, ThresholdProfile>
                 {
                     [PredictionMarket.Over15Goals] = new ThresholdProfile

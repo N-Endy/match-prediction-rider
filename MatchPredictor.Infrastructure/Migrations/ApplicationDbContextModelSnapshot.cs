@@ -473,6 +473,13 @@ namespace MatchPredictor.Infrastructure.Migrations
                     b.Property<bool>("IsPromoted")
                         .HasColumnType("boolean");
 
+                    b.Property<string>("LeagueTier")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasDefaultValue("Global");
+
                     b.Property<int>("Market")
                         .HasColumnType("integer");
 
@@ -487,7 +494,7 @@ namespace MatchPredictor.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("Market")
+                    b.HasIndex("Market", "LeagueTier")
                         .IsUnique();
 
                     b.ToTable("DisagreementShrinkageProfiles");
@@ -519,6 +526,13 @@ namespace MatchPredictor.Infrastructure.Migrations
                     b.Property<int>("HoldoutCount")
                         .HasColumnType("integer");
 
+                    b.Property<string>("LeagueTier")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasDefaultValue("Global");
+
                     b.Property<int>("Market")
                         .HasColumnType("integer");
 
@@ -533,7 +547,7 @@ namespace MatchPredictor.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("Market")
+                    b.HasIndex("Market", "LeagueTier")
                         .IsUnique();
 
                     b.ToTable("EnsembleWeightProfiles");
