@@ -374,16 +374,7 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
     {
         var cacheKey = $"sportybet_fixtures_{cacheKeySuffix ?? DateTime.UtcNow.ToString("yyyyMMdd")}";
         var backupCacheKey = $"{cacheKey}_backup";
-        string? cachedData = null;
-
-        try
-        {
-            cachedData = await _cache.GetStringAsync(cacheKey, ct);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Failed to read from Redis cache. Proceeding to fetch from API.");
-        }
+        var cachedData = await ReadCacheAsync(cacheKey, FullFixtureCacheTtl, ct, usePersistentFallback: true);
 
         if (!string.IsNullOrEmpty(cachedData))
         {
@@ -391,11 +382,11 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
             var deduplicatedCachedFixtures = DeduplicateFixturesByEventId(cachedFixtures);
             if (targetedSelections is null || CanResolveSelections(deduplicatedCachedFixtures, targetedSelections))
             {
-                _logger.LogInformation("Returning SportyBet fixtures from Redis cache.");
+                _logger.LogInformation("Returning SportyBet fixtures from cache ({Count} fixtures).", deduplicatedCachedFixtures.Count);
                 return deduplicatedCachedFixtures;
             }
 
-            _logger.LogInformation("Redis cache did not cover all targeted SportyBet booking selections. Continuing with live fetch.");
+            _logger.LogInformation("Cache did not cover all targeted SportyBet booking selections. Continuing with live fetch.");
         }
 
         var fixturesByEventId = new Dictionary<string, SportyBetFixture>(StringComparer.Ordinal);
@@ -418,7 +409,7 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
         // or a 1-page pricing budget skips already-fetched pages (e.g. Page 1) and resumes at Page 2+.
         try
         {
-            var cachedTotalRaw = await _cache.GetStringAsync(totalNumCacheKey, ct);
+            var cachedTotalRaw = await ReadCacheAsync(totalNumCacheKey, PageFixtureCacheTtl, ct, usePersistentFallback: true);
             if (int.TryParse(cachedTotalRaw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var cachedTotal) && cachedTotal > 0)
             {
                 reportedTotalNum = cachedTotal;
@@ -426,7 +417,7 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
 
             for (var p = 1; p <= maxPages; p++)
             {
-                var pageCacheRaw = await _cache.GetStringAsync($"{cacheKey}_p{p}", ct);
+                var pageCacheRaw = await ReadCacheAsync($"{cacheKey}_p{p}", PageFixtureCacheTtl, ct, usePersistentFallback: true);
                 if (string.IsNullOrWhiteSpace(pageCacheRaw))
                 {
                     continue;
@@ -449,7 +440,7 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
         List<SportyBetFixture> backupFixtures = [];
         try
         {
-            var backupCachedData = await _cache.GetStringAsync(backupCacheKey, ct);
+            var backupCachedData = await ReadCacheAsync(backupCacheKey, BackupFixtureCacheTtl, ct, usePersistentFallback: true);
             if (!string.IsNullOrWhiteSpace(backupCachedData))
             {
                 backupFixtures = DeduplicateFixturesByEventId(
@@ -544,18 +535,12 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
                             cachedLookupByEventId[fixture.EventId] = fixture;
                         }
 
-                        try
-                        {
-                            await _cache.SetStringAsync(
-                                backupCacheKey,
-                                JsonSerializer.Serialize(cachedLookupByEventId.Values.ToList()),
-                                new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = BackupFixtureCacheTtl },
-                                ct);
-                        }
-                        catch (Exception cacheEx)
-                        {
-                            _logger.LogDebug(cacheEx, "Failed to update backup cache with targeted SportyBet fixtures.");
-                        }
+                        await WriteCacheAsync(
+                            backupCacheKey,
+                            JsonSerializer.Serialize(cachedLookupByEventId.Values.ToList()),
+                            BackupFixtureCacheTtl,
+                            ct,
+                            persistToDb: true);
                     }
 
                     var stillUnresolved = targetedSelections
@@ -679,18 +664,12 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
                     reportedTotalNum = totalNum;
                     if (totalNum > 0)
                     {
-                        try
-                        {
-                            await _cache.SetStringAsync(
-                                totalNumCacheKey,
-                                totalNum.ToString(CultureInfo.InvariantCulture),
-                                new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = PageFixtureCacheTtl },
-                                ct);
-                        }
-                        catch (Exception cacheEx)
-                        {
-                            _logger.LogDebug(cacheEx, "Failed to cache SportyBet totalNum.");
-                        }
+                        await WriteCacheAsync(
+                            totalNumCacheKey,
+                            totalNum.ToString(CultureInfo.InvariantCulture),
+                            PageFixtureCacheTtl,
+                            ct,
+                            persistToDb: true);
                     }
                 }
 
@@ -724,18 +703,12 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
 
                 if (pageFixturesParsed.Count > 0)
                 {
-                    try
-                    {
-                        await _cache.SetStringAsync(
-                            $"{cacheKey}_p{page}",
-                            JsonSerializer.Serialize(pageFixturesParsed),
-                            new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = PageFixtureCacheTtl },
-                            ct);
-                    }
-                    catch (Exception cacheEx)
-                    {
-                        _logger.LogDebug(cacheEx, "Failed to cache SportyBet page {Page}.", page);
-                    }
+                    await WriteCacheAsync(
+                        $"{cacheKey}_p{page}",
+                        JsonSerializer.Serialize(pageFixturesParsed),
+                        PageFixtureCacheTtl,
+                        ct,
+                        persistToDb: true);
                 }
 
                 var fixtures = cachedLookupByEventId.Values.ToList();
@@ -816,21 +789,23 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
                 var serialized = JsonSerializer.Serialize(deduplicatedFixtures);
                 if (isCompleteCard && (!useBookingClient || targetedSelections is null || deduplicatedFixtures.Count >= backupFixtures.Count))
                 {
-                    await _cache.SetStringAsync(
+                    await WriteCacheAsync(
                         cacheKey,
                         serialized,
-                        new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = FullFixtureCacheTtl },
-                        ct);
-                    _logger.LogInformation("Cached complete SportyBet card ({Count} fixtures) in Redis.", deduplicatedFixtures.Count);
+                        FullFixtureCacheTtl,
+                        ct,
+                        persistToDb: true);
+                    _logger.LogInformation("Cached complete SportyBet card ({Count} fixtures).", deduplicatedFixtures.Count);
                 }
 
                 if (deduplicatedFixtures.Count >= backupFixtures.Count)
                 {
-                    await _cache.SetStringAsync(
+                    await WriteCacheAsync(
                         backupCacheKey,
                         serialized,
-                        new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = BackupFixtureCacheTtl },
-                        ct);
+                        BackupFixtureCacheTtl,
+                        ct,
+                        persistToDb: true);
                 }
             }
             catch (Exception ex)
@@ -858,7 +833,17 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
     {
         try
         {
-            var tournaments = await LoadSportListTournamentsAsync(client, baseUrl, soccerSportId, ct);
+            var (tournaments, sportListRateLimited) = await LoadSportListTournamentsAsync(
+                client,
+                baseUrl,
+                soccerSportId,
+                rateLimitCooldownSeconds,
+                ct);
+            if (sportListRateLimited)
+            {
+                return new TargetedTournamentFetchResult([], [], HitRateLimit: true, MadePcEventsRequest: false);
+            }
+
             if (tournaments.Count == 0)
             {
                 return TargetedTournamentFetchResult.Empty;
@@ -944,21 +929,22 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
         }
     }
 
-    private async Task<List<SportyBetTournamentEntry>> LoadSportListTournamentsAsync(
+    private async Task<(List<SportyBetTournamentEntry> Entries, bool HitRateLimit)> LoadSportListTournamentsAsync(
         HttpClient client,
         string baseUrl,
         string soccerSportId,
+        int rateLimitCooldownSeconds,
         CancellationToken ct)
     {
         try
         {
-            var cached = await _cache.GetStringAsync(SportListCacheKey, ct);
+            var cached = await ReadCacheAsync(SportListCacheKey, SportListCacheTtl, ct, usePersistentFallback: true);
             if (!string.IsNullOrWhiteSpace(cached))
             {
                 var deserialized = JsonSerializer.Deserialize<List<SportyBetTournamentEntry>>(cached);
                 if (deserialized is { Count: > 0 })
                 {
-                    return deserialized;
+                    return (deserialized, false);
                 }
             }
         }
@@ -973,14 +959,26 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
         if (!response.IsSuccessStatusCode)
         {
             _logger.LogDebug("SportyBet sportList returned {Status}.", response.StatusCode);
-            return [];
+            return ([], false);
         }
 
         var body = await response.Content.ReadAsStringAsync(ct);
         using var doc = JsonDocument.Parse(body);
         if (!doc.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array)
         {
-            return [];
+            if (IsSportyBetRateLimitResponse(doc.RootElement, body))
+            {
+                _logger.LogWarning(
+                    "SportyBet sportList hit rate limit (bizCode 19411). Stopping immediately without retrying to avoid extending cooldown. Body: {Body}",
+                    body[..Math.Min(300, body.Length)]);
+                await RecordRateLimitCooldownAsync(rateLimitCooldownSeconds, ct);
+                return ([], true);
+            }
+
+            _logger.LogWarning(
+                "SportyBet sportList response has no 'data' array. Body: {Body}",
+                body[..Math.Min(300, body.Length)]);
+            return ([], false);
         }
 
         var entries = new List<SportyBetTournamentEntry>();
@@ -1013,21 +1011,15 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
 
         if (entries.Count > 0)
         {
-            try
-            {
-                await _cache.SetStringAsync(
-                    SportListCacheKey,
-                    JsonSerializer.Serialize(entries),
-                    new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = SportListCacheTtl },
-                    ct);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogDebug(ex, "Failed to cache SportyBet sportList.");
-            }
+            await WriteCacheAsync(
+                SportListCacheKey,
+                JsonSerializer.Serialize(entries),
+                SportListCacheTtl,
+                ct,
+                persistToDb: true);
         }
 
-        return entries;
+        return (entries, false);
     }
 
     private static (List<string> TournamentIds, HashSet<ResolvedBookingSelection> CoveredSelections) MatchTournamentIdsForSelections(
@@ -1670,6 +1662,141 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
         catch (Exception cacheEx)
         {
             _logger.LogDebug(cacheEx, "Failed to persist SportyBet rate-limit cooldown.");
+        }
+    }
+
+    private async Task<string?> ReadCacheAsync(
+        string key,
+        TimeSpan memoryBackfillTtl,
+        CancellationToken ct,
+        bool usePersistentFallback = false)
+    {
+        try
+        {
+            var memoryValue = await _cache.GetStringAsync(key, ct);
+            if (!string.IsNullOrEmpty(memoryValue))
+            {
+                return memoryValue;
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Failed to read SportyBet cache key {CacheKey} from memory/Redis.", key);
+        }
+
+        if (!usePersistentFallback)
+        {
+            return null;
+        }
+
+        try
+        {
+            var nowUtc = DateTime.UtcNow;
+            var entry = await _dbContext.SportyBetCacheEntries
+                .AsNoTracking()
+                .FirstOrDefaultAsync(e => e.CacheKey == key && e.ExpiresAtUtc > nowUtc, ct);
+            if (entry is null || string.IsNullOrEmpty(entry.PayloadJson))
+            {
+                return null;
+            }
+
+            var remaining = entry.ExpiresAtUtc - nowUtc;
+            var backfillTtl = remaining < memoryBackfillTtl ? remaining : memoryBackfillTtl;
+            if (backfillTtl > TimeSpan.FromSeconds(5))
+            {
+                try
+                {
+                    await _cache.SetStringAsync(
+                        key,
+                        entry.PayloadJson,
+                        new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = backfillTtl },
+                        ct);
+                }
+                catch (Exception cacheEx)
+                {
+                    _logger.LogDebug(cacheEx, "Failed to backfill SportyBet cache key {CacheKey} into memory.", key);
+                }
+            }
+
+            return entry.PayloadJson;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Failed to read SportyBet cache key {CacheKey} from PostgreSQL fallback.", key);
+            return null;
+        }
+    }
+
+    private async Task WriteCacheAsync(
+        string key,
+        string payload,
+        TimeSpan ttl,
+        CancellationToken ct,
+        bool persistToDb = false)
+    {
+        try
+        {
+            await _cache.SetStringAsync(
+                key,
+                payload,
+                new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = ttl },
+                ct);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Failed to write SportyBet cache key {CacheKey} to memory/Redis.", key);
+        }
+
+        if (!persistToDb)
+        {
+            return;
+        }
+
+        try
+        {
+            var nowUtc = DateTime.UtcNow;
+            var expiresAtUtc = nowUtc.Add(ttl);
+            if (_dbContext.Database.IsRelational())
+            {
+                // Atomic PostgreSQL upsert so we never touch unrelated tracked entities on the
+                // scoped DbContext or race with concurrent Hangfire jobs/web requests.
+                await _dbContext.Database.ExecuteSqlInterpolatedAsync(
+                    $"""
+                     INSERT INTO "SportyBetCacheEntries" ("CacheKey", "PayloadJson", "UpdatedAtUtc", "ExpiresAtUtc")
+                     VALUES ({key}, {payload}, {nowUtc}, {expiresAtUtc})
+                     ON CONFLICT ("CacheKey") DO UPDATE SET
+                         "PayloadJson" = EXCLUDED."PayloadJson",
+                         "UpdatedAtUtc" = EXCLUDED."UpdatedAtUtc",
+                         "ExpiresAtUtc" = EXCLUDED."ExpiresAtUtc"
+                     """,
+                    ct);
+            }
+            else
+            {
+                var existing = await _dbContext.SportyBetCacheEntries.FindAsync([key], ct);
+                if (existing is null)
+                {
+                    _dbContext.SportyBetCacheEntries.Add(new SportyBetCacheEntry
+                    {
+                        CacheKey = key,
+                        PayloadJson = payload,
+                        UpdatedAtUtc = nowUtc,
+                        ExpiresAtUtc = expiresAtUtc
+                    });
+                }
+                else
+                {
+                    existing.PayloadJson = payload;
+                    existing.UpdatedAtUtc = nowUtc;
+                    existing.ExpiresAtUtc = expiresAtUtc;
+                }
+
+                await _dbContext.SaveChangesAsync(ct);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Failed to persist SportyBet cache key {CacheKey} to PostgreSQL.", key);
         }
     }
 

@@ -1066,6 +1066,118 @@ public class SportyBetBookingServiceTests
         Assert.Contains(secondPass, f => f.EventId == "evt-p2");
     }
 
+    [Fact]
+    public async Task BookGamesAsync_RehydratesFixturesFromPersistentDbCache_AfterMemoryCacheWipe()
+    {
+        await using var context = CreateContext();
+        var todayLocalDate = DateTimeProvider.GetLocalDate();
+        var kickoffUtc = DateTimeProvider.ConvertLocalToUtc(todayLocalDate.ToDateTime(new TimeOnly(19, 0), DateTimeKind.Unspecified));
+
+        // First call populates both memory cache and PostgreSQL L2 cache.
+        var initialCache = CreateCache();
+        var initialHandler = new SportyBetTestHandler(
+            upcomingPages: new Dictionary<int, string>
+            {
+                [1] = BuildUpcomingResponse(
+                    new SportyFixtureSpec("evt-persisted", "APOEL Nikosia", "Olympiakos Nicosia", "Cyprus - 1st Division", kickoffUtc))
+            },
+            bookingResponse: BuildBookingShareResponse("PERSIST1"));
+        var initialService = CreateService(context, initialCache, initialHandler);
+
+        var firstResult = await initialService.BookGamesAsync(
+        [
+            new BookingSelection
+            {
+                HomeTeam = "APOEL Nicosia",
+                AwayTeam = "Olympiakos Nicosia",
+                League = "Cyprus - 1st Division",
+                Market = "1X2",
+                Prediction = "Home Win",
+                MatchDateTimeUtc = kickoffUtc
+            }
+        ]);
+        Assert.True(firstResult.Success);
+        Assert.Equal("PERSIST1", firstResult.BookingCode);
+
+        // Simulate a Railway redeploy: fresh empty in-memory cache + 19411 on live factsCenter.
+        var coldMemoryCache = CreateCache();
+        var restartHandler = new SportyBetTestHandler(
+            upcomingPages: new Dictionary<int, string>
+            {
+                [1] = """{"bizCode":19411,"innerMsg":"Rate Limit Exceeded","message":"Rate limit exceeded."}"""
+            },
+            bookingResponse: BuildBookingShareResponse("PERSIST2"));
+        var restartedService = CreateService(context, coldMemoryCache, restartHandler);
+
+        var secondResult = await restartedService.BookGamesAsync(
+        [
+            new BookingSelection
+            {
+                HomeTeam = "APOEL Nicosia",
+                AwayTeam = "Olympiakos Nicosia",
+                League = "Cyprus - 1st Division",
+                Market = "1X2",
+                Prediction = "Home Win",
+                MatchDateTimeUtc = kickoffUtc
+            }
+        ]);
+
+        Assert.True(secondResult.Success);
+        Assert.Equal(1, secondResult.BookedCount);
+        Assert.Equal("PERSIST2", secondResult.BookingCode);
+        Assert.Empty(restartHandler.RequestedPages);
+        Assert.Contains("evt-persisted", restartHandler.SharedEventIds);
+    }
+
+    [Fact]
+    public async Task BookGamesAsync_StopsImmediatelyWithoutCallingPcUpcomingEvents_WhenSportListHits19411()
+    {
+        await using var context = CreateContext();
+        var cache = CreateCache();
+        var todayLocalDate = DateTimeProvider.GetLocalDate();
+        var kickoffUtc = DateTimeProvider.ConvertLocalToUtc(todayLocalDate.ToDateTime(new TimeOnly(19, 0), DateTimeKind.Unspecified));
+        var handler = new SportyBetTestHandler(
+            upcomingPages: new Dictionary<int, string>
+            {
+                [1] = BuildUpcomingResponse()
+            },
+            sportListResponse: """{"bizCode":19411,"innerMsg":"Rate Limit Exceeded","message":"Rate limit exceeded."}""");
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["SportyBet:BaseUrl"] = "https://sporty.test",
+                ["SportyBet:SoccerSportId"] = "sr:sport:1",
+                ["SportyBet:Market1X2"] = "1",
+                ["SportyBet:PageDelayMs"] = "0",
+                ["SportyBet:RetryDelayMs"] = "0",
+                ["SportyBet:RateLimitCooldownSeconds"] = "90"
+            })
+            .Build();
+        var service = new SportyBetBookingService(
+            configuration,
+            NullLogger<SportyBetBookingService>.Instance,
+            new StubHttpClientFactory(handler),
+            cache,
+            context);
+
+        var result = await service.BookGamesAsync(
+        [
+            new BookingSelection
+            {
+                HomeTeam = "APOEL Nicosia",
+                AwayTeam = "Olympiakos Nicosia",
+                League = "Cyprus - 1st Division",
+                Market = "1X2",
+                Prediction = "Home Win",
+                MatchDateTimeUtc = kickoffUtc
+            }
+        ]);
+
+        Assert.False(result.Success);
+        Assert.Empty(handler.RequestedPages);
+        Assert.Contains("rate-limiting", result.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
     private static SportyBetBookingService CreateService(
         ApplicationDbContext context,
         IDistributedCache cache,

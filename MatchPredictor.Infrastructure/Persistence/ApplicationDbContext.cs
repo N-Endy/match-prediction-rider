@@ -53,6 +53,7 @@ public class ApplicationDbContext : DbContext, IDataProtectionKeyContext
     public DbSet<OperationsDossierRecord> OperationsDossierRecords => Set<OperationsDossierRecord>();
     public DbSet<OperationsTicketRecord> OperationsTicketRecords => Set<OperationsTicketRecord>();
     public DbSet<OperationsTicketLegRecord> OperationsTicketLegRecords => Set<OperationsTicketLegRecord>();
+    public DbSet<SportyBetCacheEntry> SportyBetCacheEntries => Set<SportyBetCacheEntry>();
     // Required by IDataProtectionKeyContext
     public DbSet<DataProtectionKey> DataProtectionKeys { get; set; }
 
@@ -440,6 +441,15 @@ public class ApplicationDbContext : DbContext, IDataProtectionKeyContext
             entity.Property(e => e.Status).HasMaxLength(24);
             entity.HasIndex(e => e.PredictionId);
             entity.HasIndex(e => e.Status);
+        });
+
+        modelBuilder.Entity<SportyBetCacheEntry>(entity =>
+        {
+            entity.ToTable("SportyBetCacheEntries");
+            entity.HasKey(e => e.CacheKey);
+            entity.Property(e => e.CacheKey).HasMaxLength(128);
+            entity.Property(e => e.PayloadJson).HasColumnType("TEXT");
+            entity.HasIndex(e => e.ExpiresAtUtc);
         });
     }
 }

@@ -2451,6 +2451,29 @@ namespace MatchPredictor.Infrastructure.Migrations
                     b.ToTable("SourceQualityProfiles");
                 });
 
+            modelBuilder.Entity("MatchPredictor.Domain.Models.SportyBetCacheEntry", b =>
+                {
+                    b.Property<string>("CacheKey")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<DateTime>("ExpiresAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("PayloadJson")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("CacheKey");
+
+                    b.HasIndex("ExpiresAtUtc");
+
+                    b.ToTable("SportyBetCacheEntries", (string)null);
+                });
+
             modelBuilder.Entity("MatchPredictor.Domain.Models.Team", b =>
                 {
                     b.Property<int>("Id")
