@@ -46,7 +46,9 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
     private static readonly TimeSpan MaximumKickoffWindow = TimeSpan.FromHours(6);
     private static readonly TimeSpan FullFixtureCacheTtl = TimeSpan.FromMinutes(25);
     private static readonly TimeSpan PageFixtureCacheTtl = TimeSpan.FromMinutes(25);
+    private static readonly TimeSpan SportListCacheTtl = TimeSpan.FromMinutes(30);
     private static readonly TimeSpan BackupFixtureCacheTtl = TimeSpan.FromHours(6);
+    private const string SportListCacheKey = "sportybet_sportlist_v1";
     private static readonly Regex NonWordRegex = new("[^a-z0-9]+", RegexOptions.Compiled);
     private static readonly HashSet<string> TeamNoiseWords =
     [
@@ -619,260 +621,11 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
 
                     foreach (var ev in events.EnumerateArray())
                     {
-                        try
+                        var parsedFixture = TryParseFixtureEvent(ev, market1X2);
+                        if (parsedFixture is not null && !string.IsNullOrWhiteSpace(parsedFixture.EventId))
                         {
-                            var homeTeam = ev.GetProperty("homeTeamName").GetString() ?? "";
-                            var awayTeam = ev.GetProperty("awayTeamName").GetString() ?? "";
-                            var eventId = ev.GetProperty("eventId").GetString() ?? "";
-                            var kickoffTimeUtc = ev.TryGetProperty("estimateStartTime", out var estimateStartTimeElement) &&
-                                                 estimateStartTimeElement.TryGetInt64(out var estimateStartTime)
-                                ? DateTimeOffset.FromUnixTimeMilliseconds(estimateStartTime).UtcDateTime
-                                : (DateTime?)null;
-                            var league = ExtractLeagueName(ev);
-
-                            // Extract 1X2 market outcomes
-                            var homeOutcomeId = "";
-                            var drawOutcomeId = "";
-                            var awayOutcomeId = "";
-                            var bttsYesOutcomeId = "";
-                            var bttsNoOutcomeId = "";
-                            var over25OutcomeId = "";
-                            var under25OutcomeId = "";
-                            var doubleChance1XOutcomeId = "";
-                            var doubleChanceX2OutcomeId = "";
-                            var doubleChance12OutcomeId = "";
-                            var over15OutcomeId = "";
-                            var under15OutcomeId = "";
-                            double? homeProbability = null;
-                            double? drawProbability = null;
-                            double? awayProbability = null;
-                            double? bttsYesProbability = null;
-                            double? bttsNoProbability = null;
-                            double? over25Probability = null;
-                            double? under25Probability = null;
-                            double? doubleChance1XProbability = null;
-                            double? doubleChance1XOdds = null;
-                            double? doubleChanceX2Probability = null;
-                            double? doubleChanceX2Odds = null;
-                            double? doubleChance12Probability = null;
-                            double? doubleChance12Odds = null;
-                            double? over15Probability = null;
-                            double? over15Odds = null;
-                            double? under15Probability = null;
-                            double? under15Odds = null;
-                            double? homeOdds = null;
-                            double? drawOdds = null;
-                            double? awayOdds = null;
-                            double? bttsYesOdds = null;
-                            double? bttsNoOdds = null;
-                            double? over25Odds = null;
-                            double? under25Odds = null;
-
-                            if (ev.TryGetProperty("markets", out var markets))
-                            {
-                                foreach (var market in markets.EnumerateArray())
-                                {
-                                    var marketId = market.GetProperty("id").GetString() ?? "";
-
-                                    if (marketId == market1X2)
-                                    {
-                                        // 1X2 market: outcomes are Home(1), Draw(X/2), Away(2/3)
-                                        if (market.TryGetProperty("outcomes", out var outcomes))
-                                        {
-                                            foreach (var o in outcomes.EnumerateArray())
-                                            {
-                                                var oid = o.GetProperty("id").GetString() ?? "";
-                                                var desc = o.TryGetProperty("desc", out var d) ? d.GetString() ?? "" : "";
-                                                var probability = TryParseProbability(o);
-                                                var decimalOdds = TryParseDecimalOdds(o);
-                                                
-                                                if (oid == "1" || desc.Contains("Home", StringComparison.OrdinalIgnoreCase))
-                                                {
-                                                    homeOutcomeId = oid;
-                                                    homeProbability = probability;
-                                                    homeOdds = decimalOdds;
-                                                }
-                                                else if (oid == "2" || desc.Contains("Draw", StringComparison.OrdinalIgnoreCase))
-                                                {
-                                                    drawOutcomeId = oid;
-                                                    drawProbability = probability;
-                                                    drawOdds = decimalOdds;
-                                                }
-                                                else if (oid == "3" || desc.Contains("Away", StringComparison.OrdinalIgnoreCase))
-                                                {
-                                                    awayOutcomeId = oid;
-                                                    awayProbability = probability;
-                                                    awayOdds = decimalOdds;
-                                                }
-                                            }
-                                        }
-                                    }
-                                    else if (marketId == "10") // Double Chance
-                                    {
-                                        if (market.TryGetProperty("outcomes", out var outcomes))
-                                        {
-                                            foreach (var o in outcomes.EnumerateArray())
-                                            {
-                                                var oid = o.GetProperty("id").GetString() ?? "";
-                                                var desc = o.TryGetProperty("desc", out var d) ? d.GetString() ?? "" : "";
-                                                var probability = TryParseProbability(o);
-                                                var decimalOdds = TryParseDecimalOdds(o);
-                                                if (oid == "9" || desc.Contains("1X", StringComparison.OrdinalIgnoreCase) ||
-                                                    (desc.Contains("Home", StringComparison.OrdinalIgnoreCase) && desc.Contains("Draw", StringComparison.OrdinalIgnoreCase)))
-                                                {
-                                                    doubleChance1XOutcomeId = oid;
-                                                    doubleChance1XProbability = probability;
-                                                    doubleChance1XOdds = decimalOdds;
-                                                }
-                                                else if (oid == "11" || desc.Contains("X2", StringComparison.OrdinalIgnoreCase) ||
-                                                         (desc.Contains("Draw", StringComparison.OrdinalIgnoreCase) && desc.Contains("Away", StringComparison.OrdinalIgnoreCase)))
-                                                {
-                                                    doubleChanceX2OutcomeId = oid;
-                                                    doubleChanceX2Probability = probability;
-                                                    doubleChanceX2Odds = decimalOdds;
-                                                }
-                                                else if (oid == "10" || desc.Contains("12", StringComparison.OrdinalIgnoreCase) ||
-                                                         (desc.Contains("Home", StringComparison.OrdinalIgnoreCase) && desc.Contains("Away", StringComparison.OrdinalIgnoreCase)))
-                                                {
-                                                    doubleChance12OutcomeId = oid;
-                                                    doubleChance12Probability = probability;
-                                                    doubleChance12Odds = decimalOdds;
-                                                }
-                                            }
-                                        }
-                                    }
-                                    else if (marketId == "18") // Over/Under
-                                    {
-                                        var specifier = market.TryGetProperty("specifier", out var spec) ? spec.GetString() ?? "" : "";
-                                        if (IsOverUnder25Specifier(specifier))
-                                        {
-                                            if (market.TryGetProperty("outcomes", out var outcomes))
-                                            {
-                                                foreach (var o in outcomes.EnumerateArray())
-                                                {
-                                                    var oid = o.GetProperty("id").GetString() ?? "";
-                                                    var desc = o.TryGetProperty("desc", out var d) ? d.GetString() ?? "" : "";
-                                                    var probability = TryParseProbability(o);
-                                                    var decimalOdds = TryParseDecimalOdds(o);
-                                                    if (oid == "12" || desc.Contains("Over", StringComparison.OrdinalIgnoreCase))
-                                                    {
-                                                        over25OutcomeId = oid;
-                                                        over25Probability = probability;
-                                                        over25Odds = decimalOdds;
-                                                    }
-                                                    else if (oid == "13" || desc.Contains("Under", StringComparison.OrdinalIgnoreCase))
-                                                    {
-                                                        under25OutcomeId = oid;
-                                                        under25Probability = probability;
-                                                        under25Odds = decimalOdds;
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        else if (specifier.Contains("total=1.5", StringComparison.OrdinalIgnoreCase))
-                                        {
-                                            if (market.TryGetProperty("outcomes", out var outcomes))
-                                            {
-                                                foreach (var o in outcomes.EnumerateArray())
-                                                {
-                                                    var oid = o.GetProperty("id").GetString() ?? "";
-                                                    var desc = o.TryGetProperty("desc", out var d) ? d.GetString() ?? "" : "";
-                                                    var probability = TryParseProbability(o);
-                                                    var decimalOdds = TryParseDecimalOdds(o);
-                                                    if (oid == "12" || desc.Contains("Over", StringComparison.OrdinalIgnoreCase))
-                                                    {
-                                                        over15OutcomeId = oid;
-                                                        over15Probability = probability;
-                                                        over15Odds = decimalOdds;
-                                                    }
-                                                    else if (oid == "13" || desc.Contains("Under", StringComparison.OrdinalIgnoreCase))
-                                                    {
-                                                        under15OutcomeId = oid;
-                                                        under15Probability = probability;
-                                                        under15Odds = decimalOdds;
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                    else if (marketId == "29") // GG/NG (Both Teams to Score)
-                                    {
-                                        if (market.TryGetProperty("outcomes", out var outcomes))
-                                        {
-                                            foreach (var o in outcomes.EnumerateArray())
-                                            {
-                                                var oid = o.GetProperty("id").GetString() ?? "";
-                                                var desc = o.TryGetProperty("desc", out var d) ? d.GetString() ?? "" : "";
-                                                var probability = TryParseProbability(o);
-                                                var decimalOdds = TryParseDecimalOdds(o);
-                                                if (oid == "74" || desc.Equals("Yes", StringComparison.OrdinalIgnoreCase))
-                                                {
-                                                    bttsYesOutcomeId = oid;
-                                                    bttsYesProbability = probability;
-                                                    bttsYesOdds = decimalOdds;
-                                                }
-                                                else if (oid == "76" || desc.Equals("No", StringComparison.OrdinalIgnoreCase))
-                                                {
-                                                    bttsNoOutcomeId = oid;
-                                                    bttsNoProbability = probability;
-                                                    bttsNoOdds = decimalOdds;
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            var parsedFixture = new SportyBetFixture
-                            {
-                                EventId = eventId,
-                                League = league,
-                                HomeTeam = homeTeam,
-                                AwayTeam = awayTeam,
-                                MatchTimeUtc = kickoffTimeUtc,
-                                HomeOutcomeId = homeOutcomeId,
-                                DrawOutcomeId = drawOutcomeId,
-                                AwayOutcomeId = awayOutcomeId,
-                                BttsYesOutcomeId = bttsYesOutcomeId,
-                                BttsNoOutcomeId = bttsNoOutcomeId,
-                                Over25OutcomeId = over25OutcomeId,
-                                Under25OutcomeId = under25OutcomeId,
-                                DoubleChance1XOutcomeId = doubleChance1XOutcomeId,
-                                DoubleChanceX2OutcomeId = doubleChanceX2OutcomeId,
-                                DoubleChance12OutcomeId = doubleChance12OutcomeId,
-                                Over15OutcomeId = over15OutcomeId,
-                                Under15OutcomeId = under15OutcomeId,
-                                HomeProbability = homeProbability,
-                                HomeOdds = homeOdds,
-                                DrawProbability = drawProbability,
-                                DrawOdds = drawOdds,
-                                AwayProbability = awayProbability,
-                                AwayOdds = awayOdds,
-                                Over25Probability = over25Probability,
-                                Over25Odds = over25Odds,
-                                Under25Probability = under25Probability,
-                                Under25Odds = under25Odds,
-                                BttsYesProbability = bttsYesProbability,
-                                BttsYesOdds = bttsYesOdds,
-                                BttsNoProbability = bttsNoProbability,
-                                BttsNoOdds = bttsNoOdds,
-                                DoubleChance1XProbability = doubleChance1XProbability,
-                                DoubleChance1XOdds = doubleChance1XOdds,
-                                DoubleChanceX2Probability = doubleChanceX2Probability,
-                                DoubleChanceX2Odds = doubleChanceX2Odds,
-                                DoubleChance12Probability = doubleChance12Probability,
-                                DoubleChance12Odds = doubleChance12Odds,
-                                Over15Probability = over15Probability,
-                                Over15Odds = over15Odds,
-                                Under15Probability = under15Probability,
-                                Under15Odds = under15Odds
-                            };
-                            fixturesByEventId[eventId] = parsedFixture;
+                            fixturesByEventId[parsedFixture.EventId] = parsedFixture;
                             pageFixturesParsed.Add(parsedFixture);
-                        }
-                        catch (Exception ex)
-                        {
-                            _logger.LogDebug(ex, "Skipping fixture due to parse error");
                         }
                     }
                 }
@@ -992,10 +745,544 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
         else if (useBookingClient && backupFixtures.Count > 0)
         {
             _logger.LogWarning("Using stale SportyBet fixture backup cache for booking after live fetch returned no fixtures.");
-            return backupFixtures;
+            deduplicatedFixtures = backupFixtures;
+        }
+
+        // Targeted tournament fallback: when pcUpcomingEvents Page 2+ is blocked by SportyBet's
+        // 19411 rate limit on datacenter IPs, resolve any still-unmatched booking selections via
+        // sportList + POST pcEvents by tournamentId (separate endpoint, ~20-90 KB payload).
+        if (useBookingClient && targetedSelections is { Count: > 0 })
+        {
+            var unresolvedSelections = targetedSelections
+                .Where(selection => ResolveSelectionCore(deduplicatedFixtures, selection).Status != BookingSelectionMatchStatus.Matched)
+                .ToList();
+            if (unresolvedSelections.Count > 0)
+            {
+                var targetedFixtures = await FetchTargetedTournamentFixturesAsync(
+                    client,
+                    baseUrl,
+                    soccerSportId,
+                    market1X2,
+                    unresolvedSelections,
+                    ct);
+                if (targetedFixtures.Count > 0)
+                {
+                    var merged = new Dictionary<string, SportyBetFixture>(StringComparer.Ordinal);
+                    foreach (var fixture in deduplicatedFixtures)
+                    {
+                        merged[fixture.EventId] = fixture;
+                    }
+
+                    foreach (var fixture in targetedFixtures)
+                    {
+                        merged[fixture.EventId] = fixture;
+                    }
+
+                    deduplicatedFixtures = merged.Values.ToList();
+                    try
+                    {
+                        await _cache.SetStringAsync(
+                            backupCacheKey,
+                            JsonSerializer.Serialize(deduplicatedFixtures),
+                            new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = BackupFixtureCacheTtl },
+                            ct);
+                    }
+                    catch (Exception cacheEx)
+                    {
+                        _logger.LogDebug(cacheEx, "Failed to update backup cache with targeted SportyBet fixtures.");
+                    }
+                }
+            }
         }
 
         return deduplicatedFixtures;
+    }
+
+    private async Task<List<SportyBetFixture>> FetchTargetedTournamentFixturesAsync(
+        HttpClient client,
+        string baseUrl,
+        string soccerSportId,
+        string market1X2,
+        IReadOnlyCollection<ResolvedBookingSelection> unresolvedSelections,
+        CancellationToken ct)
+    {
+        try
+        {
+            var tournaments = await LoadSportListTournamentsAsync(client, baseUrl, soccerSportId, ct);
+            if (tournaments.Count == 0)
+            {
+                return [];
+            }
+
+            var matchedTournamentIds = MatchTournamentIdsForSelections(tournaments, unresolvedSelections);
+            if (matchedTournamentIds.Count == 0)
+            {
+                return [];
+            }
+
+            var timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var payload = new[]
+            {
+                new
+                {
+                    sportId = soccerSportId,
+                    marketId = $"{market1X2},10,18,29",
+                    tournamentId = new[] { matchedTournamentIds.ToArray() }
+                }
+            };
+            using var content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+            var url = $"{baseUrl}/api/ng/factsCenter/pcEvents?_t={timestamp}";
+            _logger.LogInformation(
+                "Fetching targeted SportyBet fixtures via pcEvents for {TournamentCount} tournament(s): {TournamentIds}",
+                matchedTournamentIds.Count,
+                string.Join(", ", matchedTournamentIds));
+
+            var response = await client.PostAsync(url, content, ct);
+            if (!response.IsSuccessStatusCode)
+            {
+                _logger.LogWarning("SportyBet pcEvents returned {Status}.", response.StatusCode);
+                return [];
+            }
+
+            var responseBody = await response.Content.ReadAsStringAsync(ct);
+            using var doc = JsonDocument.Parse(responseBody);
+            if (!doc.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array)
+            {
+                _logger.LogWarning(
+                    "SportyBet pcEvents response has no 'data' array. Body: {Body}",
+                    responseBody[..Math.Min(300, responseBody.Length)]);
+                return [];
+            }
+
+            var fixtures = new List<SportyBetFixture>();
+            foreach (var tournamentElement in data.EnumerateArray())
+            {
+                if (!tournamentElement.TryGetProperty("events", out var events) || events.ValueKind != JsonValueKind.Array)
+                {
+                    continue;
+                }
+
+                foreach (var ev in events.EnumerateArray())
+                {
+                    var parsed = TryParseFixtureEvent(ev, market1X2);
+                    if (parsed is not null && !string.IsNullOrWhiteSpace(parsed.EventId))
+                    {
+                        fixtures.Add(parsed);
+                    }
+                }
+            }
+
+            _logger.LogInformation(
+                "Resolved {FixtureCount} SportyBet fixture(s) via targeted pcEvents lookup across {TournamentCount} tournament(s).",
+                fixtures.Count,
+                matchedTournamentIds.Count);
+            return fixtures;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Targeted SportyBet pcEvents lookup failed.");
+            return [];
+        }
+    }
+
+    private async Task<List<SportyBetTournamentEntry>> LoadSportListTournamentsAsync(
+        HttpClient client,
+        string baseUrl,
+        string soccerSportId,
+        CancellationToken ct)
+    {
+        try
+        {
+            var cached = await _cache.GetStringAsync(SportListCacheKey, ct);
+            if (!string.IsNullOrWhiteSpace(cached))
+            {
+                var deserialized = JsonSerializer.Deserialize<List<SportyBetTournamentEntry>>(cached);
+                if (deserialized is { Count: > 0 })
+                {
+                    return deserialized;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Failed to read cached SportyBet sportList.");
+        }
+
+        var timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var url = $"{baseUrl}/api/ng/factsCenter/sportList?sportId={Uri.EscapeDataString(soccerSportId)}&timeline=24&productId=3&_t={timestamp}";
+        var response = await client.GetAsync(url, ct);
+        if (!response.IsSuccessStatusCode)
+        {
+            _logger.LogDebug("SportyBet sportList returned {Status}.", response.StatusCode);
+            return [];
+        }
+
+        var body = await response.Content.ReadAsStringAsync(ct);
+        using var doc = JsonDocument.Parse(body);
+        if (!doc.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array)
+        {
+            return [];
+        }
+
+        var entries = new List<SportyBetTournamentEntry>();
+        foreach (var sport in data.EnumerateArray())
+        {
+            if (!sport.TryGetProperty("categories", out var categories) || categories.ValueKind != JsonValueKind.Array)
+            {
+                continue;
+            }
+
+            foreach (var category in categories.EnumerateArray())
+            {
+                var categoryName = category.TryGetProperty("name", out var cn) ? cn.GetString() ?? string.Empty : string.Empty;
+                if (!category.TryGetProperty("tournaments", out var tournaments) || tournaments.ValueKind != JsonValueKind.Array)
+                {
+                    continue;
+                }
+
+                foreach (var tournament in tournaments.EnumerateArray())
+                {
+                    var id = tournament.TryGetProperty("id", out var tid) ? tid.GetString() ?? string.Empty : string.Empty;
+                    var name = tournament.TryGetProperty("name", out var tn) ? tn.GetString() ?? string.Empty : string.Empty;
+                    if (!string.IsNullOrWhiteSpace(id))
+                    {
+                        entries.Add(new SportyBetTournamentEntry(id, categoryName, name));
+                    }
+                }
+            }
+        }
+
+        if (entries.Count > 0)
+        {
+            try
+            {
+                await _cache.SetStringAsync(
+                    SportListCacheKey,
+                    JsonSerializer.Serialize(entries),
+                    new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = SportListCacheTtl },
+                    ct);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Failed to cache SportyBet sportList.");
+            }
+        }
+
+        return entries;
+    }
+
+    private static List<string> MatchTournamentIdsForSelections(
+        IReadOnlyCollection<SportyBetTournamentEntry> tournaments,
+        IReadOnlyCollection<ResolvedBookingSelection> selections)
+    {
+        const int maxTotalTournaments = 12;
+        var matchedIds = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var selection in selections)
+        {
+            if (string.IsNullOrWhiteSpace(selection.League))
+            {
+                continue;
+            }
+
+            var parts = selection.League.Split(" - ", 2, StringSplitOptions.TrimEntries);
+            var expectedCountry = parts.Length == 2 ? parts[0] : string.Empty;
+            var expectedTournament = parts.Length == 2 ? parts[1] : selection.League;
+
+            var scored = tournaments
+                .Select(entry =>
+                {
+                    var fullLeague = string.IsNullOrWhiteSpace(entry.CategoryName)
+                        ? entry.TournamentName
+                        : $"{entry.CategoryName} - {entry.TournamentName}";
+                    var fullScore = ComputeLeagueMatchScore(selection.League, fullLeague);
+                    var countryScore = string.IsNullOrWhiteSpace(expectedCountry)
+                        ? 0d
+                        : ComputeTokenSimilarity(expectedCountry, entry.CategoryName, []);
+                    var tournamentScore = ComputeLeagueMatchScore(expectedTournament, entry.TournamentName);
+                    var combinedScore = string.IsNullOrWhiteSpace(expectedCountry)
+                        ? Math.Max(fullScore, tournamentScore)
+                        : countryScore >= 0.85d
+                            ? 0.55d + (tournamentScore * 0.45d)
+                            : fullScore * 0.6d;
+                    return (Entry: entry, Score: combinedScore, CountryScore: countryScore);
+                })
+                .Where(item => item.Score >= 0.55d)
+                .OrderByDescending(item => item.Score)
+                .ThenByDescending(item => item.CountryScore)
+                .Take(2);
+
+            foreach (var match in scored)
+            {
+                if (seen.Add(match.Entry.TournamentId))
+                {
+                    matchedIds.Add(match.Entry.TournamentId);
+                    if (matchedIds.Count >= maxTotalTournaments)
+                    {
+                        return matchedIds;
+                    }
+                }
+            }
+        }
+
+        return matchedIds;
+    }
+
+    private SportyBetFixture? TryParseFixtureEvent(JsonElement ev, string market1X2)
+    {
+        try
+        {
+            var homeTeam = ev.GetProperty("homeTeamName").GetString() ?? "";
+            var awayTeam = ev.GetProperty("awayTeamName").GetString() ?? "";
+            var eventId = ev.GetProperty("eventId").GetString() ?? "";
+            var kickoffTimeUtc = ev.TryGetProperty("estimateStartTime", out var estimateStartTimeElement) &&
+                                 estimateStartTimeElement.TryGetInt64(out var estimateStartTime)
+                ? DateTimeOffset.FromUnixTimeMilliseconds(estimateStartTime).UtcDateTime
+                : (DateTime?)null;
+            var league = ExtractLeagueName(ev);
+
+            var homeOutcomeId = "";
+            var drawOutcomeId = "";
+            var awayOutcomeId = "";
+            var bttsYesOutcomeId = "";
+            var bttsNoOutcomeId = "";
+            var over25OutcomeId = "";
+            var under25OutcomeId = "";
+            var doubleChance1XOutcomeId = "";
+            var doubleChanceX2OutcomeId = "";
+            var doubleChance12OutcomeId = "";
+            var over15OutcomeId = "";
+            var under15OutcomeId = "";
+            double? homeProbability = null;
+            double? drawProbability = null;
+            double? awayProbability = null;
+            double? bttsYesProbability = null;
+            double? bttsNoProbability = null;
+            double? over25Probability = null;
+            double? under25Probability = null;
+            double? doubleChance1XProbability = null;
+            double? doubleChance1XOdds = null;
+            double? doubleChanceX2Probability = null;
+            double? doubleChanceX2Odds = null;
+            double? doubleChance12Probability = null;
+            double? doubleChance12Odds = null;
+            double? over15Probability = null;
+            double? over15Odds = null;
+            double? under15Probability = null;
+            double? under15Odds = null;
+            double? homeOdds = null;
+            double? drawOdds = null;
+            double? awayOdds = null;
+            double? bttsYesOdds = null;
+            double? bttsNoOdds = null;
+            double? over25Odds = null;
+            double? under25Odds = null;
+
+            if (ev.TryGetProperty("markets", out var markets))
+            {
+                foreach (var market in markets.EnumerateArray())
+                {
+                    var marketId = market.GetProperty("id").GetString() ?? "";
+
+                    if (marketId == market1X2)
+                    {
+                        if (market.TryGetProperty("outcomes", out var outcomes))
+                        {
+                            foreach (var o in outcomes.EnumerateArray())
+                            {
+                                var oid = o.GetProperty("id").GetString() ?? "";
+                                var desc = o.TryGetProperty("desc", out var d) ? d.GetString() ?? "" : "";
+                                var probability = TryParseProbability(o);
+                                var decimalOdds = TryParseDecimalOdds(o);
+
+                                if (oid == "1" || desc.Contains("Home", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    homeOutcomeId = oid;
+                                    homeProbability = probability;
+                                    homeOdds = decimalOdds;
+                                }
+                                else if (oid == "2" || desc.Contains("Draw", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    drawOutcomeId = oid;
+                                    drawProbability = probability;
+                                    drawOdds = decimalOdds;
+                                }
+                                else if (oid == "3" || desc.Contains("Away", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    awayOutcomeId = oid;
+                                    awayProbability = probability;
+                                    awayOdds = decimalOdds;
+                                }
+                            }
+                        }
+                    }
+                    else if (marketId == "10")
+                    {
+                        if (market.TryGetProperty("outcomes", out var outcomes))
+                        {
+                            foreach (var o in outcomes.EnumerateArray())
+                            {
+                                var oid = o.GetProperty("id").GetString() ?? "";
+                                var desc = o.TryGetProperty("desc", out var d) ? d.GetString() ?? "" : "";
+                                var probability = TryParseProbability(o);
+                                var decimalOdds = TryParseDecimalOdds(o);
+                                if (oid == "9" || desc.Contains("1X", StringComparison.OrdinalIgnoreCase) ||
+                                    (desc.Contains("Home", StringComparison.OrdinalIgnoreCase) && desc.Contains("Draw", StringComparison.OrdinalIgnoreCase)))
+                                {
+                                    doubleChance1XOutcomeId = oid;
+                                    doubleChance1XProbability = probability;
+                                    doubleChance1XOdds = decimalOdds;
+                                }
+                                else if (oid == "11" || desc.Contains("X2", StringComparison.OrdinalIgnoreCase) ||
+                                         (desc.Contains("Draw", StringComparison.OrdinalIgnoreCase) && desc.Contains("Away", StringComparison.OrdinalIgnoreCase)))
+                                {
+                                    doubleChanceX2OutcomeId = oid;
+                                    doubleChanceX2Probability = probability;
+                                    doubleChanceX2Odds = decimalOdds;
+                                }
+                                else if (oid == "10" || desc.Contains("12", StringComparison.OrdinalIgnoreCase) ||
+                                         (desc.Contains("Home", StringComparison.OrdinalIgnoreCase) && desc.Contains("Away", StringComparison.OrdinalIgnoreCase)))
+                                {
+                                    doubleChance12OutcomeId = oid;
+                                    doubleChance12Probability = probability;
+                                    doubleChance12Odds = decimalOdds;
+                                }
+                            }
+                        }
+                    }
+                    else if (marketId == "18")
+                    {
+                        var specifier = market.TryGetProperty("specifier", out var spec) ? spec.GetString() ?? "" : "";
+                        if (IsOverUnder25Specifier(specifier))
+                        {
+                            if (market.TryGetProperty("outcomes", out var outcomes))
+                            {
+                                foreach (var o in outcomes.EnumerateArray())
+                                {
+                                    var oid = o.GetProperty("id").GetString() ?? "";
+                                    var desc = o.TryGetProperty("desc", out var d) ? d.GetString() ?? "" : "";
+                                    var probability = TryParseProbability(o);
+                                    var decimalOdds = TryParseDecimalOdds(o);
+                                    if (oid == "12" || desc.Contains("Over", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        over25OutcomeId = oid;
+                                        over25Probability = probability;
+                                        over25Odds = decimalOdds;
+                                    }
+                                    else if (oid == "13" || desc.Contains("Under", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        under25OutcomeId = oid;
+                                        under25Probability = probability;
+                                        under25Odds = decimalOdds;
+                                    }
+                                }
+                            }
+                        }
+                        else if (specifier.Contains("total=1.5", StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (market.TryGetProperty("outcomes", out var outcomes))
+                            {
+                                foreach (var o in outcomes.EnumerateArray())
+                                {
+                                    var oid = o.GetProperty("id").GetString() ?? "";
+                                    var desc = o.TryGetProperty("desc", out var d) ? d.GetString() ?? "" : "";
+                                    var probability = TryParseProbability(o);
+                                    var decimalOdds = TryParseDecimalOdds(o);
+                                    if (oid == "12" || desc.Contains("Over", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        over15OutcomeId = oid;
+                                        over15Probability = probability;
+                                        over15Odds = decimalOdds;
+                                    }
+                                    else if (oid == "13" || desc.Contains("Under", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        under15OutcomeId = oid;
+                                        under15Probability = probability;
+                                        under15Odds = decimalOdds;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    else if (marketId == "29")
+                    {
+                        if (market.TryGetProperty("outcomes", out var outcomes))
+                        {
+                            foreach (var o in outcomes.EnumerateArray())
+                            {
+                                var oid = o.GetProperty("id").GetString() ?? "";
+                                var desc = o.TryGetProperty("desc", out var d) ? d.GetString() ?? "" : "";
+                                var probability = TryParseProbability(o);
+                                var decimalOdds = TryParseDecimalOdds(o);
+                                if (oid == "74" || desc.Equals("Yes", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    bttsYesOutcomeId = oid;
+                                    bttsYesProbability = probability;
+                                    bttsYesOdds = decimalOdds;
+                                }
+                                else if (oid == "76" || desc.Equals("No", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    bttsNoOutcomeId = oid;
+                                    bttsNoProbability = probability;
+                                    bttsNoOdds = decimalOdds;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            return new SportyBetFixture
+            {
+                EventId = eventId,
+                League = league,
+                HomeTeam = homeTeam,
+                AwayTeam = awayTeam,
+                MatchTimeUtc = kickoffTimeUtc,
+                HomeOutcomeId = homeOutcomeId,
+                DrawOutcomeId = drawOutcomeId,
+                AwayOutcomeId = awayOutcomeId,
+                BttsYesOutcomeId = bttsYesOutcomeId,
+                BttsNoOutcomeId = bttsNoOutcomeId,
+                Over25OutcomeId = over25OutcomeId,
+                Under25OutcomeId = under25OutcomeId,
+                DoubleChance1XOutcomeId = doubleChance1XOutcomeId,
+                DoubleChanceX2OutcomeId = doubleChanceX2OutcomeId,
+                DoubleChance12OutcomeId = doubleChance12OutcomeId,
+                Over15OutcomeId = over15OutcomeId,
+                Under15OutcomeId = under15OutcomeId,
+                HomeProbability = homeProbability,
+                HomeOdds = homeOdds,
+                DrawProbability = drawProbability,
+                DrawOdds = drawOdds,
+                AwayProbability = awayProbability,
+                AwayOdds = awayOdds,
+                Over25Probability = over25Probability,
+                Over25Odds = over25Odds,
+                Under25Probability = under25Probability,
+                Under25Odds = under25Odds,
+                BttsYesProbability = bttsYesProbability,
+                BttsYesOdds = bttsYesOdds,
+                BttsNoProbability = bttsNoProbability,
+                BttsNoOdds = bttsNoOdds,
+                DoubleChance1XProbability = doubleChance1XProbability,
+                DoubleChance1XOdds = doubleChance1XOdds,
+                DoubleChanceX2Probability = doubleChanceX2Probability,
+                DoubleChanceX2Odds = doubleChanceX2Odds,
+                DoubleChance12Probability = doubleChance12Probability,
+                DoubleChance12Odds = doubleChance12Odds,
+                Over15Probability = over15Probability,
+                Over15Odds = over15Odds,
+                Under15Probability = under15Probability,
+                Under15Odds = under15Odds
+            };
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Skipping fixture due to parse error");
+            return null;
+        }
     }
 
     private async Task<List<ResolvedBookingSelection>> BuildCanonicalSelectionsAsync(
@@ -1904,6 +2191,11 @@ public record SportyBetOutcome
     public string HomeTeam { get; init; } = "";
     public string AwayTeam { get; init; } = "";
 }
+
+internal sealed record SportyBetTournamentEntry(
+    string TournamentId,
+    string CategoryName,
+    string TournamentName);
 
 internal sealed record ResolvedBookingSelection(
     BookingSelection OriginalSelection,
