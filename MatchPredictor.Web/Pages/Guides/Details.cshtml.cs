@@ -1,10 +1,13 @@
 using System.Text.Json;
+using MatchPredictor.Web.Configuration;
 using MatchPredictor.Web.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.AspNetCore.OutputCaching;
 
 namespace MatchPredictor.Web.Pages.Guides;
 
+[OutputCache(PolicyName = PublicPageOutputCachePolicy.PolicyName)]
 public class DetailsModel : PageModel
 {
     private readonly IGuideContentService _guideService;

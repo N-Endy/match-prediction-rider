@@ -1,8 +1,11 @@
+using MatchPredictor.Web.Configuration;
 using MatchPredictor.Web.Services;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.AspNetCore.OutputCaching;
 
 namespace MatchPredictor.Web.Pages.Guides;
 
+[OutputCache(PolicyName = PublicPageOutputCachePolicy.PolicyName)]
 public class IndexModel : PageModel
 {
     private readonly IGuideContentService _guideService;

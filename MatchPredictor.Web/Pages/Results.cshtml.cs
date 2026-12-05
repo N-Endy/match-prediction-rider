@@ -2,10 +2,13 @@ using MatchPredictor.Application.Helpers;
 using MatchPredictor.Domain.Interfaces;
 using MatchPredictor.Domain.Models;
 using MatchPredictor.Infrastructure.Utils;
+using MatchPredictor.Web.Configuration;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.AspNetCore.OutputCaching;
 
 namespace MatchPredictor.Web.Pages;
 
+[OutputCache(PolicyName = PublicPageOutputCachePolicy.PolicyName)]
 public class ResultsModel : PageModel
 {
     public const int DefaultWindowDays = 30;

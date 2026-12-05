@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using Hangfire;
 using Hangfire.Common;
 using Hangfire.PostgreSql;
@@ -14,6 +15,7 @@ using MatchPredictor.Web.Configuration;
 using MatchPredictor.Web.Extensions;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.EntityFrameworkCore;
 using Serilog;
@@ -169,6 +171,41 @@ builder.Services.AddSingleton<IAdminUiTicketService, AdminUiTicketService>();
 builder.Services.AddControllers();
 builder.Services.AddMatchPredictorRateLimiting();
 
+// Brotli + Gzip compression shrinks HTML/JSON/CSS/JS payloads by ~65-80% (lowering Railway egress
+// and speeding up mobile page loads). text/event-stream is intentionally omitted so SSE stays unbuffered.
+builder.Services.AddResponseCompression(options =>
+{
+    options.EnableForHttps = true;
+    options.Providers.Add<BrotliCompressionProvider>();
+    options.Providers.Add<GzipCompressionProvider>();
+    options.MimeTypes = ResponseCompressionDefaults.MimeTypes.Concat(
+    [
+        "image/svg+xml",
+        "application/manifest+json"
+    ]);
+});
+builder.Services.Configure<BrotliCompressionProviderOptions>(options =>
+{
+    options.Level = CompressionLevel.Fastest;
+});
+builder.Services.Configure<GzipCompressionProviderOptions>(options =>
+{
+    options.Level = CompressionLevel.Fastest;
+});
+
+// Bounded in-memory output cache for public read-only pages & sitemap (skips admin & Set-Cookie responses).
+builder.Services.AddOutputCache(options =>
+{
+    options.SizeLimit = 32 * 1024 * 1024;
+    options.MaximumBodySize = 2 * 1024 * 1024;
+    options.AddPolicy(
+        PublicPageOutputCachePolicy.PolicyName,
+        new PublicPageOutputCachePolicy(TimeSpan.FromSeconds(90)));
+    options.AddPolicy(
+        PublicPageOutputCachePolicy.SitemapPolicyName,
+        new PublicPageOutputCachePolicy(TimeSpan.FromMinutes(30)));
+});
+
 // Behind a TLS-terminating proxy (Render/containers) the scheme and client IP arrive
 // via X-Forwarded-* headers; without this, IsHttps, HSTS, and rate-limit keys are wrong.
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
@@ -221,7 +258,7 @@ builder.Services.AddHangfire((_, config) =>
             new PostgreSqlStorageOptions
             {
                 SchemaName = "hangfire",
-                QueuePollInterval = TimeSpan.FromSeconds(15),
+                QueuePollInterval = TimeSpan.FromSeconds(60),
                 PrepareSchemaIfNecessary = true, 
                 DistributedLockTimeout = TimeSpan.FromMinutes(1),
                 TransactionSynchronisationTimeout = TimeSpan.FromMinutes(1)
@@ -426,6 +463,7 @@ app.Use(async (context, next) =>
 });
 
 app.UseHttpsRedirection();
+app.UseResponseCompression();
 
 var staticFileContentTypes = new FileExtensionContentTypeProvider();
 staticFileContentTypes.Mappings[".webmanifest"] = "application/manifest+json";
@@ -438,7 +476,14 @@ app.UseStaticFiles(new StaticFileOptions
         if (string.Equals(ctx.File.Name, "service-worker.js", StringComparison.OrdinalIgnoreCase))
         {
             ctx.Context.Response.Headers.CacheControl = "no-cache, no-store, must-revalidate";
+            return;
         }
+
+        // Cache versioned (?v=...) static assets aggressively at browser & Railway Edge CDN;
+        // unversioned assets use 1-day cache with 7-day stale-while-revalidate.
+        ctx.Context.Response.Headers.CacheControl = ctx.Context.Request.Query.ContainsKey("v")
+            ? "public, max-age=604800, immutable"
+            : "public, max-age=86400, stale-while-revalidate=604800";
     }
 });
 app.UseMiddleware<AdminUsageBasicAuthMiddleware>();
@@ -456,6 +501,7 @@ else
 }
 
 app.UseAuthorization();
+app.UseOutputCache();
 
 // Start Hangfire Server and Dashboard
 if (!skipStartupInitialization)
@@ -549,7 +595,7 @@ app.MapGet("/sitemap.xml", async (
     xml.AppendLine("</urlset>");
 
     return Results.Content(xml.ToString(), "application/xml; charset=utf-8");
-});
+}).CacheOutput(PublicPageOutputCachePolicy.SitemapPolicyName);
 
 app.Run();
 

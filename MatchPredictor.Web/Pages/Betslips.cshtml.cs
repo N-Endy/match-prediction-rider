@@ -4,12 +4,15 @@ using MatchPredictor.Domain.Helpers;
 using MatchPredictor.Domain.Interfaces;
 using MatchPredictor.Domain.Models;
 using MatchPredictor.Infrastructure.Utils;
+using MatchPredictor.Web.Configuration;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.AspNetCore.OutputCaching;
 using Microsoft.Extensions.Options;
 
 namespace MatchPredictor.Web.Pages;
 
+[OutputCache(PolicyName = PublicPageOutputCachePolicy.PolicyName)]
 public class BetslipsModel : PageModel
 {
     private readonly IBetslipQueries _betslipQueries;

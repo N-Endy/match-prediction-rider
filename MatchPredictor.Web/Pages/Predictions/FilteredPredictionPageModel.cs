@@ -1,13 +1,16 @@
 using MatchPredictor.Domain.Interfaces;
 using MatchPredictor.Domain.Models;
 using MatchPredictor.Infrastructure.Utils;
+using MatchPredictor.Web.Configuration;
 using MatchPredictor.Web.Helpers;
 using MatchPredictor.Web.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.AspNetCore.OutputCaching;
 
 namespace MatchPredictor.Web.Pages.Predictions;
 
+[OutputCache(PolicyName = PublicPageOutputCachePolicy.PolicyName)]
 public abstract class FilteredPredictionPageModel : PageModel
 {
     protected readonly IPredictionQueries PredictionQueries;

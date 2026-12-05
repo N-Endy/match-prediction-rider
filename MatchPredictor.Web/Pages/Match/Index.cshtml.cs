@@ -2,13 +2,16 @@ using System.Text.Json;
 using MatchPredictor.Domain.Interfaces;
 using MatchPredictor.Domain.Models;
 using MatchPredictor.Infrastructure.Persistence;
+using MatchPredictor.Web.Configuration;
 using MatchPredictor.Web.Helpers;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.AspNetCore.OutputCaching;
 using Microsoft.EntityFrameworkCore;
 
 namespace MatchPredictor.Web.Pages.Match;
 
+[OutputCache(PolicyName = PublicPageOutputCachePolicy.PolicyName)]
 public class IndexModel : PageModel
 {
     private readonly ApplicationDbContext _dbContext;
