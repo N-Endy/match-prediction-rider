@@ -579,6 +579,89 @@ public class SportyBetBookingServiceTests
         Assert.Equal(2.00, fixture.BttsNoOdds);
     }
 
+    [Fact]
+    public async Task BookGamesAsync_RetriesPageWhenSportyBetReturnsHttp200WithoutData_AndBooksPage2Fixture()
+    {
+        await using var context = CreateContext();
+        var cache = CreateCache();
+        var todayLocalDate = DateTimeProvider.GetLocalDate();
+        var kickoffUtc = DateTimeProvider.ConvertLocalToUtc(todayLocalDate.ToDateTime(new TimeOnly(17, 45), DateTimeKind.Unspecified));
+        var page2Attempts = 0;
+        var handler = new SportyBetTestHandler(
+            upcomingPages: new Dictionary<int, string>
+            {
+                [1] = BuildUpcomingResponse(
+                    new SportyFixtureSpec("evt-p1", "Willem II Tilburg", "Feyenoord", "Netherlands - Eredivisie", kickoffUtc)),
+                [2] = BuildUpcomingResponse(
+                    new SportyFixtureSpec("evt-p2", "ASO Chlef", "Olympique Akbou", "Algeria - Ligue 1", kickoffUtc))
+            },
+            bookingResponse: BuildBookingShareResponse("RETRY2"),
+            pageResponder: (page, defaultBody) =>
+            {
+                if (page == 2 && ++page2Attempts == 1)
+                {
+                    return """{"bizCode":19003,"isAvailable":false,"message":"Too many requests"}""";
+                }
+
+                return defaultBody;
+            });
+        var service = CreateService(context, cache, handler);
+
+        var result = await service.BookGamesAsync(
+        [
+            new BookingSelection
+            {
+                HomeTeam = "ASO Chlef",
+                AwayTeam = "Olympique Akbou",
+                League = "Algeria - Ligue 1",
+                Market = "1X2",
+                Prediction = "Draw",
+                MatchDateTimeUtc = kickoffUtc
+            }
+        ]);
+
+        Assert.True(result.Success);
+        Assert.Equal(1, result.BookedCount);
+        Assert.Equal("RETRY2", result.BookingCode);
+        Assert.Equal(2, page2Attempts);
+        Assert.Contains("evt-p2", handler.SharedEventIds);
+    }
+
+    [Fact]
+    public async Task BookGamesAsync_MatchesSingleCharacterTransliteration_NicosiaVsNikosia()
+    {
+        await using var context = CreateContext();
+        var cache = CreateCache();
+        var todayLocalDate = DateTimeProvider.GetLocalDate();
+        var kickoffUtc = DateTimeProvider.ConvertLocalToUtc(todayLocalDate.ToDateTime(new TimeOnly(17, 0), DateTimeKind.Unspecified));
+        var handler = new SportyBetTestHandler(
+            upcomingPages: new Dictionary<int, string>
+            {
+                [1] = BuildUpcomingResponse(
+                    new SportyFixtureSpec("evt-cyprus", "APOEL Nikosia", "Olympiakos Nicosia", "Cyprus - 1st Division", kickoffUtc))
+            },
+            bookingResponse: BuildBookingShareResponse("CYPRUS"));
+        var service = CreateService(context, cache, handler);
+
+        var result = await service.BookGamesAsync(
+        [
+            new BookingSelection
+            {
+                HomeTeam = "APOEL Nicosia",
+                AwayTeam = "Olympiakos Nicosia",
+                League = "Cyprus - 1st Division",
+                Market = "1X2",
+                Prediction = "Home Win",
+                MatchDateTimeUtc = kickoffUtc
+            }
+        ]);
+
+        Assert.True(result.Success);
+        Assert.Equal(1, result.BookedCount);
+        Assert.Equal("CYPRUS", result.BookingCode);
+        Assert.Contains("evt-cyprus", handler.SharedEventIds);
+    }
+
     private static SportyBetBookingService CreateService(
         ApplicationDbContext context,
         IDistributedCache cache,
@@ -595,7 +678,9 @@ public class SportyBetBookingServiceTests
                 ["SportyBet:BookingTimeoutSeconds"] = "60",
                 ["SportyBet:PricingPageSize"] = "100",
                 ["SportyBet:PricingMaxPages"] = "2",
-                ["SportyBet:PricingTimeoutSeconds"] = "30"
+                ["SportyBet:PricingTimeoutSeconds"] = "30",
+                ["SportyBet:PageDelayMs"] = "0",
+                ["SportyBet:RetryDelayMs"] = "0"
             })
             .Build();
 
@@ -781,13 +866,16 @@ public class SportyBetBookingServiceTests
     {
         private readonly IReadOnlyDictionary<int, string> _upcomingPages;
         private readonly string? _bookingResponse;
+        private readonly Func<int, string, string>? _pageResponder;
 
         public SportyBetTestHandler(
             IReadOnlyDictionary<int, string>? upcomingPages = null,
-            string? bookingResponse = null)
+            string? bookingResponse = null,
+            Func<int, string, string>? pageResponder = null)
         {
             _upcomingPages = upcomingPages ?? new Dictionary<int, string>();
             _bookingResponse = bookingResponse;
+            _pageResponder = pageResponder;
         }
 
         public List<int> RequestedPages { get; } = [];
@@ -804,6 +892,10 @@ public class SportyBetBookingServiceTests
                 var body = _upcomingPages.TryGetValue(pageNum, out var response)
                     ? response
                     : BuildUpcomingResponse();
+                if (_pageResponder is not null)
+                {
+                    body = _pageResponder(pageNum, body);
+                }
 
                 return CreateJsonResponse(body);
             }

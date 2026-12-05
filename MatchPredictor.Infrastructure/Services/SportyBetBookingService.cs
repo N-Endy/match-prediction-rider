@@ -32,6 +32,9 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
     private const int DefaultBookingPageSize = 100;
     private const int DefaultPricingMaxPages = 10;
     private const int DefaultBookingMaxPages = 10;
+    private const int DefaultPageRetryAttempts = 3;
+    private const int DefaultPageDelayMs = 350;
+    private const int DefaultRetryDelayMs = 600;
     private const double MinimumDirectionalTeamScore = 0.72;
     private const double MinimumConfidentMatchScore = 1.48;
     private const double AmbiguousScoreGap = 0.12;
@@ -386,44 +389,90 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
 
         var fixturesByEventId = new Dictionary<string, SportyBetFixture>(StringComparer.Ordinal);
         var client = CreateHttpClient(useBookingClient ? BookingClientName : PricingClientName);
-        var timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var pageSize = ResolvePageSize(useBookingClient);
         var maxPages = ResolveMaxPages(useBookingClient);
+        var pageRetryAttempts = ResolvePageRetryAttempts();
+        var pageDelayMs = ResolvePageDelayMs();
+        var retryDelayMs = ResolveRetryDelayMs();
+        var paginationAbortedByMissingData = false;
+        int? reportedTotalNum = null;
 
         // Paginate — SportyBet uses pageNum (not pageIndex), todayGames=true, timeline=2.9
         for (int page = 1; page <= maxPages; page++)
         {
+            if (page > 1 && pageDelayMs > 0)
+            {
+                await Task.Delay(pageDelayMs, ct);
+            }
+
             try
             {
-                // Request multiple markets: 1 (1X2), 10 (Double Chance), 18 (Over/Under), 29 (GG/NG / BTTS)
-                var url = $"{baseUrl}/api/ng/factsCenter/pcUpcomingEvents" +
-                           $"?sportId={Uri.EscapeDataString(soccerSportId)}" +
-                           $"&marketId={Uri.EscapeDataString(market1X2)},10,18,29" +
-                           $"&pageSize={pageSize}&pageNum={page}" +
-                           (todayGamesOnly ? "&todayGames=true&timeline=2.9" : string.Empty) +
-                           $"&_t={timestamp}";
+                JsonDocument? doc = null;
+                var pageFetched = false;
 
-                _logger.LogInformation("SportyBet API GET: {Url}", url);
-
-                var response = await client.GetAsync(url, ct);
-                var responseBody = await response.Content.ReadAsStringAsync(ct);
-
-                if (!response.IsSuccessStatusCode)
+                for (var attempt = 1; attempt <= pageRetryAttempts; attempt++)
                 {
-                    _logger.LogWarning("SportyBet page {Page} returned {Status}. Body: {Body}",
-                        page, response.StatusCode, responseBody[..Math.Min(500, responseBody.Length)]);
+                    var timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                    // Request multiple markets: 1 (1X2), 10 (Double Chance), 18 (Over/Under), 29 (GG/NG / BTTS)
+                    var url = $"{baseUrl}/api/ng/factsCenter/pcUpcomingEvents" +
+                               $"?sportId={Uri.EscapeDataString(soccerSportId)}" +
+                               $"&marketId={Uri.EscapeDataString(market1X2)},10,18,29" +
+                               $"&pageSize={pageSize}&pageNum={page}" +
+                               (todayGamesOnly ? "&todayGames=true&timeline=2.9" : string.Empty) +
+                               $"&_t={timestamp}";
+
+                    _logger.LogInformation("SportyBet API GET: {Url}", url);
+
+                    var response = await client.GetAsync(url, ct);
+                    var responseBody = await response.Content.ReadAsStringAsync(ct);
+
+                    if (!response.IsSuccessStatusCode)
+                    {
+                        _logger.LogWarning("SportyBet page {Page} (attempt {Attempt}/{MaxAttempts}) returned {Status}. Body: {Body}",
+                            page, attempt, pageRetryAttempts, response.StatusCode, responseBody[..Math.Min(500, responseBody.Length)]);
+                        if (attempt < pageRetryAttempts && retryDelayMs > 0)
+                        {
+                            await Task.Delay(retryDelayMs * attempt, ct);
+                        }
+                        continue;
+                    }
+
+                    _logger.LogInformation("SportyBet response: {Length} chars", responseBody.Length);
+
+                    doc?.Dispose();
+                    doc = JsonDocument.Parse(responseBody);
+                    if (doc.RootElement.TryGetProperty("data", out _))
+                    {
+                        pageFetched = true;
+                        break;
+                    }
+
+                    _logger.LogWarning(
+                        "SportyBet page {Page} (attempt {Attempt}/{MaxAttempts}) response has no 'data' property. Body: {Body}",
+                        page,
+                        attempt,
+                        pageRetryAttempts,
+                        responseBody[..Math.Min(300, responseBody.Length)]);
+
+                    if (attempt < pageRetryAttempts && retryDelayMs > 0)
+                    {
+                        await Task.Delay(retryDelayMs * attempt, ct);
+                    }
+                }
+
+                if (!pageFetched || doc is null)
+                {
+                    paginationAbortedByMissingData = true;
+                    doc?.Dispose();
                     break;
                 }
 
-                _logger.LogInformation("SportyBet response: {Length} chars", responseBody.Length);
+                using var pageDoc = doc;
+                var data = pageDoc.RootElement.GetProperty("data");
 
-                var doc = JsonDocument.Parse(responseBody);
-                var root = doc.RootElement;
-
-                if (!root.TryGetProperty("data", out var data))
+                if (data.TryGetProperty("totalNum", out var totalNumElement) && totalNumElement.TryGetInt32(out var totalNum) && totalNum >= 0)
                 {
-                    _logger.LogWarning("SportyBet response has no 'data' property.");
-                    break;
+                    reportedTotalNum = totalNum;
                 }
 
                 // SportyBet nests events inside data.tournaments[].events[]
@@ -434,6 +483,7 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
                 }
 
                 var tournamentCount = 0;
+                var pageEventCount = 0;
                 foreach (var tournament in tournaments.EnumerateArray())
                 {
                     tournamentCount++;
@@ -441,6 +491,7 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
 
                     foreach (var ev in events.EnumerateArray())
                     {
+                        pageEventCount++;
                         try
                         {
                             var homeTeam = ev.GetProperty("homeTeamName").GetString() ?? "";
@@ -710,22 +761,63 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
                     break;
                 }
 
-                // If no tournaments, we're done
+                // If no tournaments or we already reached the reported total, we're done
                 if (tournamentCount == 0) break;
+                if (reportedTotalNum.HasValue && reportedTotalNum.Value > 0 && fixturesByEventId.Count >= reportedTotalNum.Value) break;
             }
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "Error fetching SportyBet fixtures page {Page}", page);
+                paginationAbortedByMissingData = true;
                 break;
             }
+        }
+
+        List<SportyBetFixture> backupFixtures = [];
+        try
+        {
+            var backupCachedData = await _cache.GetStringAsync(backupCacheKey, ct);
+            if (!string.IsNullOrWhiteSpace(backupCachedData))
+            {
+                backupFixtures = DeduplicateFixturesByEventId(
+                    JsonSerializer.Deserialize<List<SportyBetFixture>>(backupCachedData) ?? []);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to read SportyBet fixture backup cache.");
         }
 
         var deduplicatedFixtures = fixturesByEventId.Values.ToList();
         if (deduplicatedFixtures.Count > 0)
         {
+            // If pagination was cut short by a rate-limit/missing-data response, preserve any
+            // additional pages from the backup cache while letting fresh live fixtures win.
+            if (paginationAbortedByMissingData && backupFixtures.Count > deduplicatedFixtures.Count)
+            {
+                var merged = new Dictionary<string, SportyBetFixture>(StringComparer.Ordinal);
+                foreach (var backup in backupFixtures)
+                {
+                    merged[backup.EventId] = backup;
+                }
+
+                foreach (var live in deduplicatedFixtures)
+                {
+                    merged[live.EventId] = live;
+                }
+
+                deduplicatedFixtures = merged.Values.ToList();
+                _logger.LogWarning(
+                    "Merged {LiveCount} live SportyBet fixtures with backup cache ({MergedCount} total) after partial pagination.",
+                    fixturesByEventId.Count,
+                    deduplicatedFixtures.Count);
+            }
+
             try
             {
-                if (!useBookingClient || targetedSelections is null)
+                var shouldRefreshCache = (!useBookingClient || targetedSelections is null || !paginationAbortedByMissingData)
+                    && (!paginationAbortedByMissingData || deduplicatedFixtures.Count >= backupFixtures.Count);
+                if (shouldRefreshCache)
                 {
                     var serialized = JsonSerializer.Serialize(deduplicatedFixtures);
                     await _cache.SetStringAsync(
@@ -733,11 +825,14 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
                         serialized,
                         new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = FullFixtureCacheTtl },
                         ct);
-                    await _cache.SetStringAsync(
-                        backupCacheKey,
-                        serialized,
-                        new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = BackupFixtureCacheTtl },
-                        ct);
+                    if (!paginationAbortedByMissingData || deduplicatedFixtures.Count >= backupFixtures.Count)
+                    {
+                        await _cache.SetStringAsync(
+                            backupCacheKey,
+                            serialized,
+                            new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = BackupFixtureCacheTtl },
+                            ct);
+                    }
                     _logger.LogInformation("Cached {Count} SportyBet fixtures in Redis.", deduplicatedFixtures.Count);
                 }
             }
@@ -746,22 +841,10 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
                 _logger.LogWarning(ex, "Failed to write to Redis cache. Continuing without caching.");
             }
         }
-        else if (useBookingClient)
+        else if (useBookingClient && backupFixtures.Count > 0)
         {
-            try
-            {
-                var backupCachedData = await _cache.GetStringAsync(backupCacheKey, ct);
-                if (!string.IsNullOrWhiteSpace(backupCachedData))
-                {
-                    _logger.LogWarning("Using stale SportyBet fixture backup cache for booking after live fetch returned no fixtures.");
-                    var backupFixtures = JsonSerializer.Deserialize<List<SportyBetFixture>>(backupCachedData) ?? new List<SportyBetFixture>();
-                    return DeduplicateFixturesByEventId(backupFixtures);
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to read stale SportyBet fixture backup cache.");
-            }
+            _logger.LogWarning("Using stale SportyBet fixture backup cache for booking after live fetch returned no fixtures.");
+            return backupFixtures;
         }
 
         return deduplicatedFixtures;
@@ -1004,6 +1087,21 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
         var configKey = useBookingClient ? "SportyBet:BookingMaxPages" : "SportyBet:PricingMaxPages";
         var defaultPages = useBookingClient ? DefaultBookingMaxPages : DefaultPricingMaxPages;
         return Math.Clamp(_configuration.GetValue<int?>(configKey) ?? defaultPages, 1, 20);
+    }
+
+    private int ResolvePageRetryAttempts()
+    {
+        return Math.Clamp(_configuration.GetValue<int?>("SportyBet:PageRetryAttempts") ?? DefaultPageRetryAttempts, 1, 5);
+    }
+
+    private int ResolvePageDelayMs()
+    {
+        return Math.Clamp(_configuration.GetValue<int?>("SportyBet:PageDelayMs") ?? DefaultPageDelayMs, 0, 5000);
+    }
+
+    private int ResolveRetryDelayMs()
+    {
+        return Math.Clamp(_configuration.GetValue<int?>("SportyBet:RetryDelayMs") ?? DefaultRetryDelayMs, 0, 5000);
     }
 
     private static bool CanResolveSelections(
@@ -1369,9 +1467,9 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
             return 0d;
         }
 
-        var overlap = expectedTokens.Intersect(actualTokens, StringComparer.Ordinal).Count();
+        var matchedScore = ComputeTokenOverlapScore(expectedTokens, actualTokens);
         var shorterCount = Math.Min(expectedTokens.Count, actualTokens.Count);
-        var ratio = shorterCount == 0 ? 0d : overlap / (double)shorterCount;
+        var ratio = shorterCount == 0 ? 0d : matchedScore / shorterCount;
 
         if (compactExpected.Contains(compactActual, StringComparison.Ordinal) ||
             compactActual.Contains(compactExpected, StringComparison.Ordinal))
@@ -1379,12 +1477,115 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
             ratio = Math.Max(ratio, 0.88d);
         }
 
-        if (expectedTokens[0] == actualTokens[0] && overlap > 0)
+        if (expectedTokens[0] == actualTokens[0] && matchedScore > 0d)
         {
             ratio = Math.Max(ratio, 0.78d);
         }
 
         return Math.Min(1d, ratio);
+    }
+
+    private static double ComputeTokenOverlapScore(List<string> expectedTokens, List<string> actualTokens)
+    {
+        var usedActual = new bool[actualTokens.Count];
+        var score = 0d;
+
+        // Pass 1: exact token matches
+        var unmatchedExpected = new List<string>();
+        foreach (var expected in expectedTokens)
+        {
+            var matchedIndex = -1;
+            for (var i = 0; i < actualTokens.Count; i++)
+            {
+                if (!usedActual[i] && string.Equals(expected, actualTokens[i], StringComparison.Ordinal))
+                {
+                    matchedIndex = i;
+                    break;
+                }
+            }
+
+            if (matchedIndex >= 0)
+            {
+                usedActual[matchedIndex] = true;
+                score += 1.0d;
+            }
+            else
+            {
+                unmatchedExpected.Add(expected);
+            }
+        }
+
+        // Pass 2: 1-character transliteration tolerance for tokens >= 5 chars (e.g. Nicosia / Nikosia)
+        foreach (var expected in unmatchedExpected)
+        {
+            if (expected.Length < 5)
+            {
+                continue;
+            }
+
+            for (var i = 0; i < actualTokens.Count; i++)
+            {
+                if (usedActual[i] || actualTokens[i].Length < 5)
+                {
+                    continue;
+                }
+
+                if (IsWithinSingleEdit(expected, actualTokens[i]))
+                {
+                    usedActual[i] = true;
+                    score += 0.90d;
+                    break;
+                }
+            }
+        }
+
+        return score;
+    }
+
+    private static bool IsWithinSingleEdit(string left, string right)
+    {
+        var lengthDiff = Math.Abs(left.Length - right.Length);
+        if (lengthDiff > 1)
+        {
+            return false;
+        }
+
+        int i = 0, j = 0, edits = 0;
+        while (i < left.Length && j < right.Length)
+        {
+            if (left[i] == right[j])
+            {
+                i++;
+                j++;
+                continue;
+            }
+
+            if (++edits > 1)
+            {
+                return false;
+            }
+
+            if (left.Length > right.Length)
+            {
+                i++;
+            }
+            else if (right.Length > left.Length)
+            {
+                j++;
+            }
+            else
+            {
+                i++;
+                j++;
+            }
+        }
+
+        if (i < left.Length || j < right.Length)
+        {
+            edits++;
+        }
+
+        return edits <= 1;
     }
 
     private static string NormalizeValue(string? value)
