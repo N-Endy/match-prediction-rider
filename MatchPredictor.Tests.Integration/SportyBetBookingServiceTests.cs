@@ -662,6 +662,95 @@ public class SportyBetBookingServiceTests
         Assert.Contains("evt-cyprus", handler.SharedEventIds);
     }
 
+    [Fact]
+    public async Task BookGamesAsync_On19411RateLimit_StopsWithoutRetryingAndResumesFromPage2OnNextCall()
+    {
+        await using var context = CreateContext();
+        var cache = CreateCache();
+        var todayLocalDate = DateTimeProvider.GetLocalDate();
+        var kickoffUtc = DateTimeProvider.ConvertLocalToUtc(todayLocalDate.ToDateTime(new TimeOnly(17, 45), DateTimeKind.Unspecified));
+        var page2Hits = 0;
+        var handler = new SportyBetTestHandler(
+            upcomingPages: new Dictionary<int, string>
+            {
+                [1] = BuildUpcomingResponse(
+                    new SportyFixtureSpec("evt-p1", "TSV Hartberg", "Grazer AK 1902", "Austria - Bundesliga", kickoffUtc)),
+                [2] = BuildUpcomingResponse(
+                    new SportyFixtureSpec("evt-p2", "APOEL Nikosia", "Olympiakos Nicosia", "Cyprus - 1st Division", kickoffUtc))
+            },
+            bookingResponse: BuildBookingShareResponse("RESUME2"),
+            pageResponder: (page, defaultBody) =>
+            {
+                if (page == 2 && ++page2Hits == 1)
+                {
+                    return """{"bizCode":19411,"innerMsg":"Rate Limit Exceeded","message":"Rate limit exceeded. Please try again later."}""";
+                }
+
+                return defaultBody;
+            });
+        var service = CreateService(context, cache, handler);
+
+        // First call: Page 1 succeeds & is cached, Page 2 hits 19411 -> must NOT tight-retry Page 2.
+        var firstResult = await service.BookGamesAsync(
+        [
+            new BookingSelection
+            {
+                HomeTeam = "Hartberg",
+                AwayTeam = "Grazer AK",
+                League = "Austria - Bundesliga",
+                Market = "1X2",
+                Prediction = "Home Win",
+                MatchDateTimeUtc = kickoffUtc
+            },
+            new BookingSelection
+            {
+                HomeTeam = "APOEL Nicosia",
+                AwayTeam = "Olympiakos Nicosia",
+                League = "Cyprus - 1st Division",
+                Market = "1X2",
+                Prediction = "Home Win",
+                MatchDateTimeUtc = kickoffUtc
+            }
+        ]);
+
+        Assert.True(firstResult.Success);
+        Assert.Equal(1, firstResult.BookedCount);
+        Assert.Equal(1, page2Hits);
+        Assert.Equal([1, 2], handler.RequestedPages);
+
+        // Second call (after cooldown expires): must skip cached Page 1 and start directly at Page 2!
+        handler.RequestedPages.Clear();
+        handler.SharedEventIds.Clear();
+
+        var secondResult = await service.BookGamesAsync(
+        [
+            new BookingSelection
+            {
+                HomeTeam = "Hartberg",
+                AwayTeam = "Grazer AK",
+                League = "Austria - Bundesliga",
+                Market = "1X2",
+                Prediction = "Home Win",
+                MatchDateTimeUtc = kickoffUtc
+            },
+            new BookingSelection
+            {
+                HomeTeam = "APOEL Nicosia",
+                AwayTeam = "Olympiakos Nicosia",
+                League = "Cyprus - 1st Division",
+                Market = "1X2",
+                Prediction = "Home Win",
+                MatchDateTimeUtc = kickoffUtc
+            }
+        ]);
+
+        Assert.True(secondResult.Success);
+        Assert.Equal(2, secondResult.BookedCount);
+        Assert.Equal([2], handler.RequestedPages);
+        Assert.Contains("evt-p1", handler.SharedEventIds);
+        Assert.Contains("evt-p2", handler.SharedEventIds);
+    }
+
     private static SportyBetBookingService CreateService(
         ApplicationDbContext context,
         IDistributedCache cache,
@@ -680,7 +769,8 @@ public class SportyBetBookingServiceTests
                 ["SportyBet:PricingMaxPages"] = "2",
                 ["SportyBet:PricingTimeoutSeconds"] = "30",
                 ["SportyBet:PageDelayMs"] = "0",
-                ["SportyBet:RetryDelayMs"] = "0"
+                ["SportyBet:RetryDelayMs"] = "0",
+                ["SportyBet:RateLimitCooldownSeconds"] = "0"
             })
             .Build();
 
