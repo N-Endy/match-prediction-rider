@@ -31,11 +31,12 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
     private const int DefaultPricingPageSize = 100;
     private const int DefaultBookingPageSize = 100;
     private const int DefaultPricingMaxPages = 10;
+    private const int DefaultPricingMaxLivePagesPerCall = 1;
     private const int DefaultBookingMaxPages = 10;
     private const int DefaultPageRetryAttempts = 2;
     private const int DefaultPageDelayMs = 450;
     private const int DefaultRetryDelayMs = 600;
-    private const int DefaultRateLimitCooldownSeconds = 45;
+    private const int DefaultRateLimitCooldownSeconds = 90;
     private const int SportyBetRateLimitBizCode = 19411;
     private const string RateLimitCooldownCacheKey = "sportybet_ratelimit_until";
     private const double MinimumDirectionalTeamScore = 0.72;
@@ -44,9 +45,9 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
     private static readonly TimeSpan TightKickoffWindow = TimeSpan.FromMinutes(20);
     private static readonly TimeSpan LooseKickoffWindow = TimeSpan.FromMinutes(90);
     private static readonly TimeSpan MaximumKickoffWindow = TimeSpan.FromHours(6);
-    private static readonly TimeSpan FullFixtureCacheTtl = TimeSpan.FromMinutes(25);
-    private static readonly TimeSpan PageFixtureCacheTtl = TimeSpan.FromMinutes(25);
-    private static readonly TimeSpan SportListCacheTtl = TimeSpan.FromMinutes(30);
+    private static readonly TimeSpan FullFixtureCacheTtl = TimeSpan.FromMinutes(45);
+    private static readonly TimeSpan PageFixtureCacheTtl = TimeSpan.FromMinutes(45);
+    private static readonly TimeSpan SportListCacheTtl = TimeSpan.FromMinutes(45);
     private static readonly TimeSpan BackupFixtureCacheTtl = TimeSpan.FromHours(6);
     private const string SportListCacheKey = "sportybet_sportlist_v1";
     private static readonly Regex NonWordRegex = new("[^a-z0-9]+", RegexOptions.Compiled);
@@ -154,8 +155,12 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
             if (fixtureMap.Count == 0)
             {
                 _logger.LogWarning("Could not fetch fixtures from SportyBet API.");
+                var cooldownRemaining = await GetRateLimitCooldownRemainingAsync(CancellationToken.None);
+                var errorMessage = cooldownRemaining.HasValue
+                    ? "SportyBet is temporarily rate-limiting fixture lookups. Please try again in about a minute."
+                    : "Could not fetch today's fixtures from SportyBet.";
                 return BuildBookingFailureResult(
-                    "Could not fetch today's fixtures from SportyBet.",
+                    errorMessage,
                     bookedCount: 0,
                     totalSelections: selections.Count,
                     warnings);
@@ -397,18 +402,20 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
         var client = CreateHttpClient(useBookingClient ? BookingClientName : PricingClientName);
         var pageSize = ResolvePageSize(useBookingClient);
         var maxPages = ResolveMaxPages(useBookingClient);
+        var pricingMaxLivePagesPerCall = ResolvePricingMaxLivePagesPerCall();
         var pageRetryAttempts = ResolvePageRetryAttempts();
         var pageDelayMs = ResolvePageDelayMs();
         var retryDelayMs = ResolveRetryDelayMs();
         var rateLimitCooldownSeconds = ResolveRateLimitCooldownSeconds();
         var paginationAbortedByMissingData = false;
+        var paginationStoppedAtBudget = false;
         var hitRateLimit = false;
         int? reportedTotalNum = null;
         var cachedPageNumbers = new HashSet<int>();
         var totalNumCacheKey = $"{cacheKey}_total";
 
         // Rehydrate any individually cached pages so a subsequent call after a 19411 rate limit
-        // skips already-fetched pages (e.g. Page 1) and resumes directly at the next page (Page 2+).
+        // or a 1-page pricing budget skips already-fetched pages (e.g. Page 1) and resumes at Page 2+.
         try
         {
             var cachedTotalRaw = await _cache.GetStringAsync(totalNumCacheKey, ct);
@@ -439,16 +446,45 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
             _logger.LogWarning(ex, "Failed to read per-page SportyBet cache. Proceeding with live fetch.");
         }
 
+        List<SportyBetFixture> backupFixtures = [];
+        try
+        {
+            var backupCachedData = await _cache.GetStringAsync(backupCacheKey, ct);
+            if (!string.IsNullOrWhiteSpace(backupCachedData))
+            {
+                backupFixtures = DeduplicateFixturesByEventId(
+                    JsonSerializer.Deserialize<List<SportyBetFixture>>(backupCachedData) ?? []);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to read SportyBet fixture backup cache.");
+        }
+
+        var cachedLookupByEventId = new Dictionary<string, SportyBetFixture>(StringComparer.Ordinal);
+        foreach (var backup in backupFixtures)
+        {
+            cachedLookupByEventId[backup.EventId] = backup;
+        }
+        foreach (var liveCached in fixturesByEventId.Values)
+        {
+            cachedLookupByEventId[liveCached.EventId] = liveCached;
+        }
+
+        if (targetedSelections is { Count: > 0 } && cachedLookupByEventId.Count > 0)
+        {
+            var preloaded = cachedLookupByEventId.Values.ToList();
+            if (CanResolveSelections(preloaded, targetedSelections))
+            {
+                _logger.LogInformation("Resolved all {SelectionCount} booking selections from cached SportyBet fixtures ({FixtureCount} fixtures, {PageCount} cached page(s)).",
+                    targetedSelections.Count, preloaded.Count, cachedPageNumbers.Count);
+                return preloaded;
+            }
+        }
+
         if (cachedPageNumbers.Count > 0)
         {
             var preloaded = fixturesByEventId.Values.ToList();
-            if (targetedSelections is { Count: > 0 } && CanResolveSelections(preloaded, targetedSelections))
-            {
-                _logger.LogInformation("Resolved all {SelectionCount} booking selections from {PageCount} cached SportyBet page(s) ({FixtureCount} fixtures).",
-                    targetedSelections.Count, cachedPageNumbers.Count, preloaded.Count);
-                return preloaded;
-            }
-
             if (reportedTotalNum.HasValue && preloaded.Count >= reportedTotalNum.Value)
             {
                 _logger.LogInformation("Returning complete SportyBet card from {PageCount} cached page(s) ({FixtureCount}/{TotalNum} fixtures).",
@@ -459,29 +495,97 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
 
         // Honor shared 19411 rate-limit cooldown so we do not extend SportyBet's timeout window.
         var inRateLimitCooldown = false;
-        try
+        var remainingCooldown = await GetRateLimitCooldownRemainingAsync(ct);
+        if (remainingCooldown.HasValue)
         {
-            var cooldownRaw = await _cache.GetStringAsync(RateLimitCooldownCacheKey, ct);
-            if (!string.IsNullOrWhiteSpace(cooldownRaw) &&
-                DateTime.TryParse(cooldownRaw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var cooldownUntilUtc) &&
-                cooldownUntilUtc > DateTime.UtcNow)
-            {
-                inRateLimitCooldown = true;
-                paginationAbortedByMissingData = true;
-                _logger.LogWarning(
-                    "Skipping live SportyBet pcUpcomingEvents fetch while rate-limit cooldown is active ({RemainingSeconds:F0}s remaining).",
-                    (cooldownUntilUtc - DateTime.UtcNow).TotalSeconds);
-            }
+            inRateLimitCooldown = true;
+            paginationAbortedByMissingData = true;
+            _logger.LogWarning(
+                "Skipping live SportyBet fixture fetch while rate-limit cooldown is active ({RemainingSeconds:F0}s remaining).",
+                remainingCooldown.Value.TotalSeconds);
         }
-        catch (Exception ex)
+
+        // Booking-first targeted lookup: SportyBet's factsCenter enforces tight burst rate limits
+        // (bizCode 19411) on datacenter IPs, rejecting a 2nd consecutive pcUpcomingEvents page.
+        // Calling sportList (not rate-limited) + a single targeted POST pcEvents for the exact
+        // selected tournaments resolves Page 1..N matches in 1 compact (~20-90 KB) request instead
+        // of burning the single allowed request on a 1 MB Page 1 dump.
+        var shouldRunUpcomingPagination = true;
+        if (useBookingClient && targetedSelections is { Count: > 0 } && !inRateLimitCooldown)
         {
-            _logger.LogDebug(ex, "Failed to read SportyBet rate-limit cooldown state.");
+            var unresolvedBeforeLive = targetedSelections
+                .Where(selection => ResolveSelectionCore(cachedLookupByEventId.Values.ToList(), selection).Status != BookingSelectionMatchStatus.Matched)
+                .ToList();
+            if (unresolvedBeforeLive.Count > 0)
+            {
+                var targetedResult = await FetchTargetedTournamentFixturesAsync(
+                    client,
+                    baseUrl,
+                    soccerSportId,
+                    market1X2,
+                    unresolvedBeforeLive,
+                    rateLimitCooldownSeconds,
+                    ct);
+
+                if (targetedResult.HitRateLimit)
+                {
+                    hitRateLimit = true;
+                    inRateLimitCooldown = true;
+                    paginationAbortedByMissingData = true;
+                    shouldRunUpcomingPagination = false;
+                }
+                else
+                {
+                    if (targetedResult.Fixtures.Count > 0)
+                    {
+                        foreach (var fixture in targetedResult.Fixtures)
+                        {
+                            fixturesByEventId[fixture.EventId] = fixture;
+                            cachedLookupByEventId[fixture.EventId] = fixture;
+                        }
+
+                        try
+                        {
+                            await _cache.SetStringAsync(
+                                backupCacheKey,
+                                JsonSerializer.Serialize(cachedLookupByEventId.Values.ToList()),
+                                new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = BackupFixtureCacheTtl },
+                                ct);
+                        }
+                        catch (Exception cacheEx)
+                        {
+                            _logger.LogDebug(cacheEx, "Failed to update backup cache with targeted SportyBet fixtures.");
+                        }
+                    }
+
+                    var stillUnresolved = targetedSelections
+                        .Where(selection => ResolveSelectionCore(cachedLookupByEventId.Values.ToList(), selection).Status != BookingSelectionMatchStatus.Matched)
+                        .ToList();
+
+                    if (stillUnresolved.Count == 0)
+                    {
+                        shouldRunUpcomingPagination = false;
+                        _logger.LogInformation(
+                            "Resolved all {SelectionCount} booking selections via targeted SportyBet pcEvents lookup without pcUpcomingEvents pagination.",
+                            targetedSelections.Count);
+                    }
+                    else if (targetedResult.MadePcEventsRequest &&
+                             stillUnresolved.All(selection => targetedResult.CoveredSelections.Contains(selection)))
+                    {
+                        shouldRunUpcomingPagination = false;
+                        _logger.LogInformation(
+                            "Skipping pcUpcomingEvents after targeted pcEvents already queried all matched tournament(s) for {UnresolvedCount} remaining selection(s).",
+                            stillUnresolved.Count);
+                    }
+                }
+            }
         }
 
         var liveRequestsMade = 0;
+        var livePagesSucceededThisCall = 0;
 
         // Paginate — SportyBet uses pageNum (not pageIndex), todayGames=true, timeline=2.9
-        for (int page = 1; page <= maxPages && !inRateLimitCooldown; page++)
+        for (int page = 1; page <= maxPages && !inRateLimitCooldown && shouldRunUpcomingPagination; page++)
         {
             if (cachedPageNumbers.Contains(page))
             {
@@ -543,22 +647,7 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
                             "SportyBet page {Page} hit rate limit (bizCode 19411). Stopping immediately without retrying to avoid extending cooldown. Body: {Body}",
                             page,
                             responseBody[..Math.Min(300, responseBody.Length)]);
-                        if (rateLimitCooldownSeconds > 0)
-                        {
-                            try
-                            {
-                                var cooldownUntil = DateTime.UtcNow.AddSeconds(rateLimitCooldownSeconds);
-                                await _cache.SetStringAsync(
-                                    RateLimitCooldownCacheKey,
-                                    cooldownUntil.ToString("O", CultureInfo.InvariantCulture),
-                                    new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(rateLimitCooldownSeconds) },
-                                    ct);
-                            }
-                            catch (Exception cacheEx)
-                            {
-                                _logger.LogDebug(cacheEx, "Failed to persist SportyBet rate-limit cooldown.");
-                            }
-                        }
+                        await RecordRateLimitCooldownAsync(rateLimitCooldownSeconds, ct);
                         break;
                     }
 
@@ -625,10 +714,13 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
                         if (parsedFixture is not null && !string.IsNullOrWhiteSpace(parsedFixture.EventId))
                         {
                             fixturesByEventId[parsedFixture.EventId] = parsedFixture;
+                            cachedLookupByEventId[parsedFixture.EventId] = parsedFixture;
                             pageFixturesParsed.Add(parsedFixture);
                         }
                     }
                 }
+
+                livePagesSucceededThisCall++;
 
                 if (pageFixturesParsed.Count > 0)
                 {
@@ -646,9 +738,9 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
                     }
                 }
 
-                var fixtures = fixturesByEventId.Values.ToList();
+                var fixtures = cachedLookupByEventId.Values.ToList();
                 _logger.LogInformation("SportyBet page {Page}: {Tournaments} tournaments, {Fixtures} fixtures parsed.",
-                    page, tournamentCount, fixtures.Count);
+                    page, tournamentCount, fixturesByEventId.Count);
 
                 if (targetedSelections is { Count: > 0 } && CanResolveSelections(fixtures, targetedSelections))
                 {
@@ -662,6 +754,20 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
                 // If no tournaments or we already reached the reported total, we're done
                 if (tournamentCount == 0) break;
                 if (reportedTotalNum.HasValue && reportedTotalNum.Value > 0 && fixturesByEventId.Count >= reportedTotalNum.Value) break;
+
+                // Background pricing jobs fetch at most N uncached pages per cycle (default 1)
+                // so they assemble the full card across scheduled ticks without triggering 19411
+                // rate limits on Railway's shared egress IP.
+                if (!useBookingClient && page < maxPages && livePagesSucceededThisCall >= pricingMaxLivePagesPerCall)
+                {
+                    paginationStoppedAtBudget = true;
+                    _logger.LogInformation(
+                        "Paused background SportyBet pagination after {LivePages} live page(s) ({Fixtures} cached fixtures) to avoid 19411 rate limits; next cycle will resume at page {NextPage}.",
+                        livePagesSucceededThisCall,
+                        fixturesByEventId.Count,
+                        page + 1);
+                    break;
+                }
             }
             catch (Exception ex)
             {
@@ -671,27 +777,13 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
             }
         }
 
-        List<SportyBetFixture> backupFixtures = [];
-        try
-        {
-            var backupCachedData = await _cache.GetStringAsync(backupCacheKey, ct);
-            if (!string.IsNullOrWhiteSpace(backupCachedData))
-            {
-                backupFixtures = DeduplicateFixturesByEventId(
-                    JsonSerializer.Deserialize<List<SportyBetFixture>>(backupCachedData) ?? []);
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Failed to read SportyBet fixture backup cache.");
-        }
-
         var deduplicatedFixtures = fixturesByEventId.Values.ToList();
         if (deduplicatedFixtures.Count > 0)
         {
-            // If pagination was cut short by a rate-limit/missing-data response, preserve any
-            // additional pages from the backup cache while letting fresh live fixtures win.
-            if (paginationAbortedByMissingData && backupFixtures.Count > deduplicatedFixtures.Count)
+            // If pagination was cut short or we used targeted booking lookups, preserve any
+            // additional cached pages/tournaments from the backup cache while letting fresh fixtures win.
+            if ((paginationAbortedByMissingData || paginationStoppedAtBudget || useBookingClient) &&
+                backupFixtures.Count > 0)
             {
                 var merged = new Dictionary<string, SportyBetFixture>(StringComparer.Ordinal);
                 foreach (var backup in backupFixtures)
@@ -704,18 +796,22 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
                     merged[live.EventId] = live;
                 }
 
-                deduplicatedFixtures = merged.Values.ToList();
-                _logger.LogWarning(
-                    "Merged {LiveCount} live SportyBet fixtures with backup cache ({MergedCount} total) after partial pagination.",
-                    fixturesByEventId.Count,
-                    deduplicatedFixtures.Count);
+                if (merged.Count > deduplicatedFixtures.Count)
+                {
+                    deduplicatedFixtures = merged.Values.ToList();
+                    _logger.LogInformation(
+                        "Merged {LiveCount} live SportyBet fixtures with backup cache ({MergedCount} total).",
+                        fixturesByEventId.Count,
+                        deduplicatedFixtures.Count);
+                }
             }
 
             try
             {
                 // Only write the full-card cacheKey when pagination completed cleanly (so partial
                 // 100-fixture cards do not prevent the next call from resuming at Page 2+).
-                var isCompleteCard = !paginationAbortedByMissingData && !hitRateLimit &&
+                var isCompleteCard = shouldRunUpcomingPagination && !paginationAbortedByMissingData &&
+                                     !paginationStoppedAtBudget && !hitRateLimit &&
                                      (!reportedTotalNum.HasValue || deduplicatedFixtures.Count >= reportedTotalNum.Value);
                 var serialized = JsonSerializer.Serialize(deduplicatedFixtures);
                 if (isCompleteCard && (!useBookingClient || targetedSelections is null || deduplicatedFixtures.Count >= backupFixtures.Count))
@@ -742,68 +838,22 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
                 _logger.LogWarning(ex, "Failed to write to Redis cache. Continuing without caching.");
             }
         }
-        else if (useBookingClient && backupFixtures.Count > 0)
+        else if (backupFixtures.Count > 0)
         {
-            _logger.LogWarning("Using stale SportyBet fixture backup cache for booking after live fetch returned no fixtures.");
+            _logger.LogWarning("Using stale SportyBet fixture backup cache after live fetch returned no fixtures.");
             deduplicatedFixtures = backupFixtures;
-        }
-
-        // Targeted tournament fallback: when pcUpcomingEvents Page 2+ is blocked by SportyBet's
-        // 19411 rate limit on datacenter IPs, resolve any still-unmatched booking selections via
-        // sportList + POST pcEvents by tournamentId (separate endpoint, ~20-90 KB payload).
-        if (useBookingClient && targetedSelections is { Count: > 0 })
-        {
-            var unresolvedSelections = targetedSelections
-                .Where(selection => ResolveSelectionCore(deduplicatedFixtures, selection).Status != BookingSelectionMatchStatus.Matched)
-                .ToList();
-            if (unresolvedSelections.Count > 0)
-            {
-                var targetedFixtures = await FetchTargetedTournamentFixturesAsync(
-                    client,
-                    baseUrl,
-                    soccerSportId,
-                    market1X2,
-                    unresolvedSelections,
-                    ct);
-                if (targetedFixtures.Count > 0)
-                {
-                    var merged = new Dictionary<string, SportyBetFixture>(StringComparer.Ordinal);
-                    foreach (var fixture in deduplicatedFixtures)
-                    {
-                        merged[fixture.EventId] = fixture;
-                    }
-
-                    foreach (var fixture in targetedFixtures)
-                    {
-                        merged[fixture.EventId] = fixture;
-                    }
-
-                    deduplicatedFixtures = merged.Values.ToList();
-                    try
-                    {
-                        await _cache.SetStringAsync(
-                            backupCacheKey,
-                            JsonSerializer.Serialize(deduplicatedFixtures),
-                            new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = BackupFixtureCacheTtl },
-                            ct);
-                    }
-                    catch (Exception cacheEx)
-                    {
-                        _logger.LogDebug(cacheEx, "Failed to update backup cache with targeted SportyBet fixtures.");
-                    }
-                }
-            }
         }
 
         return deduplicatedFixtures;
     }
 
-    private async Task<List<SportyBetFixture>> FetchTargetedTournamentFixturesAsync(
+    private async Task<TargetedTournamentFetchResult> FetchTargetedTournamentFixturesAsync(
         HttpClient client,
         string baseUrl,
         string soccerSportId,
         string market1X2,
         IReadOnlyCollection<ResolvedBookingSelection> unresolvedSelections,
+        int rateLimitCooldownSeconds,
         CancellationToken ct)
     {
         try
@@ -811,13 +861,13 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
             var tournaments = await LoadSportListTournamentsAsync(client, baseUrl, soccerSportId, ct);
             if (tournaments.Count == 0)
             {
-                return [];
+                return TargetedTournamentFetchResult.Empty;
             }
 
-            var matchedTournamentIds = MatchTournamentIdsForSelections(tournaments, unresolvedSelections);
+            var (matchedTournamentIds, coveredSelections) = MatchTournamentIdsForSelections(tournaments, unresolvedSelections);
             if (matchedTournamentIds.Count == 0)
             {
-                return [];
+                return TargetedTournamentFetchResult.Empty;
             }
 
             var timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -841,17 +891,26 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
             if (!response.IsSuccessStatusCode)
             {
                 _logger.LogWarning("SportyBet pcEvents returned {Status}.", response.StatusCode);
-                return [];
+                return new TargetedTournamentFetchResult([], coveredSelections, HitRateLimit: false, MadePcEventsRequest: true);
             }
 
             var responseBody = await response.Content.ReadAsStringAsync(ct);
             using var doc = JsonDocument.Parse(responseBody);
             if (!doc.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array)
             {
+                if (IsSportyBetRateLimitResponse(doc.RootElement, responseBody))
+                {
+                    _logger.LogWarning(
+                        "SportyBet pcEvents hit rate limit (bizCode 19411). Stopping immediately without retrying to avoid extending cooldown. Body: {Body}",
+                        responseBody[..Math.Min(300, responseBody.Length)]);
+                    await RecordRateLimitCooldownAsync(rateLimitCooldownSeconds, ct);
+                    return new TargetedTournamentFetchResult([], coveredSelections, HitRateLimit: true, MadePcEventsRequest: true);
+                }
+
                 _logger.LogWarning(
                     "SportyBet pcEvents response has no 'data' array. Body: {Body}",
                     responseBody[..Math.Min(300, responseBody.Length)]);
-                return [];
+                return new TargetedTournamentFetchResult([], coveredSelections, HitRateLimit: false, MadePcEventsRequest: true);
             }
 
             var fixtures = new List<SportyBetFixture>();
@@ -876,12 +935,12 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
                 "Resolved {FixtureCount} SportyBet fixture(s) via targeted pcEvents lookup across {TournamentCount} tournament(s).",
                 fixtures.Count,
                 matchedTournamentIds.Count);
-            return fixtures;
+            return new TargetedTournamentFetchResult(fixtures, coveredSelections, HitRateLimit: false, MadePcEventsRequest: true);
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Targeted SportyBet pcEvents lookup failed.");
-            return [];
+            return TargetedTournamentFetchResult.Empty;
         }
     }
 
@@ -971,12 +1030,13 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
         return entries;
     }
 
-    private static List<string> MatchTournamentIdsForSelections(
+    private static (List<string> TournamentIds, HashSet<ResolvedBookingSelection> CoveredSelections) MatchTournamentIdsForSelections(
         IReadOnlyCollection<SportyBetTournamentEntry> tournaments,
         IReadOnlyCollection<ResolvedBookingSelection> selections)
     {
-        const int maxTotalTournaments = 12;
+        const int maxTotalTournaments = 25;
         var matchedIds = new List<string>();
+        var coveredSelections = new HashSet<ResolvedBookingSelection>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var selection in selections)
@@ -1006,27 +1066,49 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
                         : countryScore >= 0.85d
                             ? 0.55d + (tournamentScore * 0.45d)
                             : fullScore * 0.6d;
-                    return (Entry: entry, Score: combinedScore, CountryScore: countryScore);
+                    return (Entry: entry, Score: combinedScore, CountryScore: countryScore, TournamentScore: tournamentScore);
                 })
                 .Where(item => item.Score >= 0.55d)
                 .OrderByDescending(item => item.Score)
                 .ThenByDescending(item => item.CountryScore)
-                .Take(2);
+                .ThenByDescending(item => item.TournamentScore)
+                .ToList();
 
-            foreach (var match in scored)
+            if (scored.Count == 0)
             {
+                continue;
+            }
+
+            // When both country and tournament names are a near-exact match, fetch only that single
+            // tournament instead of pulling an unrelated 2nd league from the same country.
+            var takeCount = !string.IsNullOrWhiteSpace(expectedCountry) &&
+                            scored[0].CountryScore >= 0.85d &&
+                            scored[0].TournamentScore >= 0.85d
+                ? 1
+                : 2;
+
+            var selectionMatched = false;
+            foreach (var match in scored.Take(takeCount))
+            {
+                selectionMatched = true;
                 if (seen.Add(match.Entry.TournamentId))
                 {
                     matchedIds.Add(match.Entry.TournamentId);
                     if (matchedIds.Count >= maxTotalTournaments)
                     {
-                        return matchedIds;
+                        coveredSelections.Add(selection);
+                        return (matchedIds, coveredSelections);
                     }
                 }
             }
+
+            if (selectionMatched)
+            {
+                coveredSelections.Add(selection);
+            }
         }
 
-        return matchedIds;
+        return (matchedIds, coveredSelections);
     }
 
     private SportyBetFixture? TryParseFixtureEvent(JsonElement ev, string market1X2)
@@ -1542,6 +1624,53 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
     private int ResolveRateLimitCooldownSeconds()
     {
         return Math.Clamp(_configuration.GetValue<int?>("SportyBet:RateLimitCooldownSeconds") ?? DefaultRateLimitCooldownSeconds, 0, 300);
+    }
+
+    private int ResolvePricingMaxLivePagesPerCall()
+    {
+        return Math.Clamp(_configuration.GetValue<int?>("SportyBet:PricingMaxLivePagesPerCall") ?? DefaultPricingMaxLivePagesPerCall, 1, 20);
+    }
+
+    private async Task<TimeSpan?> GetRateLimitCooldownRemainingAsync(CancellationToken ct)
+    {
+        try
+        {
+            var cooldownRaw = await _cache.GetStringAsync(RateLimitCooldownCacheKey, ct);
+            if (!string.IsNullOrWhiteSpace(cooldownRaw) &&
+                DateTime.TryParse(cooldownRaw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var cooldownUntilUtc) &&
+                cooldownUntilUtc > DateTime.UtcNow)
+            {
+                return cooldownUntilUtc - DateTime.UtcNow;
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Failed to read SportyBet rate-limit cooldown state.");
+        }
+
+        return null;
+    }
+
+    private async Task RecordRateLimitCooldownAsync(int rateLimitCooldownSeconds, CancellationToken ct)
+    {
+        if (rateLimitCooldownSeconds <= 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var cooldownUntil = DateTime.UtcNow.AddSeconds(rateLimitCooldownSeconds);
+            await _cache.SetStringAsync(
+                RateLimitCooldownCacheKey,
+                cooldownUntil.ToString("O", CultureInfo.InvariantCulture),
+                new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(rateLimitCooldownSeconds) },
+                ct);
+        }
+        catch (Exception cacheEx)
+        {
+            _logger.LogDebug(cacheEx, "Failed to persist SportyBet rate-limit cooldown.");
+        }
     }
 
     private static bool IsSportyBetRateLimitResponse(JsonElement root, string rawBody)
@@ -2196,6 +2325,15 @@ internal sealed record SportyBetTournamentEntry(
     string TournamentId,
     string CategoryName,
     string TournamentName);
+
+internal sealed record TargetedTournamentFetchResult(
+    List<SportyBetFixture> Fixtures,
+    HashSet<ResolvedBookingSelection> CoveredSelections,
+    bool HitRateLimit,
+    bool MadePcEventsRequest)
+{
+    public static readonly TargetedTournamentFetchResult Empty = new([], [], HitRateLimit: false, MadePcEventsRequest: false);
+}
 
 internal sealed record ResolvedBookingSelection(
     BookingSelection OriginalSelection,

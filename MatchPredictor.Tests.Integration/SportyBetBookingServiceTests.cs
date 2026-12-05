@@ -860,6 +860,212 @@ public class SportyBetBookingServiceTests
         Assert.Contains("sr:tournament:841", handler.RequestedPcEventTournaments);
     }
 
+    [Fact]
+    public async Task BookGamesAsync_PrefersTargetedPcEventsBeforeUpcomingPagination_SkippingPcUpcomingEventsWhenAllSelectionsResolve()
+    {
+        await using var context = CreateContext();
+        var cache = CreateCache();
+        var todayLocalDate = DateTimeProvider.GetLocalDate();
+        var kickoffUtc = DateTimeProvider.ConvertLocalToUtc(todayLocalDate.ToDateTime(new TimeOnly(17, 0), DateTimeKind.Unspecified));
+        var sportListJson = JsonSerializer.Serialize(new
+        {
+            bizCode = 10000,
+            data = new[]
+            {
+                new
+                {
+                    id = "sr:sport:1",
+                    name = "Football",
+                    categories = new[]
+                    {
+                        new
+                        {
+                            id = "sr:category:102",
+                            name = "Cyprus",
+                            tournaments = new[]
+                            {
+                                new { id = "sr:tournament:171", name = "1st Division", eventSize = 2 },
+                                new { id = "sr:tournament:999", name = "2nd Division", eventSize = 4 }
+                            }
+                        },
+                        new
+                        {
+                            id = "sr:category:304",
+                            name = "Algeria",
+                            tournaments = new[]
+                            {
+                                new { id = "sr:tournament:841", name = "Ligue 1", eventSize = 1 },
+                                new { id = "sr:tournament:842", name = "Ligue 2", eventSize = 3 }
+                            }
+                        }
+                    }
+                }
+            }
+        });
+        var pcEventsJson = JsonSerializer.Serialize(new
+        {
+            bizCode = 10000,
+            data = new[]
+            {
+                new
+                {
+                    id = "sr:tournament:171",
+                    name = "1st Division",
+                    events = BuildEventObjects(
+                        new SportyFixtureSpec("evt-apoel", "APOEL Nikosia", "Olympiakos Nicosia", "Cyprus - 1st Division", kickoffUtc))
+                },
+                new
+                {
+                    id = "sr:tournament:841",
+                    name = "Ligue 1",
+                    events = BuildEventObjects(
+                        new SportyFixtureSpec("evt-chlef", "ASO Chlef", "Olympique Akbou", "Algeria - Ligue 1", kickoffUtc))
+                }
+            }
+        });
+        var handler = new SportyBetTestHandler(
+            upcomingPages: new Dictionary<int, string>
+            {
+                [1] = """{"bizCode":19411,"innerMsg":"Rate Limit Exceeded","message":"Rate limit exceeded."}"""
+            },
+            bookingResponse: BuildBookingShareResponse("DIRECT2"),
+            sportListResponse: sportListJson,
+            pcEventsResponse: pcEventsJson);
+        var service = CreateService(context, cache, handler);
+
+        var result = await service.BookGamesAsync(
+        [
+            new BookingSelection
+            {
+                HomeTeam = "APOEL Nicosia",
+                AwayTeam = "Olympiakos Nicosia",
+                League = "Cyprus - 1st Division",
+                Market = "1X2",
+                Prediction = "Home Win",
+                MatchDateTimeUtc = kickoffUtc
+            },
+            new BookingSelection
+            {
+                HomeTeam = "ASO Chlef",
+                AwayTeam = "Olympique Akbou",
+                League = "Algeria - Ligue 1",
+                Market = "1X2",
+                Prediction = "Draw",
+                MatchDateTimeUtc = kickoffUtc
+            }
+        ]);
+
+        Assert.True(result.Success);
+        Assert.Equal(2, result.BookedCount);
+        Assert.Equal("DIRECT2", result.BookingCode);
+        Assert.Empty(handler.RequestedPages);
+        Assert.Equal(["sr:tournament:171", "sr:tournament:841"], handler.RequestedPcEventTournaments);
+        Assert.Contains("evt-apoel", handler.SharedEventIds);
+        Assert.Contains("evt-chlef", handler.SharedEventIds);
+    }
+
+    [Fact]
+    public async Task BookGamesAsync_DoesNotCallPcUpcomingEvents_WhenTargetedPcEventsHits19411RateLimit()
+    {
+        await using var context = CreateContext();
+        var cache = CreateCache();
+        var todayLocalDate = DateTimeProvider.GetLocalDate();
+        var kickoffUtc = DateTimeProvider.ConvertLocalToUtc(todayLocalDate.ToDateTime(new TimeOnly(17, 0), DateTimeKind.Unspecified));
+        var sportListJson = JsonSerializer.Serialize(new
+        {
+            bizCode = 10000,
+            data = new[]
+            {
+                new
+                {
+                    id = "sr:sport:1",
+                    name = "Football",
+                    categories = new[]
+                    {
+                        new
+                        {
+                            id = "sr:category:102",
+                            name = "Cyprus",
+                            tournaments = new[] { new { id = "sr:tournament:171", name = "1st Division", eventSize = 2 } }
+                        }
+                    }
+                }
+            }
+        });
+        var handler = new SportyBetTestHandler(
+            upcomingPages: new Dictionary<int, string>
+            {
+                [1] = BuildUpcomingResponse()
+            },
+            sportListResponse: sportListJson,
+            pcEventsResponse: """{"bizCode":19411,"innerMsg":"Rate Limit Exceeded","message":"Rate limit exceeded."}""");
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["SportyBet:BaseUrl"] = "https://sporty.test",
+                ["SportyBet:SoccerSportId"] = "sr:sport:1",
+                ["SportyBet:Market1X2"] = "1",
+                ["SportyBet:PageDelayMs"] = "0",
+                ["SportyBet:RetryDelayMs"] = "0",
+                ["SportyBet:RateLimitCooldownSeconds"] = "90"
+            })
+            .Build();
+        var service = new SportyBetBookingService(
+            configuration,
+            NullLogger<SportyBetBookingService>.Instance,
+            new StubHttpClientFactory(handler),
+            cache,
+            context);
+
+        var result = await service.BookGamesAsync(
+        [
+            new BookingSelection
+            {
+                HomeTeam = "APOEL Nicosia",
+                AwayTeam = "Olympiakos Nicosia",
+                League = "Cyprus - 1st Division",
+                Market = "1X2",
+                Prediction = "Home Win",
+                MatchDateTimeUtc = kickoffUtc
+            }
+        ]);
+
+        Assert.False(result.Success);
+        Assert.Empty(handler.RequestedPages);
+        Assert.Contains("rate-limiting", result.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task GetTodaySourceMarketFixturesAsync_PacesBackgroundPricingToOneLivePagePerCall_AndResumesNextPageOnNextCall()
+    {
+        await using var context = CreateContext();
+        var cache = CreateCache();
+        var todayLocalDate = DateTimeProvider.GetLocalDate();
+        var kickoffUtc = DateTimeProvider.ConvertLocalToUtc(todayLocalDate.ToDateTime(new TimeOnly(18, 0), DateTimeKind.Unspecified));
+        var handler = new SportyBetTestHandler(
+            upcomingPages: new Dictionary<int, string>
+            {
+                [1] = BuildUpcomingResponse(
+                    new SportyFixtureSpec("evt-p1", "Arsenal", "Chelsea", "England - Premier League", kickoffUtc)),
+                [2] = BuildUpcomingResponse(
+                    new SportyFixtureSpec("evt-p2", "APOEL Nikosia", "Olympiakos Nicosia", "Cyprus - 1st Division", kickoffUtc))
+            });
+        var service = CreateService(context, cache, handler);
+
+        var firstPass = await service.GetTodaySourceMarketFixturesAsync();
+        Assert.Equal([1], handler.RequestedPages);
+        Assert.Single(firstPass);
+        Assert.Equal("evt-p1", firstPass[0].EventId);
+
+        handler.RequestedPages.Clear();
+
+        var secondPass = await service.GetTodaySourceMarketFixturesAsync();
+        Assert.Equal([2], handler.RequestedPages);
+        Assert.Equal(2, secondPass.Count);
+        Assert.Contains(secondPass, f => f.EventId == "evt-p1");
+        Assert.Contains(secondPass, f => f.EventId == "evt-p2");
+    }
+
     private static SportyBetBookingService CreateService(
         ApplicationDbContext context,
         IDistributedCache cache,
