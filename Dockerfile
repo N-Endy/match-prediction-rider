@@ -49,5 +49,9 @@ WORKDIR /app
 COPY --from=publish /app/publish .
 
 ENV ASPNETCORE_ENVIRONMENT=Production
+# Prevent libgomp/LightGBM from spawning host-core-count spinning threads in 2-vCPU containers.
+ENV OMP_NUM_THREADS=1
+ENV GOMP_SPINCOUNT=0
+ENV OPENBLAS_NUM_THREADS=1
 
 ENTRYPOINT ["dotnet", "MatchPredictor.Web.dll"]

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using MatchPredictor.Domain.Interfaces;
 using MatchPredictor.Domain.Models;
@@ -8,6 +9,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.ML;
 using Microsoft.ML.Data;
+using Microsoft.ML.Trainers.LightGbm;
 
 namespace MatchPredictor.Infrastructure.Services;
 
@@ -62,6 +64,7 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
     private readonly MLContext _mlContext = new(seed: 42);
     private Dictionary<PredictionMarket, PredictionEngine<MarketModelInput, MarketModelOutput>>? _engines;
     private Dictionary<PredictionMarket, PredictionEngine<MarketModelInput, MarketModelOutput>>? _challengerEngines;
+    private readonly Dictionary<string, FixtureFeatureSnapshot?> _featureSnapshotCache = new(StringComparer.OrdinalIgnoreCase);
     private string[] _activeFeatureColumns = BaseFeatureColumns;
     private string _expectedFeatureSchemaJson = JsonSerializer.Serialize(BaseFeatureColumns);
 
@@ -148,14 +151,26 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
         if (marketsToTrain.Count > 0)
         {
             var cutoff = DateTime.UtcNow.AddDays(-180);
+            var prepWatch = Stopwatch.StartNew();
             var featureSnapshotsByFixture = await LoadFeatureSnapshotLookupAsync(cutoff.AddDays(-14), cancellationToken);
             var ensembleWeights = await LoadEnsembleWeightsByMarketAsync(cancellationToken);
+            _logger.LogInformation(
+                "Prepared LightGBM rebuild inputs for {MarketCount} market(s) ({SnapshotFixtures} fixture snapshot keys) in {ElapsedMs}ms.",
+                marketsToTrain.Count,
+                featureSnapshotsByFixture.Count,
+                prepWatch.ElapsedMilliseconds);
 
             foreach (var market in marketsToTrain)
             {
+                var marketWatch = Stopwatch.StartNew();
                 var rows = await BuildMarketTrainingRowsAsync(market, cutoff, featureSnapshotsByFixture, cancellationToken);
                 if (rows.Count < MinimumTrainingSamples + MinimumHoldoutSamples)
                 {
+                    _logger.LogInformation(
+                        "Skipping ML model for {Market}: only {RowCount} rows (need {Minimum}).",
+                        market,
+                        rows.Count,
+                        MinimumTrainingSamples + MinimumHoldoutSamples);
                     continue;
                 }
 
@@ -167,15 +182,14 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
 
                 var training = rows.Take(splitIndex).ToList();
                 var holdout = rows.Skip(splitIndex).ToList();
+                var fitWatch = Stopwatch.StartNew();
                 var pipeline = _mlContext.Transforms.Concatenate("Features", _activeFeatureColumns)
-                    .Append(_mlContext.BinaryClassification.Trainers.LightGbm(
-                        labelColumnName: nameof(MarketModelInput.Label),
-                        featureColumnName: "Features",
-                        exampleWeightColumnName: nameof(MarketModelInput.Weight)));
+                    .Append(_mlContext.BinaryClassification.Trainers.LightGbm(BuildLightGbmOptions()));
                 var trainingView = _mlContext.Data.LoadFromEnumerable(training);
                 var model = pipeline.Fit(trainingView);
                 var predictions = model.Transform(_mlContext.Data.LoadFromEnumerable(holdout));
                 var scored = _mlContext.Data.CreateEnumerable<MarketModelOutput>(predictions, reuseRowObject: false).ToList();
+                fitWatch.Stop();
 
                 var weights = ensembleWeights.TryGetValue(market, out var tuned)
                     ? new EnsembleWeights
@@ -192,8 +206,12 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
                 if (improvement < MinimumBrierImprovement)
                 {
                     _logger.LogInformation(
-                        "ML model for {Market} not promoted: candidate Brier {Candidate:F4} vs baseline {Baseline:F4}.",
+                        "ML model for {Market} not promoted (fit={FitMs}ms, total={TotalMs}ms, train={TrainCount}, holdout={HoldoutCount}): candidate Brier {Candidate:F4} vs baseline {Baseline:F4}.",
                         market,
+                        fitWatch.ElapsedMilliseconds,
+                        marketWatch.ElapsedMilliseconds,
+                        training.Count,
+                        holdout.Count,
                         candidateBrier,
                         baselineBrier);
                     continue;
@@ -214,6 +232,15 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
                     FeatureSchemaJson = _expectedFeatureSchemaJson,
                     UpdatedAtUtc = DateTime.UtcNow
                 });
+                _logger.LogInformation(
+                    "ML model for {Market} promoted (fit={FitMs}ms, total={TotalMs}ms, train={TrainCount}, holdout={HoldoutCount}): candidate Brier {Candidate:F4} vs baseline {Baseline:F4}.",
+                    market,
+                    fitWatch.ElapsedMilliseconds,
+                    marketWatch.ElapsedMilliseconds,
+                    training.Count,
+                    holdout.Count,
+                    candidateBrier,
+                    baselineBrier);
             }
         }
 
@@ -289,16 +316,20 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
             var training = rows.Take(splitIndex).ToList();
             var holdout = rows.Skip(splitIndex).ToList();
 
+            var fitWatch = Stopwatch.StartNew();
             var pipeline = _mlContext.Transforms.Concatenate("Features", _activeFeatureColumns)
-                .Append(_mlContext.BinaryClassification.Trainers.LightGbm(
-                    labelColumnName: nameof(MarketModelInput.Label),
-                    featureColumnName: "Features",
-                    exampleWeightColumnName: nameof(MarketModelInput.Weight)));
+                .Append(_mlContext.BinaryClassification.Trainers.LightGbm(BuildLightGbmOptions()));
 
             var trainingView = _mlContext.Data.LoadFromEnumerable(training);
             var model = pipeline.Fit(trainingView);
             var predictions = model.Transform(_mlContext.Data.LoadFromEnumerable(holdout));
             var scored = _mlContext.Data.CreateEnumerable<MarketModelOutput>(predictions, reuseRowObject: false).ToList();
+            _logger.LogInformation(
+                "Trained shadow challenger ML model for {Market} in {FitMs}ms (train={TrainCount}, holdout={HoldoutCount}).",
+                market,
+                fitWatch.ElapsedMilliseconds,
+                training.Count,
+                holdout.Count);
 
             var weights = ensembleWeights.TryGetValue(market, out var tuned)
                 ? new EnsembleWeights
@@ -522,6 +553,18 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
         return engines;
     }
 
+    /// <summary>
+    /// Pin LightGBM to a single native OpenMP thread so libgomp does not spawn host-core-count
+    /// threads inside CPU-throttled containers (which causes 30+ min CFS spinlock stalls).
+    /// </summary>
+    internal static LightGbmBinaryTrainer.Options BuildLightGbmOptions() => new()
+    {
+        LabelColumnName = nameof(MarketModelInput.Label),
+        FeatureColumnName = "Features",
+        ExampleWeightColumnName = nameof(MarketModelInput.Weight),
+        NumberOfThreads = 1
+    };
+
     private FixtureFeatureSnapshot? LoadLatestFeatureSnapshot(MatchData match)
     {
         if (string.IsNullOrWhiteSpace(match.FixtureKey))
@@ -529,11 +572,19 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
             return null;
         }
 
-        return _dbContext.FixtureFeatureSnapshots
+        if (_featureSnapshotCache.TryGetValue(match.FixtureKey, out var cached))
+        {
+            return cached;
+        }
+
+        var snapshot = _dbContext.FixtureFeatureSnapshots
             .AsNoTracking()
             .Where(snapshot => snapshot.FixtureKey == match.FixtureKey)
             .OrderByDescending(snapshot => snapshot.CapturedAtUtc)
             .FirstOrDefault();
+
+        _featureSnapshotCache[match.FixtureKey] = snapshot;
+        return snapshot;
     }
 
     private async Task<Dictionary<PredictionMarket, EnsembleWeightProfile>> LoadEnsembleWeightsByMarketAsync(CancellationToken cancellationToken)

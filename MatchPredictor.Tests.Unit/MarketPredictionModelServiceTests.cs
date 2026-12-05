@@ -187,4 +187,15 @@ public class MarketPredictionModelServiceTests
         Assert.Equal(3f, row.RestDayDifferential);
         Assert.Equal(1f, row.HasRestDays);
     }
+
+    [Fact]
+    public void BuildLightGbmOptions_PinsSingleThreadForContainerStability()
+    {
+        var options = MarketPredictionModelService.BuildLightGbmOptions();
+
+        Assert.Equal(1, options.NumberOfThreads);
+        Assert.Equal(nameof(MarketPredictionModelService.MarketModelInput.Label), options.LabelColumnName);
+        Assert.Equal("Features", options.FeatureColumnName);
+        Assert.Equal(nameof(MarketPredictionModelService.MarketModelInput.Weight), options.ExampleWeightColumnName);
+    }
 }
