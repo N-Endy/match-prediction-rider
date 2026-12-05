@@ -49,4 +49,16 @@ public class HangfireRecurringJobsTests
             HangfireRecurringJobs.RegisteredRecurringJobIds.Length + HangfireRecurringJobs.LegacyRecurringJobIds.Length,
             HangfireRecurringJobs.AllRecurringJobIds.Length);
     }
+
+    [Theory]
+    [InlineData("RunDailyAnalysisAsync", true)]
+    [InlineData("ExtractDataAndSyncDatabaseAsync", true)]
+    [InlineData("GeneratePredictionsAsync", true)]
+    [InlineData("RunScoreUpdaterAsync", false)]
+    [InlineData(null, false)]
+    [InlineData("", false)]
+    public void IsStartupPipelineMethod_MatchesOnlyStartupPipelineJobs(string? methodName, bool expected)
+    {
+        Assert.Equal(expected, HangfireRecurringJobs.IsStartupPipelineMethod(methodName));
+    }
 }

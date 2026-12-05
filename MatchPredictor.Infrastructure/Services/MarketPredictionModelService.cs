@@ -124,31 +124,12 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
     public async Task RebuildProfilesAsync(CancellationToken cancellationToken = default)
     {
         await ResolveActiveFeatureColumnsAsync(cancellationToken);
-        var cutoff = DateTime.UtcNow.AddDays(-180);
-        var forecasts = await _dbContext.ForecastObservations
-            .AsNoTracking()
-            .Where(forecast =>
-                forecast.IsSettled &&
-                forecast.OutcomeOccurred != null &&
-                (forecast.SettledAt ?? forecast.CreatedAt) >= cutoff)
-            .ToListAsync(cancellationToken);
-        var featureSnapshots = await _dbContext.FixtureFeatureSnapshots
-            .AsNoTracking()
-            .Where(snapshot => snapshot.CapturedAtUtc >= cutoff.AddDays(-14))
-            .ToListAsync(cancellationToken);
-        var pointInTime = PointInTimeBacktestingSelector.SelectForecasts(forecasts);
-        var ensembleWeights = (await _dbContext.EnsembleWeightProfiles
-                .AsNoTracking()
-                .ToListAsync(cancellationToken))
-            .GroupBy(p => p.Market)
-            .ToDictionary(
-                g => g.Key,
-                g => g.FirstOrDefault(p => p.LeagueTier == MatchPredictor.Domain.Helpers.LeagueEfficiencyTierClassifier.Global) ?? g.First());
         var existingChampions = await _dbContext.MarketMlModelProfiles
             .AsNoTracking()
             .Where(profile => profile.IsPromoted)
             .ToDictionaryAsync(profile => profile.Market, cancellationToken);
         var nextProfiles = new List<MarketMlModelProfile>();
+        var marketsToTrain = new List<PredictionMarket>();
 
         foreach (var market in Markets)
         {
@@ -161,73 +142,79 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
                 continue;
             }
 
-            var rows = pointInTime
-                .Where(forecast => forecast.Market == market)
-                .OrderBy(forecast => forecast.SettledAt ?? forecast.CreatedAt)
-                .Select(forecast => BuildTrainingRow(forecast, featureSnapshots))
-                .Where(row => row is not null)
-                .Cast<MarketModelInput>()
-                .ToList();
+            marketsToTrain.Add(market);
+        }
 
-            if (rows.Count < MinimumTrainingSamples + MinimumHoldoutSamples)
+        if (marketsToTrain.Count > 0)
+        {
+            var cutoff = DateTime.UtcNow.AddDays(-180);
+            var featureSnapshotsByFixture = await LoadFeatureSnapshotLookupAsync(cutoff.AddDays(-14), cancellationToken);
+            var ensembleWeights = await LoadEnsembleWeightsByMarketAsync(cancellationToken);
+
+            foreach (var market in marketsToTrain)
             {
-                continue;
-            }
-
-            var splitIndex = Math.Max(MinimumTrainingSamples, (int)Math.Round(rows.Count * 0.7));
-            if (splitIndex >= rows.Count - MinimumHoldoutSamples + 1)
-            {
-                splitIndex = rows.Count - MinimumHoldoutSamples;
-            }
-
-            var training = rows.Take(splitIndex).ToList();
-            var holdout = rows.Skip(splitIndex).ToList();
-            var pipeline = _mlContext.Transforms.Concatenate("Features", _activeFeatureColumns)
-                .Append(_mlContext.BinaryClassification.Trainers.LightGbm(
-                    labelColumnName: nameof(MarketModelInput.Label),
-                    featureColumnName: "Features",
-                    exampleWeightColumnName: nameof(MarketModelInput.Weight)));
-            var model = pipeline.Fit(_mlContext.Data.LoadFromEnumerable(training));
-            var predictions = model.Transform(_mlContext.Data.LoadFromEnumerable(holdout));
-            var scored = _mlContext.Data.CreateEnumerable<MarketModelOutput>(predictions, reuseRowObject: false).ToList();
-
-            var weights = ensembleWeights.TryGetValue(market, out var tuned)
-                ? new EnsembleWeights
+                var rows = await BuildMarketTrainingRowsAsync(market, cutoff, featureSnapshotsByFixture, cancellationToken);
+                if (rows.Count < MinimumTrainingSamples + MinimumHoldoutSamples)
                 {
-                    Bookmaker = tuned.BookmakerWeight,
-                    Market = tuned.CalculatorWeight,
-                    DixonColes = tuned.DixonColesWeight
+                    continue;
                 }
-                : EnsembleWeights.ProductionDefault;
 
-            var baselineBrier = WeightedBrier(holdout, holdout.Select(row => ResolveEnsembleBaselineProbability(row, weights)).ToList());
-            var candidateBrier = WeightedBrier(holdout, scored.Select(row => (double)row.Probability).ToList());
-            var improvement = baselineBrier - candidateBrier;
-            if (improvement < MinimumBrierImprovement)
-            {
-                _logger.LogInformation(
-                    "ML model for {Market} not promoted: candidate Brier {Candidate:F4} vs baseline {Baseline:F4}.",
-                    market,
-                    candidateBrier,
-                    baselineBrier);
-                continue;
+                var splitIndex = Math.Max(MinimumTrainingSamples, (int)Math.Round(rows.Count * 0.7));
+                if (splitIndex >= rows.Count - MinimumHoldoutSamples + 1)
+                {
+                    splitIndex = rows.Count - MinimumHoldoutSamples;
+                }
+
+                var training = rows.Take(splitIndex).ToList();
+                var holdout = rows.Skip(splitIndex).ToList();
+                var pipeline = _mlContext.Transforms.Concatenate("Features", _activeFeatureColumns)
+                    .Append(_mlContext.BinaryClassification.Trainers.LightGbm(
+                        labelColumnName: nameof(MarketModelInput.Label),
+                        featureColumnName: "Features",
+                        exampleWeightColumnName: nameof(MarketModelInput.Weight)));
+                var trainingView = _mlContext.Data.LoadFromEnumerable(training);
+                var model = pipeline.Fit(trainingView);
+                var predictions = model.Transform(_mlContext.Data.LoadFromEnumerable(holdout));
+                var scored = _mlContext.Data.CreateEnumerable<MarketModelOutput>(predictions, reuseRowObject: false).ToList();
+
+                var weights = ensembleWeights.TryGetValue(market, out var tuned)
+                    ? new EnsembleWeights
+                    {
+                        Bookmaker = tuned.BookmakerWeight,
+                        Market = tuned.CalculatorWeight,
+                        DixonColes = tuned.DixonColesWeight
+                    }
+                    : EnsembleWeights.ProductionDefault;
+
+                var baselineBrier = WeightedBrier(holdout, holdout.Select(row => ResolveEnsembleBaselineProbability(row, weights)).ToList());
+                var candidateBrier = WeightedBrier(holdout, scored.Select(row => (double)row.Probability).ToList());
+                var improvement = baselineBrier - candidateBrier;
+                if (improvement < MinimumBrierImprovement)
+                {
+                    _logger.LogInformation(
+                        "ML model for {Market} not promoted: candidate Brier {Candidate:F4} vs baseline {Baseline:F4}.",
+                        market,
+                        candidateBrier,
+                        baselineBrier);
+                    continue;
+                }
+
+                await using var stream = new MemoryStream();
+                _mlContext.Model.Save(model, trainingView.Schema, stream);
+                nextProfiles.Add(new MarketMlModelProfile
+                {
+                    Market = market,
+                    ModelBytes = stream.ToArray(),
+                    TrainingSampleCount = training.Count,
+                    HoldoutSampleCount = holdout.Count,
+                    BaselineBrierScore = baselineBrier,
+                    CandidateBrierScore = candidateBrier,
+                    Improvement = improvement,
+                    IsPromoted = true,
+                    FeatureSchemaJson = _expectedFeatureSchemaJson,
+                    UpdatedAtUtc = DateTime.UtcNow
+                });
             }
-
-            await using var stream = new MemoryStream();
-            _mlContext.Model.Save(model, _mlContext.Data.LoadFromEnumerable(training).Schema, stream);
-            nextProfiles.Add(new MarketMlModelProfile
-            {
-                Market = market,
-                ModelBytes = stream.ToArray(),
-                TrainingSampleCount = training.Count,
-                HoldoutSampleCount = holdout.Count,
-                BaselineBrierScore = baselineBrier,
-                CandidateBrierScore = candidateBrier,
-                Improvement = improvement,
-                IsPromoted = true,
-                FeatureSchemaJson = _expectedFeatureSchemaJson,
-                UpdatedAtUtc = DateTime.UtcNow
-            });
         }
 
         var candidateShadows = await _dbContext.MarketMlModelProfiles
@@ -267,45 +254,27 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
     {
         await ResolveActiveFeatureColumnsAsync(cancellationToken);
         var cutoff = DateTime.UtcNow.AddDays(-180);
-        var forecasts = await _dbContext.ForecastObservations
+        var hasSettledForecasts = await _dbContext.ForecastObservations
             .AsNoTracking()
-            .Where(forecast =>
+            .AnyAsync(forecast =>
                 forecast.IsSettled &&
                 forecast.OutcomeOccurred != null &&
-                (forecast.SettledAt ?? forecast.CreatedAt) >= cutoff)
-            .ToListAsync(cancellationToken);
+                (forecast.SettledAt ?? forecast.CreatedAt) >= cutoff,
+                cancellationToken);
 
-        if (forecasts.Count == 0)
+        if (!hasSettledForecasts)
         {
             _logger.LogInformation("No settled forecasts found for challenger training.");
             return;
         }
 
-        var featureSnapshots = await _dbContext.FixtureFeatureSnapshots
-            .AsNoTracking()
-            .Where(snapshot => snapshot.CapturedAtUtc >= cutoff.AddDays(-30))
-            .ToListAsync(cancellationToken);
-
-        var pointInTime = PointInTimeBacktestingSelector.SelectForecasts(forecasts);
-        var ensembleWeights = (await _dbContext.EnsembleWeightProfiles
-                .AsNoTracking()
-                .ToListAsync(cancellationToken))
-            .GroupBy(p => p.Market)
-            .ToDictionary(
-                g => g.Key,
-                g => g.FirstOrDefault(p => p.LeagueTier == MatchPredictor.Domain.Helpers.LeagueEfficiencyTierClassifier.Global) ?? g.First());
+        var featureSnapshotsByFixture = await LoadFeatureSnapshotLookupAsync(cutoff.AddDays(-30), cancellationToken);
+        var ensembleWeights = await LoadEnsembleWeightsByMarketAsync(cancellationToken);
         var challengerProfiles = new List<MarketMlModelProfile>();
 
         foreach (var market in Markets)
         {
-            var rows = pointInTime
-                .Where(forecast => forecast.Market == market)
-                .OrderBy(forecast => forecast.SettledAt ?? forecast.CreatedAt)
-                .Select(forecast => BuildTrainingRow(forecast, featureSnapshots))
-                .Where(row => row is not null)
-                .Cast<MarketModelInput>()
-                .ToList();
-
+            var rows = await BuildMarketTrainingRowsAsync(market, cutoff, featureSnapshotsByFixture, cancellationToken);
             if (rows.Count < MinimumTrainingSamples + MinimumHoldoutSamples)
             {
                 continue;
@@ -326,7 +295,8 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
                     featureColumnName: "Features",
                     exampleWeightColumnName: nameof(MarketModelInput.Weight)));
 
-            var model = pipeline.Fit(_mlContext.Data.LoadFromEnumerable(training));
+            var trainingView = _mlContext.Data.LoadFromEnumerable(training);
+            var model = pipeline.Fit(trainingView);
             var predictions = model.Transform(_mlContext.Data.LoadFromEnumerable(holdout));
             var scored = _mlContext.Data.CreateEnumerable<MarketModelOutput>(predictions, reuseRowObject: false).ToList();
 
@@ -344,7 +314,7 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
             var improvement = baselineBrier - candidateBrier;
 
             await using var stream = new MemoryStream();
-            _mlContext.Model.Save(model, _mlContext.Data.LoadFromEnumerable(training).Schema, stream);
+            _mlContext.Model.Save(model, trainingView.Schema, stream);
 
             challengerProfiles.Add(new MarketMlModelProfile
             {
@@ -566,16 +536,143 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
             .FirstOrDefault();
     }
 
+    private async Task<Dictionary<PredictionMarket, EnsembleWeightProfile>> LoadEnsembleWeightsByMarketAsync(CancellationToken cancellationToken)
+    {
+        return (await _dbContext.EnsembleWeightProfiles
+                .AsNoTracking()
+                .ToListAsync(cancellationToken))
+            .GroupBy(p => p.Market)
+            .ToDictionary(
+                g => g.Key,
+                g => g.FirstOrDefault(p => p.LeagueTier == MatchPredictor.Domain.Helpers.LeagueEfficiencyTierClassifier.Global) ?? g.First());
+    }
+
+    private async Task<Dictionary<string, List<FixtureFeatureSnapshot>>> LoadFeatureSnapshotLookupAsync(
+        DateTime snapshotCutoffUtc,
+        CancellationToken cancellationToken)
+    {
+        var snapshots = await _dbContext.FixtureFeatureSnapshots
+            .AsNoTracking()
+            .Where(snapshot => snapshot.CapturedAtUtc >= snapshotCutoffUtc)
+            .Select(snapshot => new FixtureFeatureSnapshot
+            {
+                FixtureKey = snapshot.FixtureKey,
+                CapturedAtUtc = snapshot.CapturedAtUtc,
+                HomeRestDays = snapshot.HomeRestDays,
+                AwayRestDays = snapshot.AwayRestDays,
+                HomeFormPointsPerMatch = snapshot.HomeFormPointsPerMatch,
+                AwayFormPointsPerMatch = snapshot.AwayFormPointsPerMatch,
+                HomeFormGoalsForPerMatch = snapshot.HomeFormGoalsForPerMatch,
+                AwayFormGoalsForPerMatch = snapshot.AwayFormGoalsForPerMatch,
+                HomeFormGoalsAgainstPerMatch = snapshot.HomeFormGoalsAgainstPerMatch,
+                AwayFormGoalsAgainstPerMatch = snapshot.AwayFormGoalsAgainstPerMatch,
+                HeadToHeadHomeWins = snapshot.HeadToHeadHomeWins,
+                HeadToHeadDraws = snapshot.HeadToHeadDraws,
+                HeadToHeadAwayWins = snapshot.HeadToHeadAwayWins,
+                HomeExpectedGoalsFor = snapshot.HomeExpectedGoalsFor,
+                AwayExpectedGoalsFor = snapshot.AwayExpectedGoalsFor
+            })
+            .ToListAsync(cancellationToken);
+
+        return IndexFeatureSnapshots(snapshots);
+    }
+
+    private async Task<List<MarketModelInput>> BuildMarketTrainingRowsAsync(
+        PredictionMarket market,
+        DateTime cutoffUtc,
+        IReadOnlyDictionary<string, List<FixtureFeatureSnapshot>> featureSnapshotsByFixture,
+        CancellationToken cancellationToken)
+    {
+        var marketForecasts = await _dbContext.ForecastObservations
+            .AsNoTracking()
+            .Where(forecast =>
+                forecast.Market == market &&
+                forecast.IsSettled &&
+                forecast.OutcomeOccurred != null &&
+                (forecast.SettledAt ?? forecast.CreatedAt) >= cutoffUtc)
+            .Select(forecast => new ForecastObservation
+            {
+                FixtureKey = forecast.FixtureKey,
+                MatchLocalDate = forecast.MatchLocalDate,
+                MatchLocalTime = forecast.MatchLocalTime,
+                Date = forecast.Date,
+                Time = forecast.Time,
+                League = forecast.League,
+                HomeTeam = forecast.HomeTeam,
+                AwayTeam = forecast.AwayTeam,
+                Market = forecast.Market,
+                RawProbability = forecast.RawProbability,
+                OutcomeOccurred = forecast.OutcomeOccurred,
+                MatchDateTime = forecast.MatchDateTime,
+                CreatedAt = forecast.CreatedAt,
+                SettledAt = forecast.SettledAt,
+                RevisionNumber = forecast.RevisionNumber,
+                FeatureContributionsJson = forecast.FeatureContributionsJson
+            })
+            .ToListAsync(cancellationToken);
+
+        return PointInTimeBacktestingSelector.SelectForecasts(marketForecasts)
+            .OrderBy(forecast => forecast.SettledAt ?? forecast.CreatedAt)
+            .Select(forecast => BuildTrainingRow(forecast, featureSnapshotsByFixture))
+            .Where(row => row is not null)
+            .Cast<MarketModelInput>()
+            .ToList();
+    }
+
+    internal static Dictionary<string, List<FixtureFeatureSnapshot>> IndexFeatureSnapshots(
+        IEnumerable<FixtureFeatureSnapshot> featureSnapshots)
+    {
+        var lookup = new Dictionary<string, List<FixtureFeatureSnapshot>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var snapshot in featureSnapshots)
+        {
+            if (string.IsNullOrWhiteSpace(snapshot.FixtureKey))
+            {
+                continue;
+            }
+
+            if (!lookup.TryGetValue(snapshot.FixtureKey, out var bucket))
+            {
+                bucket = [];
+                lookup[snapshot.FixtureKey] = bucket;
+            }
+
+            bucket.Add(snapshot);
+        }
+
+        foreach (var bucket in lookup.Values)
+        {
+            bucket.Sort((left, right) => right.CapturedAtUtc.CompareTo(left.CapturedAtUtc));
+        }
+
+        return lookup;
+    }
+
     internal static MarketModelInput? BuildTrainingRow(
         ForecastObservation forecast,
         IReadOnlyCollection<FixtureFeatureSnapshot> featureSnapshots)
     {
+        return BuildTrainingRow(forecast, IndexFeatureSnapshots(featureSnapshots));
+    }
+
+    internal static MarketModelInput? BuildTrainingRow(
+        ForecastObservation forecast,
+        IReadOnlyDictionary<string, List<FixtureFeatureSnapshot>> featureSnapshotsByFixture)
+    {
         var signals = ParseSignals(forecast.FeatureContributionsJson, forecast.RawProbability);
-        var featureSnapshot = featureSnapshots
-            .Where(snapshot => string.Equals(snapshot.FixtureKey, forecast.FixtureKey, StringComparison.OrdinalIgnoreCase))
-            .Where(snapshot => snapshot.CapturedAtUtc <= (forecast.MatchDateTime ?? forecast.CreatedAt))
-            .OrderByDescending(snapshot => snapshot.CapturedAtUtc)
-            .FirstOrDefault();
+        FixtureFeatureSnapshot? featureSnapshot = null;
+        if (!string.IsNullOrWhiteSpace(forecast.FixtureKey) &&
+            featureSnapshotsByFixture.TryGetValue(forecast.FixtureKey, out var candidates))
+        {
+            var cutoffUtc = forecast.MatchDateTime ?? forecast.CreatedAt;
+            foreach (var candidate in candidates)
+            {
+                if (candidate.CapturedAtUtc <= cutoffUtc)
+                {
+                    featureSnapshot = candidate;
+                    break;
+                }
+            }
+        }
 
         return MapFeatures(
             signals.Calculator,

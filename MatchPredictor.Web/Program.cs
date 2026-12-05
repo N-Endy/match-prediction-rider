@@ -370,14 +370,23 @@ if (runtimeMode.RunBackgroundJobs)
         
         if (!hasTodayPredictions)
         {
-            logger.LogInformation("No predictions found for today. Queuing daily analysis followed by initial data scraping...");
-            var backgroundJobs = scope.ServiceProvider.GetRequiredService<IBackgroundJobClient>();
-            var analysisJobId = backgroundJobs.Enqueue<IAnalyzerService>(service => service.RunDailyAnalysisAsync());
-            backgroundJobs.ContinueJobWith<IAnalyzerService>(
-                analysisJobId,
-                service => service.ExtractDataAndSyncDatabaseAsync(),
-                JobContinuationOptions.OnlyOnSucceededState);
-            logger.LogInformation("✅ Initial daily analysis and scraping jobs queued successfully.");
+            var storage = scope.ServiceProvider.GetRequiredService<JobStorage>();
+            var monitoringApi = storage.GetMonitoringApi();
+            if (HangfireRecurringJobs.HasPendingStartupPipeline(monitoringApi))
+            {
+                logger.LogInformation("No predictions found for today, but a daily analysis/scrape/prediction job is already queued or processing. Skipping duplicate startup enqueue.");
+            }
+            else
+            {
+                logger.LogInformation("No predictions found for today. Queuing daily analysis followed by initial data scraping...");
+                var backgroundJobs = scope.ServiceProvider.GetRequiredService<IBackgroundJobClient>();
+                var analysisJobId = backgroundJobs.Enqueue<IAnalyzerService>(service => service.RunDailyAnalysisAsync());
+                backgroundJobs.ContinueJobWith<IAnalyzerService>(
+                    analysisJobId,
+                    service => service.ExtractDataAndSyncDatabaseAsync(),
+                    JobContinuationOptions.OnlyOnSucceededState);
+                logger.LogInformation("✅ Initial daily analysis and scraping jobs queued successfully.");
+            }
         }
         else
         {

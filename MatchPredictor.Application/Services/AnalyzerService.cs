@@ -191,6 +191,10 @@ public partial class AnalyzerService : IAnalyzerService
         {
             _logger.LogWarning(ex, "⚠️ Stored prediction time backfill failed, continuing with analytics rebuild.");
         }
+        finally
+        {
+            _dbContext.ChangeTracker.Clear();
+        }
 
         try
         {
@@ -201,6 +205,10 @@ public partial class AnalyzerService : IAnalyzerService
         {
             _logger.LogWarning(ex, "⚠️ Canonical fixture field backfill failed, continuing with analytics rebuild.");
         }
+        finally
+        {
+            _dbContext.ChangeTracker.Clear();
+        }
 
         try
         {
@@ -210,6 +218,10 @@ public partial class AnalyzerService : IAnalyzerService
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "⚠️ Decision provenance backfill failed, continuing with analytics rebuild.");
+        }
+        finally
+        {
+            _dbContext.ChangeTracker.Clear();
         }
 
         // ── Step 1: Learning-loop retraining (correction → calibration → thresholds) ──

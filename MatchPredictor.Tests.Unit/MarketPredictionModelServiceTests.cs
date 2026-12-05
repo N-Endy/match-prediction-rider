@@ -138,4 +138,53 @@ public class MarketPredictionModelServiceTests
         Assert.Equal(0f, row.HasRestDays);
         Assert.True(float.IsNaN(row.AwayRestDays));
     }
+
+    [Fact]
+    public void IndexFeatureSnapshots_SelectsLatestPreKickoffSnapshotPerFixtureCaseInsensitively()
+    {
+        var kickoff = new DateTime(2026, 8, 11, 15, 0, 0, DateTimeKind.Utc);
+        var snapshots = new[]
+        {
+            new FixtureFeatureSnapshot
+            {
+                FixtureKey = "FX-ALPHA",
+                CapturedAtUtc = kickoff.AddHours(-6),
+                HomeRestDays = 3,
+                AwayRestDays = 4
+            },
+            new FixtureFeatureSnapshot
+            {
+                FixtureKey = "fx-alpha",
+                CapturedAtUtc = kickoff.AddHours(-1),
+                HomeRestDays = 5,
+                AwayRestDays = 2
+            },
+            new FixtureFeatureSnapshot
+            {
+                FixtureKey = "fx-alpha",
+                CapturedAtUtc = kickoff.AddHours(1), // Post-kickoff must be ignored (no lookahead leakage)
+                HomeRestDays = 9,
+                AwayRestDays = 9
+            }
+        };
+
+        var lookup = MarketPredictionModelService.IndexFeatureSnapshots(snapshots);
+        var forecast = new ForecastObservation
+        {
+            FixtureKey = "fx-ALPHA",
+            Market = PredictionMarket.BothTeamsScore,
+            RawProbability = 0.55,
+            OutcomeOccurred = true,
+            CreatedAt = kickoff.AddHours(-2),
+            MatchDateTime = kickoff
+        };
+
+        var row = MarketPredictionModelService.BuildTrainingRow(forecast, lookup);
+
+        Assert.NotNull(row);
+        Assert.Equal(5f, row.HomeRestDays);
+        Assert.Equal(2f, row.AwayRestDays);
+        Assert.Equal(3f, row.RestDayDifferential);
+        Assert.Equal(1f, row.HasRestDays);
+    }
 }

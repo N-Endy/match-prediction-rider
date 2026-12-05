@@ -17,27 +17,23 @@ public partial class AnalyzerService
 {
     public async Task BackfillStoredPredictionTimesAsync(int lookbackDays = 90)
     {
+        const int batchDays = 3;
         var today = DateTimeProvider.GetLocalDate();
-        var dates = Enumerable.Range(0, Math.Max(lookbackDays, 0) + 1)
-            .Select(offset => today.AddDays(-offset))
-            .ToHashSet();
+        var clampedLookbackDays = Math.Max(lookbackDays, 0);
+        var windowStart = today.AddDays(-clampedLookbackDays);
 
         var matches = await _dbContext.MatchDatas
-            .Where(match => match.MatchLocalDate.HasValue && dates.Contains(match.MatchLocalDate.Value))
+            .AsNoTracking()
+            .Where(match =>
+                match.MatchLocalDate.HasValue &&
+                match.MatchLocalDate.Value >= windowStart &&
+                match.MatchLocalDate.Value <= today)
             .ToListAsync();
 
         if (matches.Count == 0)
         {
             return;
         }
-
-        var predictions = await _dbContext.Predictions
-            .Where(prediction => dates.Contains(prediction.MatchLocalDate))
-            .ToListAsync();
-
-        var forecasts = await _dbContext.ForecastObservations
-            .Where(forecast => dates.Contains(forecast.MatchLocalDate))
-            .ToListAsync();
 
         var matchLookup = matches
             .GroupBy(match => (
@@ -54,56 +50,137 @@ public partial class AnalyzerService
                 League: Norm(match.League)))
             .ToDictionary(group => group.Key, group => group.OrderBy(m => m.MatchDateTime).ToList());
 
-        var updatedPredictions = 0;
-        var updatedForecasts = 0;
+        var totalUpdatedPredictions = 0;
+        var totalUpdatedForecasts = 0;
 
-        foreach (var prediction in predictions)
+        for (var offset = 0; offset <= clampedLookbackDays; offset += batchDays)
         {
-            var matched = FindMatchingMatchData(prediction.MatchLocalDate, prediction.HomeTeam, prediction.AwayTeam, prediction.League, prediction.MatchDateTime, matchLookup, teamLookup);
-            if (matched != null && ApplyStoredTime(prediction, matched))
+            var batchEnd = today.AddDays(-offset);
+            var batchStart = today.AddDays(-Math.Min(offset + batchDays - 1, clampedLookbackDays));
+
+            var predictions = await _dbContext.Predictions
+                .Where(prediction =>
+                    prediction.MatchLocalDate >= batchStart &&
+                    prediction.MatchLocalDate <= batchEnd)
+                .ToListAsync();
+
+            var forecasts = await _dbContext.ForecastObservations
+                .Where(forecast =>
+                    forecast.MatchLocalDate >= batchStart &&
+                    forecast.MatchLocalDate <= batchEnd)
+                .ToListAsync();
+
+            var batchUpdatedPredictions = 0;
+            var batchUpdatedForecasts = 0;
+
+            foreach (var prediction in predictions)
             {
-                updatedPredictions++;
+                var matched = FindMatchingMatchData(prediction.MatchLocalDate, prediction.HomeTeam, prediction.AwayTeam, prediction.League, prediction.MatchDateTime, matchLookup, teamLookup);
+                if (matched != null && ApplyStoredTime(prediction, matched))
+                {
+                    batchUpdatedPredictions++;
+                }
             }
+
+            foreach (var forecast in forecasts)
+            {
+                var matched = FindMatchingMatchData(forecast.MatchLocalDate, forecast.HomeTeam, forecast.AwayTeam, forecast.League, forecast.MatchDateTime, matchLookup, teamLookup);
+                if (matched != null && ApplyStoredTime(forecast, matched))
+                {
+                    batchUpdatedForecasts++;
+                }
+            }
+
+            if (batchUpdatedPredictions > 0 || batchUpdatedForecasts > 0)
+            {
+                await _dbContext.SaveChangesAsync();
+                totalUpdatedPredictions += batchUpdatedPredictions;
+                totalUpdatedForecasts += batchUpdatedForecasts;
+            }
+
+            _dbContext.ChangeTracker.Clear();
         }
 
-        foreach (var forecast in forecasts)
+        if (totalUpdatedPredictions > 0 || totalUpdatedForecasts > 0)
         {
-            var matched = FindMatchingMatchData(forecast.MatchLocalDate, forecast.HomeTeam, forecast.AwayTeam, forecast.League, forecast.MatchDateTime, matchLookup, teamLookup);
-            if (matched != null && ApplyStoredTime(forecast, matched))
-            {
-                updatedForecasts++;
-            }
-        }
-
-        if (updatedPredictions > 0 || updatedForecasts > 0)
-        {
-            await _dbContext.SaveChangesAsync();
             _logger.LogInformation(
                 "Repaired stored kickoff times for {PredictionCount} predictions and {ForecastCount} forecasts.",
-                updatedPredictions,
-                updatedForecasts);
+                totalUpdatedPredictions,
+                totalUpdatedForecasts);
         }
     }
 
     private async Task BackfillCanonicalFixtureFieldsAsync(int lookbackDays = 90)
     {
+        const int batchDays = 3;
         var today = DateTimeProvider.GetLocalDate();
-        var dates = Enumerable.Range(0, Math.Max(lookbackDays, 0) + 1)
-            .Select(offset => today.AddDays(-offset))
-            .ToHashSet();
+        var clampedLookbackDays = Math.Max(lookbackDays, 0);
 
-        var matches = await _dbContext.MatchDatas
-            .Where(match =>
-                (match.MatchLocalDate.HasValue && dates.Contains(match.MatchLocalDate.Value)) ||
-                (!match.MatchLocalDate.HasValue && match.Date != null))
+        var totalUpdatedMatches = 0;
+        var totalUpdatedPredictions = 0;
+        var totalUpdatedForecasts = 0;
+
+        for (var offset = 0; offset <= clampedLookbackDays; offset += batchDays)
+        {
+            var batchEnd = today.AddDays(-offset);
+            var batchStart = today.AddDays(-Math.Min(offset + batchDays - 1, clampedLookbackDays));
+
+            var matches = await _dbContext.MatchDatas
+                .Where(match =>
+                    match.MatchLocalDate.HasValue &&
+                    match.MatchLocalDate.Value >= batchStart &&
+                    match.MatchLocalDate.Value <= batchEnd)
+                .ToListAsync();
+            var predictions = await _dbContext.Predictions
+                .Where(prediction =>
+                    prediction.MatchLocalDate >= batchStart &&
+                    prediction.MatchLocalDate <= batchEnd)
+                .ToListAsync();
+            var forecasts = await _dbContext.ForecastObservations
+                .Where(forecast =>
+                    forecast.MatchLocalDate >= batchStart &&
+                    forecast.MatchLocalDate <= batchEnd)
+                .ToListAsync();
+
+            var (updatedMatches, updatedPredictions, updatedForecasts) =
+                await ApplyAndSaveCanonicalBatchAsync(matches, predictions, forecasts);
+
+            totalUpdatedMatches += updatedMatches;
+            totalUpdatedPredictions += updatedPredictions;
+            totalUpdatedForecasts += updatedForecasts;
+        }
+
+        // Legacy rows missing MatchLocalDate are handled in a dedicated small pass.
+        var undatedMatches = await _dbContext.MatchDatas
+            .Where(match => !match.MatchLocalDate.HasValue && match.Date != null)
             .ToListAsync();
-        var predictions = await _dbContext.Predictions
-            .Where(prediction => dates.Contains(prediction.MatchLocalDate) || prediction.MatchLocalDate == default)
+        var undatedPredictions = await _dbContext.Predictions
+            .Where(prediction => prediction.MatchLocalDate == default)
             .ToListAsync();
-        var forecasts = await _dbContext.ForecastObservations
-            .Where(forecast => dates.Contains(forecast.MatchLocalDate) || forecast.MatchLocalDate == default)
+        var undatedForecasts = await _dbContext.ForecastObservations
+            .Where(forecast => forecast.MatchLocalDate == default)
             .ToListAsync();
 
+        var undatedUpdates = await ApplyAndSaveCanonicalBatchAsync(undatedMatches, undatedPredictions, undatedForecasts);
+        totalUpdatedMatches += undatedUpdates.UpdatedMatches;
+        totalUpdatedPredictions += undatedUpdates.UpdatedPredictions;
+        totalUpdatedForecasts += undatedUpdates.UpdatedForecasts;
+
+        if (totalUpdatedMatches > 0 || totalUpdatedPredictions > 0 || totalUpdatedForecasts > 0)
+        {
+            _logger.LogInformation(
+                "Backfilled canonical fixture fields for {MatchCount} match rows, {PredictionCount} predictions, and {ForecastCount} forecasts.",
+                totalUpdatedMatches,
+                totalUpdatedPredictions,
+                totalUpdatedForecasts);
+        }
+    }
+
+    private async Task<(int UpdatedMatches, int UpdatedPredictions, int UpdatedForecasts)> ApplyAndSaveCanonicalBatchAsync(
+        IReadOnlyCollection<MatchData> matches,
+        IReadOnlyCollection<Prediction> predictions,
+        IReadOnlyCollection<ForecastObservation> forecasts)
+    {
         var updatedMatches = 0;
         foreach (var match in matches)
         {
@@ -134,24 +211,21 @@ public partial class AnalyzerService
         if (updatedMatches > 0 || updatedPredictions > 0 || updatedForecasts > 0)
         {
             await _dbContext.SaveChangesAsync();
-            _logger.LogInformation(
-                "Backfilled canonical fixture fields for {MatchCount} match rows, {PredictionCount} predictions, and {ForecastCount} forecasts.",
-                updatedMatches,
-                updatedPredictions,
-                updatedForecasts);
         }
+
+        _dbContext.ChangeTracker.Clear();
+        return (updatedMatches, updatedPredictions, updatedForecasts);
     }
 
     public async Task BackfillDecisionProvenanceAsync(int lookbackDays = 90)
     {
         var today = DateTimeProvider.GetLocalDate();
-        var dates = Enumerable.Range(0, Math.Max(lookbackDays, 0) + 1)
-            .Select(offset => today.AddDays(-offset))
-            .ToHashSet();
+        var windowStart = today.AddDays(-Math.Max(lookbackDays, 0));
 
         var predictions = await _dbContext.Predictions
             .Where(prediction =>
-                dates.Contains(prediction.MatchLocalDate) &&
+                prediction.MatchLocalDate >= windowStart &&
+                prediction.MatchLocalDate <= today &&
                 (string.IsNullOrEmpty(prediction.CalibratorUsed) ||
                  prediction.CalibratorUsed == "Unknown" ||
                  string.IsNullOrEmpty(prediction.ThresholdSource) ||
@@ -162,7 +236,8 @@ public partial class AnalyzerService
 
         var forecasts = await _dbContext.ForecastObservations
             .Where(forecast =>
-                dates.Contains(forecast.MatchLocalDate) &&
+                forecast.MatchLocalDate >= windowStart &&
+                forecast.MatchLocalDate <= today &&
                 (string.IsNullOrEmpty(forecast.CalibratorUsed) ||
                  forecast.CalibratorUsed == "Unknown" ||
                  string.IsNullOrEmpty(forecast.ThresholdSource) ||
@@ -201,6 +276,8 @@ public partial class AnalyzerService
                 updatedPredictions,
                 updatedForecasts);
         }
+
+        _dbContext.ChangeTracker.Clear();
     }
     private bool ApplyDecisionBackfill(Prediction prediction, PredictionMarket market)
     {

@@ -50,6 +50,38 @@ internal static class HangfireRecurringJobs
     internal static readonly string[] AllRecurringJobIds =
         [.. RegisteredRecurringJobIds, .. LegacyRecurringJobIds];
 
+    private static readonly HashSet<string> StartupPipelineMethods = new(StringComparer.Ordinal)
+    {
+        nameof(IAnalyzerService.RunDailyAnalysisAsync),
+        nameof(IAnalyzerService.ExtractDataAndSyncDatabaseAsync),
+        nameof(IAnalyzerService.GeneratePredictionsAsync)
+    };
+
+    /// <summary>
+    /// Returns true when the startup analysis/scrape/prediction pipeline already has an
+    /// active (processing or enqueued) job so container restarts do not flood the queue
+    /// with duplicate chains and orphaned awaiting continuations.
+    /// </summary>
+    internal static bool HasPendingStartupPipeline(IMonitoringApi monitoringApi)
+    {
+        if (monitoringApi.ProcessingJobs(0, 50)
+            .Any(entry => IsStartupPipelineMethod(entry.Value?.Job?.Method?.Name)))
+        {
+            return true;
+        }
+
+        if (monitoringApi.EnqueuedJobs("default", 0, 200)
+            .Any(entry => IsStartupPipelineMethod(entry.Value?.Job?.Method?.Name)))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    internal static bool IsStartupPipelineMethod(string? methodName) =>
+        !string.IsNullOrWhiteSpace(methodName) && StartupPipelineMethods.Contains(methodName);
+
     /// <summary>
     /// Clears every known recurring job (used when switching to external cron).
     /// Retries around Hangfire Postgres lock contention during overlapping deploys.
