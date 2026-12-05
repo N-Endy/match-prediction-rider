@@ -119,6 +119,8 @@ public class ApplicationDbContext : DbContext, IDataProtectionKeyContext
             entity.Property(e => e.LeagueKey).HasMaxLength(512);
             entity.HasIndex(e => new { e.MatchLocalDate, e.HomeTeamKey, e.AwayTeamKey, e.LeagueKey });
             entity.HasIndex(e => new { e.MatchTime, e.IsLive });
+            entity.HasIndex(e => new { e.HomeTeamKey, e.IsLive, e.MatchTime });
+            entity.HasIndex(e => new { e.AwayTeamKey, e.IsLive, e.MatchTime });
             // Finished scores only — empty keys excluded so incomplete scrapes do not collide.
             entity.HasIndex(e => new { e.MatchLocalDate, e.HomeTeamKey, e.AwayTeamKey, e.LeagueKey })
                 .IsUnique()
@@ -133,6 +135,8 @@ public class ApplicationDbContext : DbContext, IDataProtectionKeyContext
             entity.Property(e => e.LeagueKey).HasMaxLength(512);
             entity.HasIndex(e => new { e.MatchLocalDate, e.HomeTeamKey, e.AwayTeamKey, e.LeagueKey });
             entity.HasIndex(e => new { e.MatchTime, e.IsLive });
+            entity.HasIndex(e => new { e.HomeTeamKey, e.IsLive, e.MatchTime });
+            entity.HasIndex(e => new { e.AwayTeamKey, e.IsLive, e.MatchTime });
             entity.HasIndex(e => e.SourceEventId);
         });
 
@@ -143,6 +147,8 @@ public class ApplicationDbContext : DbContext, IDataProtectionKeyContext
             entity.Property(e => e.LeagueKey).HasMaxLength(512);
             entity.HasIndex(e => new { e.MatchLocalDate, e.HomeTeamKey, e.AwayTeamKey, e.LeagueKey });
             entity.HasIndex(e => new { e.MatchTime, e.IsLive });
+            entity.HasIndex(e => new { e.HomeTeamKey, e.IsLive, e.MatchTime });
+            entity.HasIndex(e => new { e.AwayTeamKey, e.IsLive, e.MatchTime });
             entity.HasIndex(e => e.EventId);
         });
 

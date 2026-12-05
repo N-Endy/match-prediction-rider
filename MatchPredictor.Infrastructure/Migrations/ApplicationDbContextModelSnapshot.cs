@@ -91,6 +91,10 @@ namespace MatchPredictor.Infrastructure.Migrations
 
                     b.HasIndex("MatchTime", "IsLive");
 
+                    b.HasIndex("AwayTeamKey", "IsLive", "MatchTime");
+
+                    b.HasIndex("HomeTeamKey", "IsLive", "MatchTime");
+
                     b.HasIndex("MatchLocalDate", "HomeTeamKey", "AwayTeamKey", "LeagueKey");
 
                     b.ToTable("AiScoreMatchScores");
@@ -1456,6 +1460,10 @@ namespace MatchPredictor.Infrastructure.Migrations
 
                     b.HasIndex("MatchTime", "IsLive");
 
+                    b.HasIndex("AwayTeamKey", "IsLive", "MatchTime");
+
+                    b.HasIndex("HomeTeamKey", "IsLive", "MatchTime");
+
                     b.HasIndex("MatchLocalDate", "HomeTeamKey", "AwayTeamKey", "LeagueKey")
                         .IsUnique()
                         .HasDatabaseName("IX_MatchScores_FinishedFixture_Unique")
@@ -2386,6 +2394,10 @@ namespace MatchPredictor.Infrastructure.Migrations
                     b.HasIndex("EventId");
 
                     b.HasIndex("MatchTime", "IsLive");
+
+                    b.HasIndex("AwayTeamKey", "IsLive", "MatchTime");
+
+                    b.HasIndex("HomeTeamKey", "IsLive", "MatchTime");
 
                     b.HasIndex("MatchLocalDate", "HomeTeamKey", "AwayTeamKey", "LeagueKey");
 

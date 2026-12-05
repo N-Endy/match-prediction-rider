@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using MatchPredictor.Domain.Helpers;
 using MatchPredictor.Domain.Interfaces;
 using MatchPredictor.Domain.Models;
 using MatchPredictor.Infrastructure.Persistence;
@@ -79,6 +80,7 @@ public class AiChatFootballInsightService : IAiChatFootballInsightService
             .Select(ResolveCutoffUtc)
             .Max();
         var internalResults = await LoadInternalResultsAsync(
+            missingRequests,
             earliestCutoffUtc.AddDays(-InternalLookbackDays),
             latestCutoffUtc,
             ct);
@@ -214,24 +216,33 @@ public class AiChatFootballInsightService : IAiChatFootballInsightService
     }
 
     private async Task<List<HistoricalFixtureResult>> LoadInternalResultsAsync(
+        IReadOnlyCollection<AiChatFootballInsightRequest> requests,
         DateTime windowStartUtc,
         DateTime windowEndUtc,
         CancellationToken ct)
     {
-        var flashResults = await _dbContext.MatchScores
-            .AsNoTracking()
-            .Where(score => !score.IsLive && score.MatchTime >= windowStartUtc && score.MatchTime < windowEndUtc)
-            .ToListAsync(ct);
-        var aiResults = await _dbContext.AiScoreMatchScores
-            .AsNoTracking()
-            .Where(score => !score.IsLive && score.MatchTime >= windowStartUtc && score.MatchTime < windowEndUtc)
-            .ToListAsync(ct);
-        var sofaResults = await _dbContext.SofaScoreMatchScores
-            .AsNoTracking()
-            .Where(score => !score.IsLive && score.MatchTime >= windowStartUtc && score.MatchTime < windowEndUtc)
-            .ToListAsync(ct);
+        var (teamKeys, fallbackRawTeamNames) = BuildTeamLookupFilters(requests);
+        if (teamKeys.Length == 0 && fallbackRawTeamNames.Length == 0)
+        {
+            return [];
+        }
 
-        var combined = new List<HistoricalFixtureResult>();
+        // InMemory test databases may omit precomputed HomeTeamKey/AwayTeamKey columns;
+        // on relational PostgreSQL keep the WHERE clause on indexed HomeTeamKey/AwayTeamKey
+        // columns unless a requested team name normalizes to an empty key (e.g. "AFC").
+        var includeRawFallback = fallbackRawTeamNames.Length > 0 || !_dbContext.Database.IsRelational();
+        var rawNamesForQuery = includeRawFallback
+            ? CollectAllRawTeamNames(requests)
+            : Array.Empty<string>();
+
+        var flashResults = await QueryMatchScoresAsync(
+            windowStartUtc, windowEndUtc, teamKeys, rawNamesForQuery, includeRawFallback, ct);
+        var aiResults = await QueryAiScoreMatchScoresAsync(
+            windowStartUtc, windowEndUtc, teamKeys, rawNamesForQuery, includeRawFallback, ct);
+        var sofaResults = await QuerySofaScoreMatchScoresAsync(
+            windowStartUtc, windowEndUtc, teamKeys, rawNamesForQuery, includeRawFallback, ct);
+
+        var combined = new List<HistoricalFixtureResult>(flashResults.Count + aiResults.Count + sofaResults.Count);
         combined.AddRange(ConvertResults(flashResults, "MatchScores", 1));
         combined.AddRange(ConvertResults(aiResults, "AiScore", 2));
         combined.AddRange(ConvertResults(sofaResults, "SofaScore", 0));
@@ -239,56 +250,159 @@ public class AiChatFootballInsightService : IAiChatFootballInsightService
         return Deduplicate(combined);
     }
 
-    private static IEnumerable<HistoricalFixtureResult> ConvertResults(
-        IEnumerable<MatchScore> results,
-        string sourceName,
-        int sourcePriority)
+    private Task<List<ProjectedScoreRow>> QueryMatchScoresAsync(
+        DateTime windowStartUtc,
+        DateTime windowEndUtc,
+        string[] teamKeys,
+        string[] rawTeamNames,
+        bool includeRawFallback,
+        CancellationToken ct)
     {
-        foreach (var result in results)
-        {
-            if (!TryParseScore(result.Score, out var homeGoals, out var awayGoals))
-            {
-                continue;
-            }
+        var baseQuery = _dbContext.MatchScores
+            .AsNoTracking()
+            .Where(score => !score.IsLive && score.MatchTime >= windowStartUtc && score.MatchTime < windowEndUtc);
 
-            yield return new HistoricalFixtureResult(
-                sourceName,
-                sourcePriority,
-                result.League,
-                result.HomeTeam,
-                result.AwayTeam,
-                result.MatchTime,
-                homeGoals,
-                awayGoals);
+        baseQuery = includeRawFallback
+            ? baseQuery.Where(score =>
+                teamKeys.Contains(score.HomeTeamKey) ||
+                teamKeys.Contains(score.AwayTeamKey) ||
+                rawTeamNames.Contains(score.HomeTeam) ||
+                rawTeamNames.Contains(score.AwayTeam))
+            : baseQuery.Where(score =>
+                teamKeys.Contains(score.HomeTeamKey) ||
+                teamKeys.Contains(score.AwayTeamKey));
+
+        return baseQuery
+            .Select(score => new ProjectedScoreRow(score.League, score.HomeTeam, score.AwayTeam, score.MatchTime, score.Score))
+            .ToListAsync(ct);
+    }
+
+    private Task<List<ProjectedScoreRow>> QueryAiScoreMatchScoresAsync(
+        DateTime windowStartUtc,
+        DateTime windowEndUtc,
+        string[] teamKeys,
+        string[] rawTeamNames,
+        bool includeRawFallback,
+        CancellationToken ct)
+    {
+        var baseQuery = _dbContext.AiScoreMatchScores
+            .AsNoTracking()
+            .Where(score => !score.IsLive && score.MatchTime >= windowStartUtc && score.MatchTime < windowEndUtc);
+
+        baseQuery = includeRawFallback
+            ? baseQuery.Where(score =>
+                teamKeys.Contains(score.HomeTeamKey) ||
+                teamKeys.Contains(score.AwayTeamKey) ||
+                rawTeamNames.Contains(score.HomeTeam) ||
+                rawTeamNames.Contains(score.AwayTeam))
+            : baseQuery.Where(score =>
+                teamKeys.Contains(score.HomeTeamKey) ||
+                teamKeys.Contains(score.AwayTeamKey));
+
+        return baseQuery
+            .Select(score => new ProjectedScoreRow(score.League, score.HomeTeam, score.AwayTeam, score.MatchTime, score.Score))
+            .ToListAsync(ct);
+    }
+
+    private Task<List<ProjectedScoreRow>> QuerySofaScoreMatchScoresAsync(
+        DateTime windowStartUtc,
+        DateTime windowEndUtc,
+        string[] teamKeys,
+        string[] rawTeamNames,
+        bool includeRawFallback,
+        CancellationToken ct)
+    {
+        var baseQuery = _dbContext.SofaScoreMatchScores
+            .AsNoTracking()
+            .Where(score => !score.IsLive && score.MatchTime >= windowStartUtc && score.MatchTime < windowEndUtc);
+
+        baseQuery = includeRawFallback
+            ? baseQuery.Where(score =>
+                teamKeys.Contains(score.HomeTeamKey) ||
+                teamKeys.Contains(score.AwayTeamKey) ||
+                rawTeamNames.Contains(score.HomeTeam) ||
+                rawTeamNames.Contains(score.AwayTeam))
+            : baseQuery.Where(score =>
+                teamKeys.Contains(score.HomeTeamKey) ||
+                teamKeys.Contains(score.AwayTeamKey));
+
+        return baseQuery
+            .Select(score => new ProjectedScoreRow(score.League, score.HomeTeam, score.AwayTeam, score.MatchTime, score.Score))
+            .ToListAsync(ct);
+    }
+
+    private static (string[] TeamKeys, string[] EmptyKeyTeamNames) BuildTeamLookupFilters(
+        IReadOnlyCollection<AiChatFootballInsightRequest> requests)
+    {
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        var emptyKeyNames = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var request in requests)
+        {
+            AddTeamLookupFilter(request.HomeTeam, request.League, keys, emptyKeyNames);
+            AddTeamLookupFilter(request.AwayTeam, request.League, keys, emptyKeyNames);
+        }
+
+        return (keys.ToArray(), emptyKeyNames.ToArray());
+    }
+
+    private static void AddTeamLookupFilter(
+        string? teamName,
+        string? league,
+        HashSet<string> keys,
+        HashSet<string> emptyKeyNames)
+    {
+        if (string.IsNullOrWhiteSpace(teamName))
+        {
+            return;
+        }
+
+        var trimmed = teamName.Trim();
+        var keyWithLeague = BoundLookupKey(TeamIdentityMatcher.CreateTeamLookupKey(trimmed, league));
+        var keyWithoutLeague = BoundLookupKey(TeamIdentityMatcher.CreateTeamLookupKey(trimmed, null));
+
+        if (!string.IsNullOrEmpty(keyWithLeague))
+        {
+            keys.Add(keyWithLeague);
+        }
+
+        if (!string.IsNullOrEmpty(keyWithoutLeague))
+        {
+            keys.Add(keyWithoutLeague);
+        }
+
+        if (string.IsNullOrEmpty(keyWithLeague) && string.IsNullOrEmpty(keyWithoutLeague))
+        {
+            emptyKeyNames.Add(trimmed);
         }
     }
 
-    private static IEnumerable<HistoricalFixtureResult> ConvertResults(
-        IEnumerable<AiScoreMatchScore> results,
-        string sourceName,
-        int sourcePriority)
+    private static string[] CollectAllRawTeamNames(IReadOnlyCollection<AiChatFootballInsightRequest> requests)
     {
-        foreach (var result in results)
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var request in requests)
         {
-            if (!TryParseScore(result.Score, out var homeGoals, out var awayGoals))
+            if (!string.IsNullOrWhiteSpace(request.HomeTeam))
             {
-                continue;
+                names.Add(request.HomeTeam.Trim());
             }
 
-            yield return new HistoricalFixtureResult(
-                sourceName,
-                sourcePriority,
-                result.League,
-                result.HomeTeam,
-                result.AwayTeam,
-                result.MatchTime,
-                homeGoals,
-                awayGoals);
+            if (!string.IsNullOrWhiteSpace(request.AwayTeam))
+            {
+                names.Add(request.AwayTeam.Trim());
+            }
         }
+
+        return names.ToArray();
+    }
+
+    private static string BoundLookupKey(string value)
+    {
+        return value.Length <= 512 ? value : value[..512];
     }
 
     private static IEnumerable<HistoricalFixtureResult> ConvertResults(
-        IEnumerable<SofaScoreMatchScore> results,
+        IEnumerable<ProjectedScoreRow> results,
         string sourceName,
         int sourcePriority)
     {
@@ -863,6 +977,13 @@ public class AiChatFootballInsightService : IAiChatFootballInsightService
             NormalizeTeamName(request.HomeTeam),
             NormalizeTeamName(request.AwayTeam));
     }
+
+    private sealed record ProjectedScoreRow(
+        string League,
+        string HomeTeam,
+        string AwayTeam,
+        DateTime MatchTime,
+        string Score);
 
     private sealed record HistoricalFixtureResult(
         string SourceName,
