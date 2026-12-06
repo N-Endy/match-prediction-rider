@@ -279,4 +279,31 @@ public class EnsembleWeightTuningServiceTests
             PredictionRunId = Guid.NewGuid()
         };
     }
+
+    [Fact]
+    public async Task GetWeights_AndRebuildProfiles_ExpireStalePreMlProfilesWithZeroMlWeight()
+    {
+        await using var context = CreateContext();
+        context.EnsembleWeightProfiles.Add(new EnsembleWeightProfile
+        {
+            Market = PredictionMarket.Over25Goals,
+            LeagueTier = "Global",
+            BookmakerWeight = 0.9,
+            CalculatorWeight = 0.0,
+            DixonColesWeight = 0.0,
+            MlWeight = 0.0,
+            SampleCount = 924,
+            HoldoutCount = 396,
+            UpdatedAt = DateTime.UtcNow.AddDays(-140)
+        });
+        await context.SaveChangesAsync();
+
+        var service = new EnsembleWeightTuningService(context, NullLogger<EnsembleWeightTuningService>.Instance);
+
+        var resolved = service.GetWeights(PredictionMarket.Over25Goals, EnsembleWeights.ProductionDefault);
+        Assert.Equal(EnsembleWeights.ProductionDefault.Ml, resolved.Ml);
+
+        await service.RebuildProfilesAsync();
+        Assert.Empty(await context.EnsembleWeightProfiles.ToListAsync());
+    }
 }

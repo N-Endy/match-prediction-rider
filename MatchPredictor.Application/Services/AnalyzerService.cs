@@ -50,6 +50,7 @@ public partial class AnalyzerService : IAnalyzerService
     private readonly IPredictionRiskAuditorService? _predictionRiskAuditorService;
     private readonly ITeamResolutionService? _teamResolutionService;
     private readonly IMarketPredictionModelService? _marketPredictionModelService;
+    private readonly Dictionary<(string Date, string Home, string Away, string League), string> _recentFlashDetailPaths = new();
 
     public AnalyzerService(
         IDataAnalyzerService dataAnalyzerService,

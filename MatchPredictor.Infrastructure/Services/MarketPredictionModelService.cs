@@ -556,14 +556,25 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
 
     /// <summary>
     /// Pin LightGBM to a single native OpenMP thread so libgomp does not spawn host-core-count
-    /// threads inside CPU-throttled containers (which causes 30+ min CFS spinlock stalls).
+    /// threads inside CPU-throttled containers (which causes 30+ min CFS spinlock stalls),
+    /// and apply conservative tree regularization for noisy binary football probabilities.
     /// </summary>
     internal static LightGbmBinaryTrainer.Options BuildLightGbmOptions() => new()
     {
         LabelColumnName = nameof(MarketModelInput.Label),
         FeatureColumnName = "Features",
         ExampleWeightColumnName = nameof(MarketModelInput.Weight),
-        NumberOfThreads = 1
+        NumberOfThreads = 1,
+        NumberOfLeaves = 15,
+        MinimumExampleCountPerLeaf = 40,
+        LearningRate = 0.03,
+        NumberOfIterations = 120,
+        Booster = new GradientBooster.Options
+        {
+            L2Regularization = 1.0,
+            SubsampleFraction = 0.8,
+            FeatureFraction = 0.8
+        }
     };
 
     private FixtureFeatureSnapshot? LoadLatestFeatureSnapshot(MatchData match)
@@ -653,6 +664,7 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
                 HomeTeam = forecast.HomeTeam,
                 AwayTeam = forecast.AwayTeam,
                 Market = forecast.Market,
+                PredictedOutcome = forecast.PredictedOutcome,
                 RawProbability = forecast.RawProbability,
                 OutcomeOccurred = forecast.OutcomeOccurred,
                 MatchDateTime = forecast.MatchDateTime,
@@ -710,7 +722,18 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
         ForecastObservation forecast,
         IReadOnlyDictionary<string, List<FixtureFeatureSnapshot>> featureSnapshotsByFixture)
     {
-        var signals = ParseSignals(forecast.FeatureContributionsJson, forecast.RawProbability);
+        // BothTeamsScore observations contain both "BTTS" and "No BTTS" outcomes, while the ML
+        // model always predicts P(BTTS = Yes) and DataAnalyzerService inverts at inference time.
+        var invertBtts = forecast.Market == PredictionMarket.BothTeamsScore &&
+                         IsBttsNoOutcome(forecast.PredictedOutcome);
+        var fallbackProbability = invertBtts
+            ? Math.Clamp(1.0 - forecast.RawProbability, 0.0, 1.0)
+            : forecast.RawProbability;
+        var label = invertBtts
+            ? forecast.OutcomeOccurred != true
+            : forecast.OutcomeOccurred == true;
+
+        var signals = ParseSignals(forecast.FeatureContributionsJson, fallbackProbability);
         FixtureFeatureSnapshot? featureSnapshot = null;
         if (!string.IsNullOrWhiteSpace(forecast.FixtureKey) &&
             featureSnapshotsByFixture.TryGetValue(forecast.FixtureKey, out var candidates))
@@ -731,7 +754,7 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
             signals.Statistical,
             signals.Bookmaker,
             featureSnapshot,
-            forecast.OutcomeOccurred == true,
+            label,
             (float)RecencyWeighting.CalculateWeight(forecast.SettledAt ?? forecast.CreatedAt, RecencyHalfLifeDays));
     }
 
@@ -863,10 +886,29 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
     private static bool TryReadProbability(JsonElement section, string propertyName, out double probability)
     {
         probability = 0;
-        return propertyName.Length > 0 &&
-               section.TryGetProperty(propertyName, out var value) &&
-               value.ValueKind == JsonValueKind.Number &&
-               value.TryGetDouble(out probability);
+        if (propertyName.Length == 0 ||
+            !section.TryGetProperty(propertyName, out var value) ||
+            value.ValueKind != JsonValueKind.Number ||
+            !value.TryGetDouble(out probability))
+        {
+            return false;
+        }
+
+        return !double.IsNaN(probability) &&
+               !double.IsInfinity(probability) &&
+               probability > 0.0001 &&
+               probability < 0.9999;
+    }
+
+    private static bool IsBttsNoOutcome(string? outcome)
+    {
+        if (string.IsNullOrWhiteSpace(outcome))
+        {
+            return false;
+        }
+
+        var normalized = outcome.Trim().ToLowerInvariant();
+        return normalized is "no btts" or "btts no" or "no";
     }
 
     private static string? ReadString(JsonElement root, string propertyName) =>

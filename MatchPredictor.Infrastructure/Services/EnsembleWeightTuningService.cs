@@ -24,11 +24,14 @@ namespace MatchPredictor.Infrastructure.Services;
 public class EnsembleWeightTuningService : IEnsembleWeightTuningService
 {
     private const int EvaluationWindowDays = 90;
+    private const int StaleProfileRetentionDays = 90;
     private const double RecencyHalfLifeDays = 30.0;
     private const int MinimumTrainingSampleCount = 120;
     private const int MinimumHoldoutSampleCount = 40;
     private const int MinimumMlTrainingSampleCount = 120;
     private const double MinimumBrierImprovement = 0.0015;
+    private const double MinValidSignalProbability = 0.0001;
+    private const double MaxValidSignalProbability = 0.9999;
 
     private static readonly double[] WeightGrid = [0.0, 0.3, 0.6, 0.9, 1.2, 1.5, 1.8];
 
@@ -90,12 +93,16 @@ public class EnsembleWeightTuningService : IEnsembleWeightTuningService
             return fallback;
         }
 
+        var effectiveMlWeight = profile.MlWeight <= 0.0 && IsStaleProfile(profile, DateTime.UtcNow)
+            ? fallback.Ml
+            : profile.MlWeight;
+
         return fallback with
         {
             Bookmaker = profile.BookmakerWeight,
             Market = profile.CalculatorWeight,
             DixonColes = profile.DixonColesWeight,
-            Ml = profile.MlWeight
+            Ml = effectiveMlWeight
         };
     }
 
@@ -151,12 +158,16 @@ public class EnsembleWeightTuningService : IEnsembleWeightTuningService
         }
 
         // Keep incumbent profiles for (Market, LeagueTier) keys that did not earn a new promotion
-        // this run but previously had one — deleting them would silently revert to defaults.
+        // this run but previously had one — deleting fresh ones would silently revert to defaults,
+        // while stale profiles (> 90d, e.g. pre-ML July rows) expire so fresh signals can participate.
+        var nowUtc = DateTime.UtcNow;
         var promotedKeys = rebuiltProfiles
             .Select(profile => (profile.Market, LeagueEfficiencyTierClassifier.NormalizeTier(profile.LeagueTier)))
             .ToHashSet();
         var retainedProfiles = Profiles.Values
-            .Where(profile => !promotedKeys.Contains((profile.Market, LeagueEfficiencyTierClassifier.NormalizeTier(profile.LeagueTier))))
+            .Where(profile =>
+                !promotedKeys.Contains((profile.Market, LeagueEfficiencyTierClassifier.NormalizeTier(profile.LeagueTier))) &&
+                !IsStaleProfile(profile, nowUtc))
             .Select(profile => new EnsembleWeightProfile
             {
                 Market = profile.Market,
@@ -361,13 +372,18 @@ public class EnsembleWeightTuningService : IEnsembleWeightTuningService
         string leagueTier,
         EnsembleWeights? fallbackIncumbent)
     {
-        if (Profiles.TryGetValue((market, leagueTier), out var profile))
+        if (Profiles.TryGetValue((market, leagueTier), out var profile) &&
+            !IsStaleProfile(profile, DateTime.UtcNow))
         {
             return ToEnsembleWeights(profile);
         }
 
         return fallbackIncumbent ?? EnsembleWeights.ProductionDefault;
     }
+
+    private static bool IsStaleProfile(EnsembleWeightProfile profile, DateTime nowUtc) =>
+        profile.UpdatedAt != default &&
+        profile.UpdatedAt < nowUtc.AddDays(-StaleProfileRetentionDays);
 
     private static EnsembleWeights ToEnsembleWeights(EnsembleWeightProfile profile)
     {
@@ -404,10 +420,13 @@ public class EnsembleWeightTuningService : IEnsembleWeightTuningService
             }
 
             double? ml = null;
-            if (root.TryGetProperty("mlSignal", out var mlElement) && mlElement.ValueKind == JsonValueKind.Number)
+            if (root.TryGetProperty("mlSignal", out var mlElement) &&
+                mlElement.ValueKind == JsonValueKind.Number &&
+                mlElement.TryGetDouble(out var rawMl) &&
+                IsValidSignalProbability(rawMl))
             {
-                var rawMl = mlElement.GetDouble();
-                ml = invertBtts ? 1.0 - rawMl : rawMl;
+                var resolvedMl = invertBtts ? 1.0 - rawMl : rawMl;
+                ml = IsValidSignalProbability(resolvedMl) ? resolvedMl : null;
             }
 
             return new SignalSample(
@@ -459,14 +478,22 @@ public class EnsembleWeightTuningService : IEnsembleWeightTuningService
 
         if (propertyName.Length == 0 ||
             !signal.TryGetProperty(propertyName, out var value) ||
-            value.ValueKind != JsonValueKind.Number)
+            value.ValueKind != JsonValueKind.Number ||
+            !value.TryGetDouble(out var probability) ||
+            !IsValidSignalProbability(probability))
         {
             return null;
         }
 
-        var probability = value.GetDouble();
-        return complement ? 1.0 - probability : probability;
+        var resolved = complement ? 1.0 - probability : probability;
+        return IsValidSignalProbability(resolved) ? resolved : null;
     }
+
+    private static bool IsValidSignalProbability(double value) =>
+        !double.IsNaN(value) &&
+        !double.IsInfinity(value) &&
+        value > MinValidSignalProbability &&
+        value < MaxValidSignalProbability;
 
     private sealed record SignalSample(
         double? Bookmaker,

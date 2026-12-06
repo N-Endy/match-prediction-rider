@@ -1521,6 +1521,10 @@ namespace MatchPredictor.Infrastructure.Migrations
                     b.Property<bool>("BTTSLabel")
                         .HasColumnType("boolean");
 
+                    b.Property<string>("HalfTimeScore")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
                     b.Property<string>("HomeTeam")
                         .IsRequired()
                         .HasColumnType("text");

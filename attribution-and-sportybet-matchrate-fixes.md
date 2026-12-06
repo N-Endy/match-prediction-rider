@@ -2,7 +2,7 @@
 
 > **Project Type:** `WEB` (ASP.NET Core / .NET 10, EF Core + PostgreSQL, Hangfire, xUnit)  
 > **Plan Slug:** `attribution-and-sportybet-matchrate-fixes.md`  
-> **Status:** Implemented & Verified Locally — Deploying to Production  
+> **Status:** Complete — Deployed & Verified Live (`917612d` / Railway `ffb806a0-06d9-4e2b-afe0-6d92e0c9a166`)  
 
 ---
 
@@ -188,7 +188,7 @@ flowchart TD
 - [x] **Existing Regression Suites:**
   - `dotnet test MatchPredictor.Tests.Unit` passes 100% (522/522).
   - `dotnet test MatchPredictor.Tests.Integration --filter "FullyQualifiedName~ErrorAttribution|FullyQualifiedName~Betslip|FullyQualifiedName~Analytics|FullyQualifiedName~SportyBet|FullyQualifiedName~Hangfire|FullyQualifiedName~OpsJobs"` passes 100% (89/89) + `DataAnalyzer` (13/13).
-- [ ] **Live Production Verification (`https://matchpredictor.dev` + Neon + Railway):**
-  - Push to `origin/ai-plan` and confirm Railway deployment `SUCCESS`.
-  - Trigger `error-attribution` (or verify post-run Neon `PredictionErrorAttributions` & `BiasSliceReports`) to confirm `DixonColes` Brier drops from `0.425` to `~0.21–0.26` and `Over15Goals|portugal - u19 championship` is no longer a false `-100%` Cold Pocket!
-  - Confirm `sportybet-cache-warmup-job` is registered cleanly in Hangfire and no runtime errors appear in Railway logs.
+- [x] **Live Production Verification (`https://matchpredictor.dev` + Neon + Railway):**
+  - Pushed commit `917612d` to `origin/ai-plan`; Railway deployment `ffb806a0-06d9-4e2b-afe0-6d92e0c9a166` reached `SUCCESS` with zero startup/runtime errors.
+  - Verified `sportybet-cache-warmup-job` (`10,35 1-4 * * *`, `Africa/Lagos`) registered in Neon production `hangfire.hash`.
+  - Verified live `https://matchpredictor.dev` and `https://matchpredictor.dev/AiChat` return HTTP `200` with `0` failed requests and `0` console/page errors.

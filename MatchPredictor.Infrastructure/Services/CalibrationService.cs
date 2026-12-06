@@ -349,12 +349,17 @@ public class CalibrationService : ICalibrationService
         var trainingKnots = IsotonicRegression.Fit(training);
         var trainingBucketProfiles = BuildTrainingBucketProfiles(training);
         var betaProfile = betaProfiles.FirstOrDefault(profile => profile.Market == market);
+        // Fit Beta strictly on the 70% training split when evaluating out-of-sample against Isotonic
+        // (betaProfile.Alpha/Beta/Gamma were re-fitted on 100% of forecasts for deployment).
+        var validationBetaParameters = betaProfile is { IsRecommended: true }
+            ? FitBetaCalibration(training)
+            : ((double alpha, double beta, double gamma)?)null;
         var validationWeight = validation.Sum(item => item.Weight);
         var baselineBrier = validationWeight <= 0
             ? 0.0
             : validation.Sum(item => SquaredError(
-                betaProfile is { IsRecommended: true }
-                    ? ApplyBetaCalibration(item.RawProbability, betaProfile.Alpha, betaProfile.Beta, betaProfile.Gamma)
+                validationBetaParameters is { } betaParams
+                    ? ApplyBetaCalibration(item.RawProbability, betaParams.alpha, betaParams.beta, betaParams.gamma)
                     : CalibrateWithBucket(item.RawProbability, trainingBucketProfiles),
                 item.Outcome) * item.Weight) / validationWeight;
         var isotonicBrier = validationWeight <= 0

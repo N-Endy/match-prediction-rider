@@ -17,6 +17,9 @@ public class MatchScore
     public bool BTTSLabel { get; set; }
     public bool IsLive { get; set; }
     public string? RegularTimeScore { get; set; }
+    public string? HalfTimeScore { get; set; }
     [System.ComponentModel.DataAnnotations.Schema.NotMapped]
     public bool IsExtraTime { get; set; }
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public string? DetailPath { get; set; }
 }

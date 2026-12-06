@@ -1021,20 +1021,40 @@ public class DataAnalyzerService : IDataAnalyzerService
                 hasPreShrinkage,
                 hasPreShrinkage ? preShrinkageProb : null);
 
+            var calcProb = GetMarketProbability(marketProbabilities, candidate.Market);
+            var statProb = statisticalSignal is null
+                ? null
+                : SanitizeSignalProbability(GetMarketProbability(statisticalSignal, candidate.Market));
+            var bkProb = bookmakerSignal is null
+                ? null
+                : SanitizeSignalProbability(GetMarketProbability(bookmakerSignal, candidate.Market));
+
             var challengerMl = _marketPredictionModelService?.TryPredictChallenger(
                 match,
                 candidate.Market,
-                GetMarketProbability(marketProbabilities, candidate.Market),
-                statisticalSignal is null ? null : GetMarketProbability(statisticalSignal, candidate.Market),
-                bookmakerSignal is null ? null : GetMarketProbability(bookmakerSignal, candidate.Market));
+                calcProb,
+                statProb,
+                bkProb);
 
             if (challengerMl is double rawChallenger)
             {
+                // Blend challenger ML through the exact same ensemble path as Champion so
+                // ModelShadowEvaluations compares Ensemble+Challenger vs Ensemble+Champion fairly.
+                var blendedChallenger = BlendMarketWithMl(
+                    candidate.Market,
+                    match.League,
+                    bkProb,
+                    calcProb,
+                    statProb,
+                    rawChallenger,
+                    useDefaultMlWeightIfZero: true);
+
                 if (IsBttsNoOutcome(candidate.PredictedOutcome))
                 {
-                    rawChallenger = Math.Clamp(1.0 - rawChallenger, 0.0, 1.0);
+                    blendedChallenger = Math.Clamp(1.0 - blendedChallenger, 0.0, 1.0);
                 }
-                var correctedChallenger = _probabilityCorrectionService.ApplyCorrection(candidate.Market, rawChallenger);
+
+                var correctedChallenger = _probabilityCorrectionService.ApplyCorrection(candidate.Market, blendedChallenger);
                 candidate.ChallengerCalibratedProbability = _calibrationService.Calibrate(candidate.Market, correctedChallenger, match.League?.Trim());
             }
         }
@@ -1188,21 +1208,18 @@ public class DataAnalyzerService : IDataAnalyzerService
     {
         (double Probability, bool HasMl) BlendFor(PredictionMarket market, double? bookmakerValue, double calculatorValue, double? statisticalValue)
         {
-            var weights = ResolveWeights(market, match.League);
-            var mlValue = _marketPredictionModelService?.TryPredict(match, market, calculatorValue, statisticalValue, bookmakerValue);
+            var safeStat = SanitizeSignalProbability(statisticalValue);
+            var safeBk = SanitizeSignalProbability(bookmakerValue);
+            var mlValue = _marketPredictionModelService?.TryPredict(match, market, calculatorValue, safeStat, safeBk);
             var hasMl = mlValue is not null;
-            var marketWeight = weights.Market;
-            if (_settings.RetireProbabilityCalculatorWhenMlPromoted && mlValue is > 0)
-            {
-                // Promoted ML is live for this market — stop leaning on the hand-tuned calculator.
-                marketWeight = 0d;
-            }
-
-            var blended = EnsembleProbabilityBlender.BlendLogit(
-                (bookmakerValue, weights.Bookmaker),
-                (calculatorValue, marketWeight),
-                (statisticalValue, weights.DixonColes),
-                (mlValue, weights.Ml));
+            var blended = BlendMarketWithMl(
+                market,
+                match.League,
+                safeBk,
+                calculatorValue,
+                safeStat,
+                mlValue,
+                useDefaultMlWeightIfZero: false);
 
             return (blended, hasMl);
         }
@@ -1278,6 +1295,34 @@ public class DataAnalyzerService : IDataAnalyzerService
             DoubleChanceX2: dcX2,
             DoubleChance12: dc12,
             Over05HalfTime: Math.Clamp(over05HalfTime, 0.0, 1.0));
+    }
+
+    private double BlendMarketWithMl(
+        PredictionMarket market,
+        string? league,
+        double? bookmakerValue,
+        double calculatorValue,
+        double? statisticalValue,
+        double? mlValue,
+        bool useDefaultMlWeightIfZero)
+    {
+        var weights = ResolveWeights(market, league);
+        var marketWeight = weights.Market;
+        if (_settings.RetireProbabilityCalculatorWhenMlPromoted && mlValue is > 0)
+        {
+            // Promoted/challenger ML is active for this market — stop leaning on the hand-tuned calculator.
+            marketWeight = 0d;
+        }
+
+        var mlWeight = mlValue.HasValue && useDefaultMlWeightIfZero && weights.Ml <= 0
+            ? EnsembleWeights.ProductionDefault.Ml
+            : weights.Ml;
+
+        return EnsembleProbabilityBlender.BlendLogit(
+            (bookmakerValue, weights.Bookmaker),
+            (calculatorValue, marketWeight),
+            (statisticalValue, weights.DixonColes),
+            (mlValue, mlWeight));
     }
 
     private string BuildFeatureContributionSummary(

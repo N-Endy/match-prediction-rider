@@ -456,6 +456,7 @@ public partial class AnalyzerService
                 lookbackDays);
 
             var flashMatchedFixtures = 0;
+            var flashMatchesToApply = new List<(SettlementFixtureGroup Fixture, MatchScore Match)>();
             for (var index = 0; index < eligibleSettlementFixtures.Count; index++)
             {
                 var fixture = eligibleSettlementFixtures[index];
@@ -496,7 +497,7 @@ public partial class AnalyzerService
                     }
                     else
                     {
-                        ApplyFixtureSettlement(fixture, flashMatch.Score, flashMatch.BTTSLabel, flashMatch.IsLive, "FlashScore", null, flashMatch.RegularTimeScore);
+                        flashMatchesToApply.Add((fixture, flashMatch));
                         flashMatchedFixtures++;
                         unmatchedDiagnostics.Remove(fixture);
                     }
@@ -511,6 +512,23 @@ public partial class AnalyzerService
                 }
 
                 LogFixtureMatchingProgress("FlashScore", index + 1, eligibleSettlementFixtures.Count, flashMatchedFixtures);
+            }
+
+            if (flashMatchesToApply.Count > 0)
+            {
+                await EnrichMissingFlashScoreHalfTimeScoresAsync(flashMatchesToApply);
+                foreach (var (fixture, flashMatch) in flashMatchesToApply)
+                {
+                    ApplyFixtureSettlement(
+                        fixture,
+                        flashMatch.Score,
+                        flashMatch.BTTSLabel,
+                        flashMatch.IsLive,
+                        "FlashScore",
+                        null,
+                        flashMatch.RegularTimeScore,
+                        flashMatch.HalfTimeScore);
+                }
             }
         }
 
@@ -1909,6 +1927,10 @@ public partial class AnalyzerService
         {
             ScoreSnapshotKeyFactory.Apply(incomingScore);
             var key = GetStoredScoreSnapshotKey(incomingScore);
+            if (!string.IsNullOrWhiteSpace(incomingScore.DetailPath))
+            {
+                _recentFlashDetailPaths[key] = incomingScore.DetailPath;
+            }
 
             if (existingScoresDict.TryGetValue(key, out var existingRecord))
             {
@@ -1930,6 +1952,11 @@ public partial class AnalyzerService
                 {
                     existingRecord.RegularTimeScore = incomingScore.RegularTimeScore;
                 }
+
+                if (!string.IsNullOrWhiteSpace(incomingScore.HalfTimeScore))
+                {
+                    existingRecord.HalfTimeScore = incomingScore.HalfTimeScore;
+                }
             }
             else
             {
@@ -1940,6 +1967,102 @@ public partial class AnalyzerService
 
         await _dbContext.SaveChangesAsync();
     }
+
+    private const int MaxFlashScoreDetailHtFetchesPerRun = 60;
+    private const int FlashScoreDetailHtFetchConcurrency = 4;
+
+    private async Task EnrichMissingFlashScoreHalfTimeScoresAsync(
+        IReadOnlyList<(SettlementFixtureGroup Fixture, MatchScore Match)> matchedFixtures)
+    {
+        var candidates = new List<(MatchScore Match, string DetailPath)>();
+        var seenMatchIds = new HashSet<int>();
+
+        foreach (var (fixture, match) in matchedFixtures)
+        {
+            if (match.IsLive || !string.IsNullOrWhiteSpace(match.HalfTimeScore))
+            {
+                continue;
+            }
+
+            // Skip 0:0 finished matches — 0:0 FT deterministically implies 0:0 HT with zero HTTP calls.
+            if (TryParseScore(ResolveNinetyMinuteSettlementScore(match.Score, match.RegularTimeScore), out var ftH, out var ftA) &&
+                ftH == 0 && ftA == 0)
+            {
+                match.HalfTimeScore = "0:0";
+                continue;
+            }
+
+            if (!HasUnsettledOver05HalfTime(fixture))
+            {
+                continue;
+            }
+
+            var detailPath = match.DetailPath;
+            if (string.IsNullOrWhiteSpace(detailPath))
+            {
+                var key = GetStoredScoreSnapshotKey(match);
+                _recentFlashDetailPaths.TryGetValue(key, out detailPath);
+            }
+
+            if (string.IsNullOrWhiteSpace(detailPath))
+            {
+                continue;
+            }
+
+            if (match.Id > 0 && !seenMatchIds.Add(match.Id))
+            {
+                continue;
+            }
+
+            candidates.Add((match, detailPath));
+            if (candidates.Count >= MaxFlashScoreDetailHtFetchesPerRun)
+            {
+                break;
+            }
+        }
+
+        if (candidates.Count == 0)
+        {
+            return;
+        }
+
+        using var gate = new SemaphoreSlim(FlashScoreDetailHtFetchConcurrency);
+        var fetchedCount = 0;
+        var tasks = candidates.Select(async item =>
+        {
+            await gate.WaitAsync();
+            try
+            {
+                var htScore = await _webScraperService.FetchFlashScoreHalfTimeScoreAsync(item.DetailPath);
+                if (!string.IsNullOrWhiteSpace(htScore))
+                {
+                    item.Match.HalfTimeScore = htScore;
+                    Interlocked.Increment(ref fetchedCount);
+                }
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }).ToList();
+
+        await Task.WhenAll(tasks);
+        if (fetchedCount > 0)
+        {
+            _logger.LogInformation(
+                "Enriched {Fetched}/{Attempted} finished FlashScore match(es) with half-time scores for Over 0.5 HT settlement.",
+                fetchedCount,
+                candidates.Count);
+        }
+    }
+
+    private static bool HasUnsettledOver05HalfTime(SettlementFixtureGroup fixture) =>
+        fixture.Forecasts.Any(f =>
+            f.Market == PredictionMarket.Over05HalfTime &&
+            (!f.IsSettled || string.IsNullOrWhiteSpace(f.HalfTimeScore))) ||
+        fixture.Predictions.Any(p =>
+            string.Equals(p.PredictionCategory, "Over0.5HT", StringComparison.OrdinalIgnoreCase) &&
+            (string.IsNullOrWhiteSpace(p.ActualOutcome) || string.IsNullOrWhiteSpace(p.HalfTimeScore)));
 
     private async Task SaveAiScoreMatchScores(List<AiScoreMatchScore> scores)
     {

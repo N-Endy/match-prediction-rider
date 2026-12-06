@@ -118,6 +118,7 @@ public class ApplicationDbContext : DbContext, IDataProtectionKeyContext
             entity.Property(e => e.HomeTeamKey).HasMaxLength(512);
             entity.Property(e => e.AwayTeamKey).HasMaxLength(512);
             entity.Property(e => e.LeagueKey).HasMaxLength(512);
+            entity.Property(e => e.HalfTimeScore).HasMaxLength(16);
             entity.HasIndex(e => new { e.MatchLocalDate, e.HomeTeamKey, e.AwayTeamKey, e.LeagueKey });
             entity.HasIndex(e => new { e.MatchTime, e.IsLive });
             entity.HasIndex(e => new { e.HomeTeamKey, e.IsLive, e.MatchTime });

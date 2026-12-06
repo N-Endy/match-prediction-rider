@@ -202,5 +202,29 @@ namespace MatchPredictor.Tests.Integration
 
             Assert.NotNull(scores);
         }
+
+        [Fact]
+        public async Task ScrapeSofaScoreMatchScoresAsync_ReturnsEmptyWithoutTracking_WhenFallbackDisabled()
+        {
+            var config = new ConfigurationBuilder()
+                .AddInMemoryCollection(new[]
+                {
+                    new System.Collections.Generic.KeyValuePair<string, string?>("ScrapingValues:EnableSofaScoreFallback", "false"),
+                    new System.Collections.Generic.KeyValuePair<string, string?>("ScrapingValues:BrowserScrapingEnabled", "true")
+                })
+                .Build();
+            var tracker = new SofaScoreSourceHealthTracker();
+            var scraper = new WebScraperService(
+                config,
+                NullLogger<WebScraperService>.Instance,
+                new AiScoreSourceHealthTracker(),
+                tracker);
+
+            var scores = await scraper.ScrapeSofaScoreMatchScoresAsync(
+                [new SofaScoreFixtureRequest { HomeTeam = "Arsenal", AwayTeam = "Everton" }]);
+
+            Assert.Empty(scores);
+            Assert.Null(tracker.GetSnapshot().LastAttemptUtc);
+        }
     }
 }

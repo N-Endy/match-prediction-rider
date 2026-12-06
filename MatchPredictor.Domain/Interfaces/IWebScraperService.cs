@@ -14,4 +14,10 @@ public interface IWebScraperService
 
     Task<List<AiScoreMatchScore>> ScrapeAiScoreMatchScoresAsync();
     Task<List<SofaScoreMatchScore>> ScrapeSofaScoreMatchScoresAsync(IEnumerable<SofaScoreFixtureRequest> fixtures);
+
+    /// <summary>
+    /// Fetches a FlashScore mobile match detail page and extracts its normalized half-time score (e.g. "1:0").
+    /// </summary>
+    Task<string?> FetchFlashScoreHalfTimeScoreAsync(string detailPath, CancellationToken cancellationToken = default)
+        => Task.FromResult<string?>(null);
 }

@@ -42,6 +42,8 @@ public partial class WebScraperService : IWebScraperService
     private static readonly ConcurrentDictionary<string, SofaScoreDiscoveryCacheEntry> SofaScoreEventUrlCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly object SofaScoreSitemapPoolGate = new();
     private static SofaScoreSitemapPoolCacheEntry? _sofaScoreSitemapPoolCache;
+    private static readonly TimeSpan SofaScoreChallengeCooldown = TimeSpan.FromHours(6);
+    private static long _sofaScoreChallengeCooldownUntilTicks;
     private readonly string _downloadFolder;
     private readonly IConfiguration _configuration;
     private readonly ILogger<WebScraperService> _logger;
@@ -282,6 +284,23 @@ public partial class WebScraperService : IWebScraperService
 
     public async Task<List<SofaScoreMatchScore>> ScrapeSofaScoreMatchScoresAsync(IEnumerable<SofaScoreFixtureRequest> fixtures)
     {
+        if (!ResolveSofaScoreFallbackEnabled(_configuration))
+        {
+            _logger.LogDebug("SofaScore fallback scraping is disabled via ScrapingValues:EnableSofaScoreFallback.");
+            return [];
+        }
+
+        var nowUtc = DateTime.UtcNow;
+        var cooldownUntilTicks = Interlocked.Read(ref _sofaScoreChallengeCooldownUntilTicks);
+        if (cooldownUntilTicks > nowUtc.Ticks)
+        {
+            var remaining = TimeSpan.FromTicks(cooldownUntilTicks - nowUtc.Ticks);
+            _logger.LogDebug(
+                "SofaScore fallback is in challenge-block cooldown for another {Minutes:F0}m; skipping.",
+                remaining.TotalMinutes);
+            return [];
+        }
+
         var requestedFixtures = fixtures
             .Where(fixture => !string.IsNullOrWhiteSpace(fixture.HomeTeam) && !string.IsNullOrWhiteSpace(fixture.AwayTeam))
             .GroupBy(BuildSofaScoreFixtureCacheKey)
@@ -293,7 +312,7 @@ public partial class WebScraperService : IWebScraperService
             return [];
         }
 
-        PruneExpiredSofaScoreEventUrlCache(DateTime.UtcNow);
+        PruneExpiredSofaScoreEventUrlCache(nowUtc);
 
         try
         {
@@ -320,6 +339,16 @@ public partial class WebScraperService : IWebScraperService
                 }
 
                 _logger.LogInformation("{Detail}", browserAttempt.Detail);
+                if (browserAttempt.Detail.Contains("challenge page", StringComparison.OrdinalIgnoreCase))
+                {
+                    var untilUtc = DateTime.UtcNow.Add(SofaScoreChallengeCooldown);
+                    Interlocked.Exchange(ref _sofaScoreChallengeCooldownUntilTicks, untilUtc.Ticks);
+                    _logger.LogWarning(
+                        "SofaScore browser hit a challenge page; entering {Hours}h cooldown until {UntilUtc:O}.",
+                        SofaScoreChallengeCooldown.TotalHours,
+                        untilUtc);
+                    return [];
+                }
             }
             else
             {
@@ -336,6 +365,17 @@ public partial class WebScraperService : IWebScraperService
             _logger.LogWarning(ex, "SofaScore targeted scraping failed.");
             return [];
         }
+    }
+
+    internal static bool ResolveSofaScoreFallbackEnabled(IConfiguration configuration)
+    {
+        var configured = configuration["ScrapingValues:EnableSofaScoreFallback"];
+        if (string.IsNullOrWhiteSpace(configured))
+        {
+            return true;
+        }
+
+        return !bool.TryParse(configured, out var enabled) || enabled;
     }
 
     /// <summary>
@@ -2168,6 +2208,8 @@ public partial class WebScraperService : IWebScraperService
                     string? teams = null;
                     string? score = null;
                     string? regularTimeScore = null;
+                    string? halfTimeScore = null;
+                    string? detailPath = null;
                     var isExtraTime = false;
 
                     for (var j = 1; j <= 4 && i + j < nodes.Count; j++)
@@ -2192,6 +2234,12 @@ public partial class WebScraperService : IWebScraperService
                             if (string.Equals(anchorClass, "sched", StringComparison.OrdinalIgnoreCase))
                             {
                                 continue;
+                            }
+
+                            var href = next.GetAttributeValue("href", "")?.Trim();
+                            if (!string.IsNullOrWhiteSpace(href))
+                            {
+                                detailPath = HtmlEntity.DeEntitize(href);
                             }
 
                             var text = next.InnerText;
@@ -2222,6 +2270,10 @@ public partial class WebScraperService : IWebScraperService
                                 if (isLive)
                                 {
                                     regularTimeScore = null;
+                                    if (IsFlashScoreHalfTimeClock(currentTime))
+                                    {
+                                        halfTimeScore = score;
+                                    }
                                 }
                                 else
                                 {
@@ -2276,7 +2328,9 @@ public partial class WebScraperService : IWebScraperService
                             BTTSLabel = IsBtts(score),
                             IsLive = isLive,
                             RegularTimeScore = regularTimeScore,
-                            IsExtraTime = isExtraTime
+                            HalfTimeScore = halfTimeScore,
+                            IsExtraTime = isExtraTime,
+                            DetailPath = detailPath
                         });
                     }
 
@@ -2286,6 +2340,111 @@ public partial class WebScraperService : IWebScraperService
         }
 
         return matchScores;
+    }
+
+    private static bool IsFlashScoreHalfTimeClock(string? clockText)
+    {
+        if (string.IsNullOrWhiteSpace(clockText))
+        {
+            return false;
+        }
+
+        var normalized = clockText.Trim();
+        return normalized.Equals("HT", StringComparison.OrdinalIgnoreCase) ||
+               normalized.Equals("Half Time", StringComparison.OrdinalIgnoreCase) ||
+               normalized.Equals("Half-Time", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public async Task<string?> FetchFlashScoreHalfTimeScoreAsync(
+        string detailPath,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(detailPath))
+        {
+            return null;
+        }
+
+        var baseUrl = _configuration["ScrapingValues:ScoresWebsite"];
+        if (string.IsNullOrWhiteSpace(baseUrl) ||
+            !Uri.TryCreate(baseUrl, UriKind.Absolute, out var baseUri) ||
+            !Uri.TryCreate(baseUri, detailPath.Trim(), out var targetUri))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var handler = new HttpClientHandler
+            {
+                AutomaticDecompression = System.Net.DecompressionMethods.GZip |
+                                         System.Net.DecompressionMethods.Deflate |
+                                         System.Net.DecompressionMethods.Brotli
+            };
+            using var client = new HttpClient(handler)
+            {
+                Timeout = TimeSpan.FromSeconds(15)
+            };
+            client.DefaultRequestHeaders.Add(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36");
+            client.DefaultRequestHeaders.Add("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
+            client.DefaultRequestHeaders.Add("Accept-Language", "en-US,en;q=0.8");
+
+            using var response = await client.GetAsync(targetUri, cancellationToken);
+            if (!response.IsSuccessStatusCode)
+            {
+                return null;
+            }
+
+            var html = await response.Content.ReadAsStringAsync(cancellationToken);
+            return ParseFlashScoreDetailHalfTimeScore(html);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            _logger.LogDebug(ex, "FlashScore detail HT fetch failed for {DetailPath}.", detailPath);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Extracts the normalized 1st-half score ("H:A") from FlashScore mobile match detail HTML.
+    /// Supports both explicit labels ("1st Half: 1-0", "Half Time 2:1") and the standard
+    /// period-breakdown line rendered beneath the final score (e.g. "(1-0, 1-1)" or "(1-0)").
+    /// </summary>
+    internal static string? ParseFlashScoreDetailHalfTimeScore(string? html)
+    {
+        if (string.IsNullOrWhiteSpace(html))
+        {
+            return null;
+        }
+
+        var doc = new HtmlDocument();
+        doc.LoadHtml(html);
+        var text = HtmlEntity.DeEntitize(doc.DocumentNode.InnerText ?? string.Empty);
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+
+        var labeledMatch = Regex.Match(
+            text,
+            @"(?:1st\s*Half|First\s*Half|Half[\s-]*Time|\bHT\b)\s*[:\-]?\s*(?<home>\d{1,2})\s*[:\-–—]\s*(?<away>\d{1,2})",
+            RegexOptions.IgnoreCase);
+        if (labeledMatch.Success)
+        {
+            return $"{labeledMatch.Groups["home"].Value}:{labeledMatch.Groups["away"].Value}";
+        }
+
+        // FlashScore mobile match detail renders period scores right below the FT score, e.g. "(1-0, 1-1)" or "(0-1, 2-0)"
+        var periodMatch = Regex.Match(
+            text,
+            @"\(\s*(?<home>\d{1,2})\s*[:\-–—]\s*(?<away>\d{1,2})\s*(?:,\s*\d{1,2}\s*[:\-–—]\s*\d{1,2})+\s*\)");
+        if (periodMatch.Success)
+        {
+            return $"{periodMatch.Groups["home"].Value}:{periodMatch.Groups["away"].Value}";
+        }
+
+        return null;
     }
 
     /// <summary>
