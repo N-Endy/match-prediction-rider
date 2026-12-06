@@ -117,6 +117,9 @@ public class AiChatPageScriptTests
         Assert.Contains("buildGroupedActionSection(accumulatedActions)", script);
         Assert.Contains("mp-chat-market-tabs", script);
         Assert.Contains("mp-chat-insight-toggle", script);
+        Assert.Contains("summary.count ?? summary.Count", script);
+        Assert.Contains("summary.bookableCount ?? summary.BookableCount", script);
+        Assert.Contains("summary.markets ?? summary.Markets", script);
         Assert.Contains("showBookAll", script);
         Assert.Contains("autoBook", script);
     }

@@ -779,15 +779,19 @@
 
         const stats = document.createElement('div');
         stats.className = 'mp-chat-working-slip-stats';
+        const countVal = Number(summary.count ?? summary.Count ?? 0);
+        const bookableVal = Number(summary.bookableCount ?? summary.BookableCount ?? 0);
+        const marketsVal = summary.markets ?? summary.Markets;
+        const combinedOddsVal = summary.estimatedCombinedOdds ?? summary.EstimatedCombinedOdds;
         const statParts = [
-            `${Number(summary.count || 0)} leg${Number(summary.count || 0) === 1 ? '' : 's'}`,
-            `${Number(summary.bookableCount || 0)} bookable`
+            `${countVal} leg${countVal === 1 ? '' : 's'}`,
+            `${bookableVal} bookable`
         ];
-        if (Array.isArray(summary.markets) && summary.markets.length > 0) {
-            statParts.push(summary.markets.join(', '));
+        if (Array.isArray(marketsVal) && marketsVal.length > 0) {
+            statParts.push(marketsVal.join(', '));
         }
-        if (Number.isFinite(Number(summary.estimatedCombinedOdds))) {
-            statParts.push(`~${Number(summary.estimatedCombinedOdds).toFixed(2)} combined odds`);
+        if (combinedOddsVal !== null && combinedOddsVal !== undefined && Number.isFinite(Number(combinedOddsVal)) && Number(combinedOddsVal) > 0) {
+            statParts.push(`~${Number(combinedOddsVal).toFixed(2)} combined odds`);
         }
         stats.textContent = statParts.join(' • ');
         shell.appendChild(stats);
@@ -817,13 +821,14 @@
 
             const title = document.createElement('div');
             title.className = 'mp-chat-knowledge-title';
-            title.textContent = card.title || 'Knowledge';
+            title.textContent = card.title || card.Title || 'Knowledge';
             header.appendChild(title);
 
-            if (card.kind) {
+            const cardKind = card.kind || card.Kind;
+            if (cardKind) {
                 const kind = document.createElement('span');
                 kind.className = 'mp-chat-knowledge-kind';
-                kind.textContent = card.kind;
+                kind.textContent = cardKind;
                 header.appendChild(kind);
             }
 
@@ -831,7 +836,7 @@
 
             const body = document.createElement('div');
             body.className = 'mp-chat-knowledge-body';
-            body.innerHTML = formatMessageHtml(card.body || '');
+            body.innerHTML = formatMessageHtml(card.body || card.Body || '');
             article.appendChild(body);
 
             shell.appendChild(article);
