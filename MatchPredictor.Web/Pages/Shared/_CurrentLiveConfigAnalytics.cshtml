@@ -1,4 +1,28 @@
 @model MatchPredictor.Domain.Models.AnalyticsLiveConfigSnapshot
+@{
+    IEnumerable<(string Key, string Value)> ParseOpsPairs(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw) || !raw.Contains('='))
+        {
+            yield break;
+        }
+
+        foreach (var part in raw.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var idx = part.IndexOf('=');
+            if (idx <= 0 || idx >= part.Length - 1)
+            {
+                continue;
+            }
+
+            yield return (part[..idx].Trim(), part[(idx + 1)..].Trim());
+        }
+    }
+
+    var excelPairs = ParseOpsPairs(Model.OpsQuality.ExcelFeedMessage).ToList();
+    var sportyBetPairs = ParseOpsPairs(Model.OpsQuality.BetslipMatchRateMessage).ToList();
+    var settlementPairs = ParseOpsPairs(Model.OpsQuality.SettlementMatchRateMessage).ToList();
+}
 
 <div class="mp-analytics-note">
     This section is about the configuration currently driving the app right now: active thresholds, active calibrators, recent promotions, and ops feed health.
@@ -16,7 +40,19 @@
                     @Model.OpsQuality.ExcelFeedStatus
                 </strong>
             </div>
-            <p class="mp-market-beta-empty">@Model.OpsQuality.ExcelFeedMessage</p>
+            @if (excelPairs.Any())
+            {
+                <div class="mp-ops-kv-list">
+                    @foreach (var pair in excelPairs)
+                    {
+                        <span class="mp-ops-kv-chip">@pair.Key <strong>@pair.Value</strong></span>
+                    }
+                </div>
+            }
+            else
+            {
+                <p class="mp-market-beta-empty">@Model.OpsQuality.ExcelFeedMessage</p>
+            }
         </article>
         <article class="mp-market-card">
             <div class="mp-market-header">
@@ -28,7 +64,19 @@
                     @Model.OpsQuality.BetslipMatchRateStatus
                 </strong>
             </div>
-            <p class="mp-market-beta-empty">@Model.OpsQuality.BetslipMatchRateMessage</p>
+            @if (sportyBetPairs.Any())
+            {
+                <div class="mp-ops-kv-list">
+                    @foreach (var pair in sportyBetPairs)
+                    {
+                        <span class="mp-ops-kv-chip">@pair.Key <strong>@pair.Value</strong></span>
+                    }
+                </div>
+            }
+            else
+            {
+                <p class="mp-market-beta-empty">@Model.OpsQuality.BetslipMatchRateMessage</p>
+            }
         </article>
         <article class="mp-market-card">
             <div class="mp-market-header">
@@ -40,7 +88,19 @@
                     @Model.OpsQuality.SettlementMatchRateStatus
                 </strong>
             </div>
-            <p class="mp-market-beta-empty">@Model.OpsQuality.SettlementMatchRateMessage</p>
+            @if (settlementPairs.Any())
+            {
+                <div class="mp-ops-kv-list">
+                    @foreach (var pair in settlementPairs)
+                    {
+                        <span class="mp-ops-kv-chip">@pair.Key <strong>@pair.Value</strong></span>
+                    }
+                </div>
+            }
+            else
+            {
+                <p class="mp-market-beta-empty">@Model.OpsQuality.SettlementMatchRateMessage</p>
+            }
         </article>
         <article class="mp-market-card">
             <div class="mp-market-header">
@@ -49,7 +109,7 @@
                     <p>latest nightly walk-forward</p>
                 </div>
             </div>
-            <div class="mp-market-metrics">
+            <div class="mp-market-metrics mp-market-metrics-2col">
                 <div class="mp-market-metric-block">
                     <span class="mp-market-metric-label">ROI</span>
                     <strong>@(Model.OpsQuality.LatestStakeableRoiPercent is double roi ? $"{roi:F1}%" : "--")</strong>

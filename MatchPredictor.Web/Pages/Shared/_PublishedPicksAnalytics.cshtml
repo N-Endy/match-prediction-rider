@@ -84,7 +84,7 @@
                 <i class="fa-solid fa-arrows-left-right"></i> Scroll table horizontally
             </div>
             <div class="mp-segment-table mp-segment-flush">
-                <div class="mp-segment-row mp-segment-row-head">
+                <div class="mp-segment-row mp-segment-row-betting mp-segment-row-head">
                     <span>Market</span>
                     <span class="mp-segment-metric">Bets</span>
                     <span class="mp-segment-metric">Win%</span>
@@ -94,7 +94,7 @@
                 </div>
                 @foreach (var market in betting.Markets)
                 {
-                    <div class="mp-segment-row">
+                    <div class="mp-segment-row mp-segment-row-betting">
                         <div class="mp-segment-name">
                             <span class="mp-segment-title">@market.MarketName</span>
                             <span class="mp-segment-subtitle">avg odds @market.AverageOdds.ToString("F2")</span>

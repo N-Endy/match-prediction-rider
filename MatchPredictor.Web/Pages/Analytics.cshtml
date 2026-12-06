@@ -7,7 +7,7 @@
     var defaultTab = Model.DefaultTabId;
 }
 
-<div class="mp-container" data-analytics-default-tab="@defaultTab">
+<div class="mp-container mp-analytics-container" data-analytics-default-tab="@defaultTab">
     <div class="mp-page-header">
         <div>
             <p class="mp-page-kicker">Board quality</p>
@@ -139,13 +139,21 @@
                             <span class="mp-cat-name">Sub-Model Brier Leaderboard</span>
                             <span class="mp-cat-details">Lower Brier = sharper probability</span>
                         </div>
-                        <div class="mp-read-strip">
+                        <div class="mp-diag-metric-grid mp-diag-metric-grid-compact">
                             @foreach (var signal in awareness.SignalLeaderboard)
                             {
                                 var isTop = signal == awareness.SignalLeaderboard.First();
-                                <span class="mp-read-badge @(isTop ? "mp-read-badge-strong" : "mp-read-badge-caution")">
-                                    @signal.SignalName: Brier @signal.AverageBrierLoss.ToString("0.000") · Hit @signal.HitRate.ToString("P1") (@signal.SampleCount)
-                                </span>
+                                var toneClass = isTop ? "mp-diag-tone-strong" : (signal.AverageBrierLoss >= 0.30 ? "mp-diag-tone-avoid" : "mp-diag-tone-caution");
+                                <div class="mp-diag-metric-card @toneClass">
+                                    <div class="mp-diag-metric-top">
+                                        <span class="mp-diag-metric-title">@signal.SignalName</span>
+                                        <span class="mp-diag-metric-sample">n=@signal.SampleCount</span>
+                                    </div>
+                                    <div class="mp-diag-metric-values">
+                                        <span>Brier <strong>@signal.AverageBrierLoss.ToString("0.000")</strong></span>
+                                        <span>Hit <strong>@signal.HitRate.ToString("P1")</strong></span>
+                                    </div>
+                                </div>
                             }
                         </div>
                     </div>
@@ -157,12 +165,19 @@
                                 <span class="mp-cat-name">Failure Taxonomy (Why Misses Happened)</span>
                                 <span class="mp-cat-details">@awareness.TotalMissCount total misses</span>
                             </div>
-                            <div class="mp-read-strip">
+                            <div class="mp-diag-metric-grid mp-diag-metric-grid-compact">
                                 @foreach (var failure in awareness.FailureTaxonomy)
                                 {
-                                    <span class="mp-read-badge mp-read-badge-avoid">
-                                        @failure.FailureTag: @failure.Count (@failure.SharePercent.ToString("0.0")%) · Brier @failure.AverageBrierLoss.ToString("0.000")
-                                    </span>
+                                    <div class="mp-diag-metric-card mp-diag-tone-avoid">
+                                        <div class="mp-diag-metric-top">
+                                            <span class="mp-diag-metric-title">@failure.FailureTag</span>
+                                            <span class="mp-diag-metric-sample">@failure.SharePercent.ToString("0.0")%</span>
+                                        </div>
+                                        <div class="mp-diag-metric-values">
+                                            <span>Misses <strong>@failure.Count</strong></span>
+                                            <span>Brier <strong>@failure.AverageBrierLoss.ToString("0.000")</strong></span>
+                                        </div>
+                                    </div>
                                 }
                             </div>
                         </div>
@@ -175,12 +190,21 @@
                                 <span class="mp-cat-name">Active Cold Pockets &amp; Bias Alerts</span>
                                 <span class="mp-cat-details">n &ge; 15 with ROI &lt; -5% or Bias &lt; -8%</span>
                             </div>
-                            <div class="mp-read-strip">
+                            <div class="mp-diag-metric-grid">
                                 @foreach (var pocket in awareness.ColdPockets.Take(8))
                                 {
-                                    <span class="mp-read-badge mp-read-badge-avoid">
-                                        @pocket.SliceDimension · @pocket.SliceKey: Hit @pocket.HitRate.ToString("P1") vs Exp @pocket.ExpectedProbability.ToString("P1") (Bias @pocket.CalibrationBias.ToString("+0.0%;-0.0%;0.0%")@(pocket.FlatStakeRoiPercent.HasValue ? $", ROI {pocket.FlatStakeRoiPercent.Value:+0.0;-0.0;0.0}%" : ""), n=@pocket.SampleCount)
-                                    </span>
+                                    var parts = pocket.SliceKey.Split('|', 2);
+                                    var sliceTitle = parts.Length == 2 ? $"{parts[0]} · {parts[1]}" : pocket.SliceKey;
+                                    <div class="mp-diag-metric-card mp-diag-tone-avoid">
+                                        <div class="mp-diag-metric-top">
+                                            <span class="mp-diag-metric-title">@sliceTitle</span>
+                                            <span class="mp-diag-metric-sample">n=@pocket.SampleCount</span>
+                                        </div>
+                                        <div class="mp-diag-metric-values">
+                                            <span>Hit <strong>@pocket.HitRate.ToString("P1")</strong> vs Exp <strong>@pocket.ExpectedProbability.ToString("P1")</strong></span>
+                                            <span>Bias <strong>@pocket.CalibrationBias.ToString("+0.0%;-0.0%;0.0%")</strong>@(pocket.FlatStakeRoiPercent.HasValue ? $" · ROI {pocket.FlatStakeRoiPercent.Value:+0.0;-0.0;0.0}%" : "")</span>
+                                        </div>
+                                    </div>
                                 }
                             </div>
                         </div>
@@ -193,17 +217,24 @@
                                 <span class="mp-cat-name">30d Confidence Band Calibration</span>
                                 <span class="mp-cat-details">Realized hit rate vs expected probability by confidence tier</span>
                             </div>
-                            <div class="mp-read-strip">
+                            <div class="mp-diag-metric-grid mp-diag-metric-grid-compact">
                                 @foreach (var band in awareness.ConfidenceBands)
                                 {
-                                    var bandBadge = band.IsColdPocket
-                                        ? "mp-read-badge-avoid"
+                                    var bandTone = band.IsColdPocket
+                                        ? "mp-diag-tone-avoid"
                                         : band.CalibrationBias >= -0.02
-                                            ? "mp-read-badge-strong"
-                                            : "mp-read-badge-caution";
-                                    <span class="mp-read-badge @bandBadge">
-                                        @band.SliceKey: Hit @band.HitRate.ToString("P1") vs Exp @band.ExpectedProbability.ToString("P1") (Bias @band.CalibrationBias.ToString("+0.0%;-0.0%;0.0%"), n=@band.SampleCount)
-                                    </span>
+                                            ? "mp-diag-tone-strong"
+                                            : "mp-diag-tone-caution";
+                                    <div class="mp-diag-metric-card @bandTone">
+                                        <div class="mp-diag-metric-top">
+                                            <span class="mp-diag-metric-title">@band.SliceKey</span>
+                                            <span class="mp-diag-metric-sample">n=@band.SampleCount</span>
+                                        </div>
+                                        <div class="mp-diag-metric-values">
+                                            <span>Hit <strong>@band.HitRate.ToString("P1")</strong> vs Exp <strong>@band.ExpectedProbability.ToString("P1")</strong></span>
+                                            <span>Bias <strong>@band.CalibrationBias.ToString("+0.0%;-0.0%;0.0%")</strong></span>
+                                        </div>
+                                    </div>
                                 }
                             </div>
                         </div>
@@ -216,17 +247,24 @@
                                 <span class="mp-cat-name">Model vs Bookmaker Disagreement Regimes</span>
                                 <span class="mp-cat-details">Calibrated Prob minus De-vigged Bookmaker</span>
                             </div>
-                            <div class="mp-read-strip">
+                            <div class="mp-diag-metric-grid">
                                 @foreach (var bucket in awareness.DisagreementBuckets)
                                 {
-                                    var bucketBadge = bucket.IsColdPocket
-                                        ? "mp-read-badge-avoid"
+                                    var bucketTone = bucket.IsColdPocket
+                                        ? "mp-diag-tone-avoid"
                                         : bucket.CalibrationBias >= -0.02
-                                            ? "mp-read-badge-strong"
-                                            : "mp-read-badge-caution";
-                                    <span class="mp-read-badge @bucketBadge">
-                                        @bucket.SliceKey: Hit @bucket.HitRate.ToString("P1") · Bias @bucket.CalibrationBias.ToString("+0.0%;-0.0%;0.0%")@(bucket.FlatStakeRoiPercent.HasValue ? $" · ROI {bucket.FlatStakeRoiPercent.Value:+0.0;-0.0;0.0}%" : "") (n=@bucket.SampleCount)
-                                    </span>
+                                            ? "mp-diag-tone-strong"
+                                            : "mp-diag-tone-caution";
+                                    <div class="mp-diag-metric-card @bucketTone">
+                                        <div class="mp-diag-metric-top">
+                                            <span class="mp-diag-metric-title">@bucket.SliceKey</span>
+                                            <span class="mp-diag-metric-sample">n=@bucket.SampleCount</span>
+                                        </div>
+                                        <div class="mp-diag-metric-values">
+                                            <span>Hit <strong>@bucket.HitRate.ToString("P1")</strong></span>
+                                            <span>Bias <strong>@bucket.CalibrationBias.ToString("+0.0%;-0.0%;0.0%")</strong>@(bucket.FlatStakeRoiPercent.HasValue ? $" · ROI {bucket.FlatStakeRoiPercent.Value:+0.0;-0.0;0.0}%" : "")</span>
+                                        </div>
+                                    </div>
                                 }
                             </div>
                         </div>
@@ -239,17 +277,27 @@
                                 <span class="mp-cat-name">Risk Auditor Post-Settlement Scorecard</span>
                                 <span class="mp-cat-details">Verifies whether risk flags predict losses</span>
                             </div>
-                            <div class="mp-read-strip">
+                            <div class="mp-diag-metric-grid mp-diag-metric-grid-compact">
                                 @foreach (var risk in awareness.RiskAuditorLevels)
                                 {
-                                    var riskBadge = risk.SliceKey.Contains("Blocked", StringComparison.OrdinalIgnoreCase) || risk.SliceKey.Contains("High", StringComparison.OrdinalIgnoreCase)
-                                        ? "mp-read-badge-avoid"
+                                    var riskTone = risk.SliceKey.Contains("Blocked", StringComparison.OrdinalIgnoreCase) || risk.SliceKey.Contains("High", StringComparison.OrdinalIgnoreCase)
+                                        ? "mp-diag-tone-avoid"
                                         : risk.SliceKey.Contains("Low", StringComparison.OrdinalIgnoreCase)
-                                            ? "mp-read-badge-strong"
-                                            : "mp-read-badge-caution";
-                                    <span class="mp-read-badge @riskBadge">
-                                        @risk.SliceKey: Hit @risk.HitRate.ToString("P1") · Brier @risk.BrierScore.ToString("0.000")@(risk.FlatStakeRoiPercent.HasValue ? $" · ROI {risk.FlatStakeRoiPercent.Value:+0.0;-0.0;0.0}%" : "") (n=@risk.SampleCount)
-                                    </span>
+                                            ? "mp-diag-tone-strong"
+                                            : "mp-diag-tone-caution";
+                                    <div class="mp-diag-metric-card @riskTone">
+                                        <div class="mp-diag-metric-top">
+                                            <span class="mp-diag-metric-title">@risk.SliceKey</span>
+                                            <span class="mp-diag-metric-sample">n=@risk.SampleCount</span>
+                                        </div>
+                                        <div class="mp-diag-metric-values">
+                                            <span>Hit <strong>@risk.HitRate.ToString("P1")</strong> · Brier <strong>@risk.BrierScore.ToString("0.000")</strong></span>
+                                            @if (risk.FlatStakeRoiPercent.HasValue)
+                                            {
+                                                <span>ROI <strong>@risk.FlatStakeRoiPercent.Value.ToString("+0.0;-0.0;0.0")%</strong></span>
+                                            }
+                                        </div>
+                                    </div>
                                 }
                             </div>
                         </div>
@@ -298,15 +346,21 @@
                 </div>
                 @if (Model.ShrinkageProfiles.Any())
                 {
-                    <div class="mp-read-strip">
+                    <div class="mp-diag-metric-grid mp-diag-metric-grid-compact">
                         @foreach (var sp in Model.ShrinkageProfiles)
                         {
                             var tierTag = !string.IsNullOrWhiteSpace(sp.LeagueTier) && !string.Equals(sp.LeagueTier, "Global", StringComparison.OrdinalIgnoreCase)
                                 ? $" [{sp.LeagueTier}]"
                                 : string.Empty;
-                            <span class="mp-read-badge @(sp.IsPromoted ? "mp-read-badge-strong" : "mp-read-badge-caution")">
-                                @sp.Market.ToDisplayName()@tierTag: @(sp.IsPromoted ? $"Active α={sp.ShrinkageAlpha:P0}" : "Inactive") (Base @sp.BaselineHoldoutBrier.ToString("0.000") → @sp.CandidateHoldoutBrier.ToString("0.000"))
-                            </span>
+                            <div class="mp-diag-metric-card @(sp.IsPromoted ? "mp-diag-tone-strong" : "mp-diag-tone-caution")">
+                                <div class="mp-diag-metric-top">
+                                    <span class="mp-diag-metric-title">@sp.Market.ToDisplayName()@tierTag</span>
+                                    <span class="mp-diag-metric-sample">@(sp.IsPromoted ? $"α={sp.ShrinkageAlpha:P0}" : "Inactive")</span>
+                                </div>
+                                <div class="mp-diag-metric-values">
+                                    <span>Holdout Brier <strong>@sp.BaselineHoldoutBrier.ToString("0.000")</strong> &rarr; <strong>@sp.CandidateHoldoutBrier.ToString("0.000")</strong></span>
+                                </div>
+                            </div>
                         }
                     </div>
                 }
@@ -324,18 +378,31 @@
                         <span class="mp-cat-name">Operations Tipster 30d P&amp;L (@tip.TotalWonTickets/@tip.TotalSettledTickets won)</span>
                         <span class="mp-cat-details">Net @tip.TotalRealizedUnitsPnl.ToString("+0.00;-0.00;0.00")u · ROI @tip.OverallRoiPercent.ToString("+0.0;-0.0;0.0")%</span>
                     </div>
-                    <div class="mp-read-strip">
+                    <div class="mp-diag-metric-grid mp-diag-metric-grid-compact">
                         @foreach (var pillar in tip.PillarBreakdown)
                         {
-                            <span class="mp-read-badge @(pillar.RealizedUnitsPnl >= 0 ? "mp-read-badge-strong" : "mp-read-badge-avoid")">
-                                @pillar.PillarKind: @pillar.WonTickets/@pillar.SettledTickets · @pillar.RealizedUnitsPnl.ToString("+0.00;-0.00;0.00")u (@pillar.RoiPercent.ToString("+0.0;-0.0;0.0")%)
-                            </span>
+                            <div class="mp-diag-metric-card @(pillar.RealizedUnitsPnl >= 0 ? "mp-diag-tone-strong" : "mp-diag-tone-avoid")">
+                                <div class="mp-diag-metric-top">
+                                    <span class="mp-diag-metric-title">@pillar.PillarKind</span>
+                                    <span class="mp-diag-metric-sample">@pillar.WonTickets/@pillar.SettledTickets won</span>
+                                </div>
+                                <div class="mp-diag-metric-values">
+                                    <span>Net <strong>@pillar.RealizedUnitsPnl.ToString("+0.00;-0.00;0.00")u</strong></span>
+                                    <span>ROI <strong>@pillar.RoiPercent.ToString("+0.0;-0.0;0.0")%</strong></span>
+                                </div>
+                            </div>
                         }
                         @foreach (var engine in tip.EngineBreakdown)
                         {
-                            <span class="mp-read-badge @(engine.RealizedUnitsPnl >= 0 ? "mp-read-badge-strong" : "mp-read-badge-caution")">
-                                @engine.EngineMode: @engine.WonTickets/@engine.SettledTickets · @engine.RoiPercent.ToString("+0.0;-0.0;0.0")%
-                            </span>
+                            <div class="mp-diag-metric-card @(engine.RealizedUnitsPnl >= 0 ? "mp-diag-tone-strong" : "mp-diag-tone-caution")">
+                                <div class="mp-diag-metric-top">
+                                    <span class="mp-diag-metric-title">@engine.EngineMode</span>
+                                    <span class="mp-diag-metric-sample">@engine.WonTickets/@engine.SettledTickets won</span>
+                                </div>
+                                <div class="mp-diag-metric-values">
+                                    <span>ROI <strong>@engine.RoiPercent.ToString("+0.0;-0.0;0.0")%</strong></span>
+                                </div>
+                            </div>
                         }
                     </div>
                 }
@@ -667,6 +734,10 @@
 
 @section Head {
 <style>
+    .mp-analytics-container {
+        overflow-x: clip;
+    }
+
     .mp-analytics-mode-tabs,
     .mp-analytics-tabs {
         display: flex;
@@ -725,11 +796,14 @@
     }
 
     .mp-note-with-read {
-        display: flex;
-        justify-content: space-between;
-        align-items: flex-start;
-        gap: 1rem;
-        flex-wrap: wrap;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: start;
+        gap: 1rem 1.25rem;
+    }
+
+    .mp-note-with-read > div:first-child {
+        min-width: 0;
     }
 
     .mp-note-read {
@@ -815,14 +889,17 @@
         display: flex;
         flex-wrap: wrap;
         align-items: center;
-        gap: 0.65rem;
-        margin-top: -0.15rem;
+        gap: 0.5rem;
+        margin-top: 0.15rem;
+        min-width: 0;
+        max-width: 100%;
     }
 
     .mp-read-detail {
         color: var(--text-muted);
         font-size: 0.82rem;
-        line-height: 1.5;
+        line-height: 1.55;
+        overflow-wrap: anywhere;
     }
 
     .mp-read-badge {
@@ -831,11 +908,98 @@
         justify-content: center;
         padding: 0.32rem 0.7rem;
         border-radius: 999px;
-        font-size: 0.75rem;
+        font-size: 0.74rem;
         font-weight: 700;
-        letter-spacing: 0.04em;
+        letter-spacing: 0.03em;
         text-transform: uppercase;
+        white-space: normal;
+        text-align: center;
+        line-height: 1.3;
+        max-width: 100%;
+        overflow-wrap: anywhere;
+    }
+
+    .mp-diag-metric-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr));
+        gap: 0.65rem;
+        margin-top: 0.35rem;
+        min-width: 0;
+    }
+
+    .mp-diag-metric-grid-compact {
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 215px), 1fr));
+    }
+
+    .mp-diag-metric-card {
+        display: flex;
+        flex-direction: column;
+        gap: 0.35rem;
+        padding: 0.7rem 0.85rem;
+        border-radius: var(--radius-md);
+        background: rgba(15, 23, 42, 0.55);
+        border: 1px solid rgba(148, 163, 184, 0.14);
+        border-left-width: 3px;
+        min-width: 0;
+        overflow: hidden;
+    }
+
+    .mp-diag-tone-strong {
+        border-left-color: #10b981;
+        background: rgba(16, 185, 129, 0.06);
+    }
+
+    .mp-diag-tone-caution {
+        border-left-color: #f59e0b;
+        background: rgba(245, 158, 11, 0.06);
+    }
+
+    .mp-diag-tone-avoid {
+        border-left-color: #f43f5e;
+        background: rgba(244, 63, 94, 0.06);
+    }
+
+    .mp-diag-metric-top {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 0.5rem;
+        min-width: 0;
+    }
+
+    .mp-diag-metric-title {
+        font-size: 0.82rem;
+        font-weight: 700;
+        color: var(--text-primary);
+        line-height: 1.35;
+        overflow-wrap: anywhere;
+        min-width: 0;
+    }
+
+    .mp-diag-metric-sample {
+        font-size: 0.72rem;
+        font-weight: 600;
+        color: var(--text-muted);
         white-space: nowrap;
+        flex-shrink: 0;
+        font-variant-numeric: tabular-nums;
+    }
+
+    .mp-diag-metric-values {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 0.25rem 0.75rem;
+        font-size: 0.78rem;
+        color: var(--text-secondary);
+        line-height: 1.4;
+        font-variant-numeric: tabular-nums;
+        overflow-wrap: anywhere;
+    }
+
+    .mp-diag-metric-values strong {
+        color: var(--text-primary);
+        font-weight: 700;
     }
 
     .mp-read-badge-strong {
@@ -926,11 +1090,20 @@
         background: var(--bg-card);
         border: 1px solid var(--border-color);
         border-radius: var(--radius-lg);
-        padding: 1.5rem;
+        padding: 1.4rem;
+        min-width: 0;
+        max-width: 100%;
+        overflow: hidden;
     }
 
     .mp-category-row {
-        margin-bottom: 1.5rem;
+        margin-bottom: 1.35rem;
+        min-width: 0;
+    }
+
+    .mp-category-row + .mp-category-row {
+        padding-top: 1rem;
+        border-top: 1px solid rgba(148, 163, 184, 0.1);
     }
 
     .mp-category-row:last-child {
@@ -940,27 +1113,35 @@
     .mp-cat-header {
         display: grid;
         grid-template-columns: minmax(0, 1fr) auto;
-        align-items: baseline;
-        gap: 1rem;
-        margin-bottom: 0.5rem;
+        align-items: center;
+        gap: 0.75rem 1rem;
+        margin-bottom: 0.55rem;
         font-size: 0.9rem;
+        min-width: 0;
+    }
+
+    .mp-cat-header .mp-analytics-panel-title {
+        margin-bottom: 0;
     }
 
     .mp-cat-name {
         font-weight: 600;
         color: white;
+        min-width: 0;
+        overflow-wrap: anywhere;
     }
 
     .mp-cat-details {
         color: var(--text-muted);
         display: inline-flex;
-        align-items: baseline;
+        align-items: center;
         justify-content: flex-end;
         gap: 0.5rem;
         text-align: right;
-        white-space: nowrap;
+        flex-wrap: wrap;
         font-variant-numeric: tabular-nums;
         font-feature-settings: "tnum" 1;
+        min-width: 0;
     }
 
     .mp-cat-metric {
@@ -1131,17 +1312,29 @@
         overflow: hidden;
     }
 
+    .mp-ops-quality {
+        margin-bottom: 1.5rem;
+    }
+
     .mp-market-header {
         display: flex;
         justify-content: space-between;
-        gap: 1rem;
+        gap: 0.75rem 1rem;
         align-items: flex-start;
+        flex-wrap: wrap;
+        min-width: 0;
+    }
+
+    .mp-market-header > div {
+        min-width: 0;
+        flex: 1 1 160px;
     }
 
     .mp-market-header h4 {
         margin: 0;
         color: white;
         font-size: 1rem;
+        overflow-wrap: anywhere;
     }
 
     .mp-market-header p {
@@ -1195,6 +1388,14 @@
         display: grid;
         grid-template-columns: repeat(3, minmax(0, 1fr));
         gap: 0.65rem;
+    }
+
+    .mp-market-metrics-2col {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .mp-market-metrics-auto {
+        grid-template-columns: repeat(auto-fit, minmax(105px, 1fr));
     }
 
     .mp-market-metric-block {
@@ -1251,6 +1452,35 @@
         color: var(--text-muted);
         font-size: 0.82rem;
         line-height: 1.55;
+        overflow-wrap: anywhere;
+        word-break: break-word;
+    }
+
+    .mp-ops-kv-list {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.4rem;
+        margin-top: 0.25rem;
+    }
+
+    .mp-ops-kv-chip {
+        display: inline-flex;
+        align-items: baseline;
+        gap: 0.3rem;
+        padding: 0.24rem 0.55rem;
+        border-radius: var(--radius-sm);
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid rgba(148, 163, 184, 0.14);
+        font-size: 0.74rem;
+        color: var(--text-muted);
+        max-width: 100%;
+        overflow-wrap: anywhere;
+        font-variant-numeric: tabular-nums;
+    }
+
+    .mp-ops-kv-chip strong {
+        color: var(--text-primary);
+        font-weight: 600;
     }
 
     .mp-era-grid {
@@ -1319,6 +1549,10 @@
         border-radius: var(--radius-md);
         background: rgba(255, 255, 255, 0.03);
         border: 1px solid rgba(255, 255, 255, 0.05);
+    }
+
+    .mp-segment-row-betting {
+        grid-template-columns: minmax(160px, 1.8fr) repeat(5, minmax(72px, 0.85fr));
     }
 
     .mp-segment-row > *:first-child {
@@ -1636,7 +1870,53 @@
         gap: 0.4rem;
     }
 
+    @@media (max-width: 900px) {
+        .mp-note-with-read {
+            grid-template-columns: 1fr;
+        }
+
+        .mp-note-read {
+            align-items: flex-start;
+        }
+
+        .mp-note-caption {
+            max-width: none;
+            text-align: left;
+        }
+
+        .mp-cat-header {
+            grid-template-columns: 1fr;
+            align-items: stretch;
+            gap: 0.45rem;
+        }
+
+        .mp-cat-details {
+            width: 100%;
+            justify-content: flex-start;
+            text-align: left;
+        }
+    }
+
     @@media (max-width: 720px) {
+        .mp-category-stats,
+        .mp-guide-shell,
+        .mp-glossary-shell {
+            padding: 1.05rem;
+        }
+
+        .mp-market-card {
+            padding: 1rem;
+        }
+
+        .mp-switch-header {
+            flex-wrap: wrap;
+        }
+
+        .mp-switch-summary,
+        .mp-switch-detail {
+            overflow-wrap: anywhere;
+        }
+
         .mp-table-scroll-hint {
             display: inline-flex;
         }
