@@ -198,4 +198,152 @@ public class MarketPredictionModelServiceTests
         Assert.Equal("Features", options.FeatureColumnName);
         Assert.Equal(nameof(MarketPredictionModelService.MarketModelInput.Weight), options.ExampleWeightColumnName);
     }
+
+    [Fact]
+    public void MapFeatures_ComputesZeroCostInteractionCurveAndLeagueTierFeatures_WithTrainServeParity()
+    {
+        var kickoff = new DateTime(2026, 12, 6, 15, 0, 0, DateTimeKind.Utc);
+        var match = new MatchData
+        {
+            FixtureKey = "fx-parity",
+            League = "England - Premier League",
+            HomeWin = 0.55,
+            Draw = 0.25,
+            AwayWin = 0.20,
+            OverTwoGoals = 0.58,
+            UnderTwoGoals = 0.42,
+            BttsYes = 0.62,
+            BttsNo = 0.38,
+            OverOnePointFive = 0.81,
+            OverThreeGoals = 0.34,
+            AhZeroHome = 0.72,
+            AhMinusHalfHome = 0.55,
+            AhMinusOneHome = 0.38
+        };
+
+        var snapshot = new FixtureFeatureSnapshot
+        {
+            FixtureKey = "fx-parity",
+            CapturedAtUtc = kickoff.AddHours(-2),
+            HomeRestDays = 6,
+            AwayRestDays = 4,
+            HomeFormPointsPerMatch = 2.2,
+            AwayFormPointsPerMatch = 1.2,
+            HomeFormGoalsForPerMatch = 2.0,
+            HomeFormGoalsAgainstPerMatch = 0.8,
+            AwayFormGoalsForPerMatch = 1.4,
+            AwayFormGoalsAgainstPerMatch = 1.6
+        };
+
+        var inferenceContext = MarketPredictionModelService.ExtractMarketContext(match);
+        var inferenceRow = MarketPredictionModelService.MapFeatures(
+            calculatorProbability: 0.60,
+            statisticalProbability: 0.54,
+            bookmakerProbability: 0.52,
+            featureSnapshot: snapshot,
+            label: true,
+            weight: 1f,
+            marketContext: inferenceContext);
+
+        var forecast = new ForecastObservation
+        {
+            FixtureKey = "fx-parity",
+            League = "England - Premier League",
+            Market = PredictionMarket.BothTeamsScore,
+            PredictedOutcome = "BTTS",
+            RawProbability = 0.60,
+            OutcomeOccurred = true,
+            CreatedAt = kickoff.AddHours(-1),
+            MatchDateTime = kickoff,
+            SettledAt = kickoff.AddHours(2),
+            FeatureContributionsJson = JsonSerializer.Serialize(new
+            {
+                market = "BothTeamsScore",
+                calculatorSignal = new { btts = 0.60 },
+                statisticalSignal = new { btts = 0.54 },
+                bookmakerSignal = new { btts = 0.52 }
+            })
+        };
+
+        var trainingRow = MarketPredictionModelService.BuildTrainingRow(
+            forecast,
+            MarketPredictionModelService.IndexFeatureSnapshots([snapshot]),
+            new Dictionary<string, MarketPredictionModelService.MatchMarketContext>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["fx-parity"] = inferenceContext
+            })!;
+
+        // Disagreement features
+        Assert.Equal(-0.08f, inferenceRow.BookmakerMinusCalculator, 4);
+        Assert.Equal(-0.06f, inferenceRow.StatisticalMinusCalculator, 4);
+        Assert.Equal(0.08f, inferenceRow.SignalSpread, 4);
+
+        // Cross-market & AH/O-U curve features
+        Assert.Equal(0.35f, inferenceRow.CrossMarketMatchDominance, 4);
+        Assert.Equal(0.25f, inferenceRow.CrossMarketDrawProb, 4);
+        Assert.Equal(0.58f, inferenceRow.CrossMarketOver25Prob, 4);
+        Assert.Equal(0.62f, inferenceRow.CrossMarketBttsProb, 4);
+        Assert.Equal(0.81f, inferenceRow.Over15CurveProb, 4);
+        Assert.Equal(0.34f, inferenceRow.Over35CurveProb, 4);
+        Assert.Equal(0.72f, inferenceRow.AhHomeWinLineProb, 4);
+        Assert.Equal(0.38f, inferenceRow.AhHomeBlowoutProb, 4);
+
+        // Team attack/defense & league tier
+        // homeExp = 0.5*(2.0+1.6) = 1.8, awayExp = 0.5*(1.4+0.8) = 1.1
+        Assert.Equal(1.0f, inferenceRow.FormPointsDifferential, 4);
+        Assert.Equal(2.9f, inferenceRow.ExpectedTotalGoalsProxy, 4);
+        Assert.Equal(0.7f, inferenceRow.GoalSupremacyProxy, 4);
+        Assert.Equal(1.1f, inferenceRow.MinTeamScoringProxy, 4);
+        Assert.Equal(2f, inferenceRow.LeagueEfficiencyTierCode);
+
+        // Exact train/serve parity
+        Assert.Equal(inferenceRow.BookmakerMinusCalculator, trainingRow.BookmakerMinusCalculator, 5);
+        Assert.Equal(inferenceRow.SignalSpread, trainingRow.SignalSpread, 5);
+        Assert.Equal(inferenceRow.CrossMarketMatchDominance, trainingRow.CrossMarketMatchDominance, 5);
+        Assert.Equal(inferenceRow.Over35CurveProb, trainingRow.Over35CurveProb, 5);
+        Assert.Equal(inferenceRow.AhHomeWinLineProb, trainingRow.AhHomeWinLineProb, 5);
+        Assert.Equal(inferenceRow.AhHomeBlowoutProb, trainingRow.AhHomeBlowoutProb, 5);
+        Assert.Equal(inferenceRow.ExpectedTotalGoalsProxy, trainingRow.ExpectedTotalGoalsProxy, 5);
+        Assert.Equal(inferenceRow.MinTeamScoringProxy, trainingRow.MinTeamScoringProxy, 5);
+        Assert.Equal(inferenceRow.LeagueEfficiencyTierCode, trainingRow.LeagueEfficiencyTierCode);
+    }
+
+    [Fact]
+    public void BuildTrainingRow_FallsBackToSourceSignals_WhenMatchDataHasBeenPruned()
+    {
+        var kickoff = new DateTime(2026, 7, 1, 15, 0, 0, DateTimeKind.Utc);
+        var forecast = new ForecastObservation
+        {
+            FixtureKey = "fx-pruned",
+            League = "Maldives - Premier League",
+            Market = PredictionMarket.Over25Goals,
+            PredictedOutcome = "Over 2.5",
+            RawProbability = 0.55,
+            OutcomeOccurred = true,
+            CreatedAt = kickoff.AddHours(-1),
+            MatchDateTime = kickoff,
+            SettledAt = kickoff.AddHours(2),
+            FeatureContributionsJson = JsonSerializer.Serialize(new
+            {
+                market = "Over25Goals",
+                sourceSignals = new { homeWin = 0.60, draw = 0.22, awayWin = 0.18, over25 = 0.56, bttsYes = 0.51 },
+                calculatorSignal = new { over25 = 0.55 },
+                bookmakerSignal = new { over25 = 0.53 }
+            })
+        };
+
+        var row = MarketPredictionModelService.BuildTrainingRow(
+            forecast,
+            new Dictionary<string, List<FixtureFeatureSnapshot>>(),
+            matchContextsByFixture: new Dictionary<string, MarketPredictionModelService.MatchMarketContext>())!;
+
+        Assert.Equal(0.42f, row.CrossMarketMatchDominance, 4);
+        Assert.Equal(0.22f, row.CrossMarketDrawProb, 4);
+        Assert.Equal(0.56f, row.CrossMarketOver25Prob, 4);
+        Assert.Equal(0.51f, row.CrossMarketBttsProb, 4);
+        Assert.True(float.IsNaN(row.Over15CurveProb));
+        Assert.True(float.IsNaN(row.AhHomeWinLineProb));
+        Assert.Equal(1f, row.LeagueEfficiencyTierCode); // Secondary tier
+        Assert.Equal(0f, MarketPredictionModelService.EncodeLeagueTier(null)); // Global/unknown tier
+    }
 }

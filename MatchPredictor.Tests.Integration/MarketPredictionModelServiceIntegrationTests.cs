@@ -4,34 +4,15 @@ using MatchPredictor.Infrastructure.Persistence;
 using MatchPredictor.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.ML;
 using Xunit;
 
 namespace MatchPredictor.Tests.Integration;
 
 public class MarketPredictionModelServiceIntegrationTests
 {
-    private static readonly string ExpectedBaseFeatureSchemaJson = JsonSerializer.Serialize(new[]
-    {
-        nameof(MarketPredictionModelService.MarketModelInput.CalculatorProbability),
-        nameof(MarketPredictionModelService.MarketModelInput.StatisticalProbability),
-        nameof(MarketPredictionModelService.MarketModelInput.BookmakerProbability),
-        nameof(MarketPredictionModelService.MarketModelInput.HomeRestDays),
-        nameof(MarketPredictionModelService.MarketModelInput.AwayRestDays),
-        nameof(MarketPredictionModelService.MarketModelInput.RestDayDifferential),
-        nameof(MarketPredictionModelService.MarketModelInput.HomeFormPoints),
-        nameof(MarketPredictionModelService.MarketModelInput.AwayFormPoints),
-        nameof(MarketPredictionModelService.MarketModelInput.HomeGoalsForPerMatch),
-        nameof(MarketPredictionModelService.MarketModelInput.AwayGoalsForPerMatch),
-        nameof(MarketPredictionModelService.MarketModelInput.HomeGoalsAgainstPerMatch),
-        nameof(MarketPredictionModelService.MarketModelInput.AwayGoalsAgainstPerMatch),
-        nameof(MarketPredictionModelService.MarketModelInput.HeadToHeadHomeWins),
-        nameof(MarketPredictionModelService.MarketModelInput.HeadToHeadDraws),
-        nameof(MarketPredictionModelService.MarketModelInput.HeadToHeadAwayWins),
-        nameof(MarketPredictionModelService.MarketModelInput.HasSnapshot),
-        nameof(MarketPredictionModelService.MarketModelInput.HasStatistical),
-        nameof(MarketPredictionModelService.MarketModelInput.HasBookmaker),
-        nameof(MarketPredictionModelService.MarketModelInput.HasRestDays)
-    });
+    private static readonly string ExpectedBaseFeatureSchemaJson =
+        JsonSerializer.Serialize(MarketPredictionModelService.BaseFeatureColumns);
 
     private static ApplicationDbContext CreateContext()
     {
@@ -199,5 +180,126 @@ public class MarketPredictionModelServiceIntegrationTests
         Assert.Equal(140, champion.ShadowSampleCount);
         Assert.Equal(0.008, champion.PromotionPValue);
         Assert.Equal(promotedAt, champion.UpdatedAtUtc);
+    }
+
+    [Fact]
+    public async Task BuildMarketTrainingRowsAsync_JoinsMatchDataCurvesAndConcatenates35MlNetFeaturesCleanly()
+    {
+        await using var context = CreateContext();
+        var now = DateTime.UtcNow;
+
+        for (var i = 0; i < 10; i++)
+        {
+            var kickoff = now.AddDays(-10).AddHours(i * 4);
+            var fixtureKey = $"o25-rich-{i}";
+            var occurred = i % 2 == 0;
+
+            // Add duplicate MatchData rows to verify latest-Id deduplication
+            context.MatchDatas.Add(new MatchData
+            {
+                FixtureKey = fixtureKey,
+                MatchLocalDate = DateOnly.FromDateTime(kickoff),
+                League = "England - Premier League",
+                HomeTeam = $"Home{i}",
+                AwayTeam = $"Away{i}",
+                OverOnePointFive = 0.50,
+                OverThreeGoals = 0.10,
+                AhZeroHome = 0.40
+            });
+            context.MatchDatas.Add(new MatchData
+            {
+                FixtureKey = fixtureKey,
+                MatchLocalDate = DateOnly.FromDateTime(kickoff),
+                League = "England - Premier League",
+                HomeTeam = $"Home{i}",
+                AwayTeam = $"Away{i}",
+                HomeWin = occurred ? 0.55 : 0.38,
+                Draw = 0.25,
+                AwayWin = occurred ? 0.20 : 0.37,
+                OverTwoGoals = occurred ? 0.62 : 0.44,
+                UnderTwoGoals = occurred ? 0.38 : 0.56,
+                BttsYes = occurred ? 0.60 : 0.45,
+                BttsNo = occurred ? 0.40 : 0.55,
+                OverOnePointFive = occurred ? 0.84 : 0.70,
+                OverThreeGoals = occurred ? 0.36 : 0.21,
+                AhZeroHome = occurred ? 0.70 : 0.51,
+                AhMinusHalfHome = occurred ? 0.55 : 0.38,
+                AhMinusOneHome = occurred ? 0.35 : 0.18
+            });
+
+            context.FixtureFeatureSnapshots.Add(new FixtureFeatureSnapshot
+            {
+                FixtureKey = fixtureKey,
+                CapturedAtUtc = kickoff.AddHours(-2),
+                HomeRestDays = 5,
+                AwayRestDays = 4,
+                HomeFormPointsPerMatch = occurred ? 2.1 : 1.3,
+                AwayFormPointsPerMatch = 1.4,
+                HomeFormGoalsForPerMatch = occurred ? 2.2 : 1.1,
+                HomeFormGoalsAgainstPerMatch = 1.0,
+                AwayFormGoalsForPerMatch = occurred ? 1.5 : 0.9,
+                AwayFormGoalsAgainstPerMatch = 1.3
+            });
+
+            context.ForecastObservations.Add(new ForecastObservation
+            {
+                Date = kickoff.ToString("dd-MM-yyyy"),
+                Time = "18:00",
+                MatchLocalDate = DateOnly.FromDateTime(kickoff),
+                MatchLocalTime = new TimeOnly(18, 0),
+                MatchDateTime = kickoff,
+                FixtureKey = fixtureKey,
+                League = "England - Premier League",
+                HomeTeam = $"Home{i}",
+                AwayTeam = $"Away{i}",
+                Market = PredictionMarket.Over25Goals,
+                PredictedOutcome = "Over 2.5",
+                RawProbability = occurred ? 0.62 : 0.44,
+                CalibratedProbability = occurred ? 0.62 : 0.44,
+                OutcomeOccurred = occurred,
+                IsSettled = true,
+                CreatedAt = kickoff.AddHours(-2),
+                SettledAt = kickoff.AddHours(3),
+                FeatureContributionsJson = JsonSerializer.Serialize(new
+                {
+                    market = "Over25Goals",
+                    calculatorSignal = new { over25 = occurred ? 0.62 : 0.44 },
+                    bookmakerSignal = new { over25 = occurred ? 0.60 : 0.46 },
+                    statisticalSignal = new { over25 = occurred ? 0.58 : 0.45 }
+                })
+            });
+        }
+
+        await context.SaveChangesAsync();
+
+        var service = new MarketPredictionModelService(context, NullLogger<MarketPredictionModelService>.Instance);
+        var cutoff = now.AddDays(-180);
+        var snapshots = MarketPredictionModelService.IndexFeatureSnapshots(await context.FixtureFeatureSnapshots.ToListAsync());
+        var matchContexts = await service.LoadMatchMarketContextLookupAsync(cutoff, CancellationToken.None);
+        var rows = await service.BuildMarketTrainingRowsAsync(
+            PredictionMarket.Over25Goals,
+            cutoff,
+            snapshots,
+            matchContexts,
+            CancellationToken.None);
+
+        Assert.Equal(10, rows.Count);
+        Assert.Equal(35, MarketPredictionModelService.BaseFeatureColumns.Length);
+
+        var first = rows[0];
+        Assert.Equal(0.84f, first.Over15CurveProb, 4);
+        Assert.Equal(0.36f, first.Over35CurveProb, 4);
+        Assert.Equal(0.70f, first.AhHomeWinLineProb, 4);
+        Assert.Equal(0.35f, first.AhHomeBlowoutProb, 4);
+        Assert.Equal(2f, first.LeagueEfficiencyTierCode);
+
+        // Verify ML.NET transforms all 35 base columns cleanly into the Features vector
+        var mlContext = new Microsoft.ML.MLContext(seed: 42);
+        var dataView = mlContext.Data.LoadFromEnumerable(rows);
+        var pipeline = mlContext.Transforms.Concatenate("Features", MarketPredictionModelService.BaseFeatureColumns);
+        var transformed = pipeline.Fit(dataView).Transform(dataView);
+        var featuresColumn = transformed.Schema["Features"];
+        var vectorType = Assert.IsType<Microsoft.ML.Data.VectorDataViewType>(featuresColumn.Type);
+        Assert.Equal(35, vectorType.Size);
     }
 }

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using MatchPredictor.Domain.Helpers;
 using MatchPredictor.Domain.Interfaces;
 using MatchPredictor.Domain.Models;
 using MatchPredictor.Infrastructure.Persistence;
@@ -29,7 +30,7 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
         PredictionMarket.Draw,
         PredictionMarket.Over05HalfTime
     ];
-    private static readonly string[] BaseFeatureColumns =
+    internal static readonly string[] BaseFeatureColumns =
     [
         nameof(MarketModelInput.CalculatorProbability),
         nameof(MarketModelInput.StatisticalProbability),
@@ -49,7 +50,23 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
         nameof(MarketModelInput.HasSnapshot),
         nameof(MarketModelInput.HasStatistical),
         nameof(MarketModelInput.HasBookmaker),
-        nameof(MarketModelInput.HasRestDays)
+        nameof(MarketModelInput.HasRestDays),
+        nameof(MarketModelInput.BookmakerMinusCalculator),
+        nameof(MarketModelInput.StatisticalMinusCalculator),
+        nameof(MarketModelInput.SignalSpread),
+        nameof(MarketModelInput.CrossMarketMatchDominance),
+        nameof(MarketModelInput.CrossMarketDrawProb),
+        nameof(MarketModelInput.CrossMarketOver25Prob),
+        nameof(MarketModelInput.CrossMarketBttsProb),
+        nameof(MarketModelInput.Over15CurveProb),
+        nameof(MarketModelInput.Over35CurveProb),
+        nameof(MarketModelInput.AhHomeWinLineProb),
+        nameof(MarketModelInput.AhHomeBlowoutProb),
+        nameof(MarketModelInput.FormPointsDifferential),
+        nameof(MarketModelInput.ExpectedTotalGoalsProxy),
+        nameof(MarketModelInput.GoalSupremacyProxy),
+        nameof(MarketModelInput.MinTeamScoringProxy),
+        nameof(MarketModelInput.LeagueEfficiencyTierCode)
     ];
 
     private static readonly string[] XgFeatureColumns =
@@ -93,11 +110,13 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
         }
 
         var features = LoadLatestFeatureSnapshot(match);
+        var marketContext = ExtractMarketContext(match);
         var output = engine.Predict(MapFeatures(
             calculatorProbability,
             statisticalProbability,
             bookmakerProbability,
-            features));
+            features,
+            marketContext: marketContext));
 
         return Math.Clamp(output.Probability, 0.0f, 1.0f);
     }
@@ -116,11 +135,13 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
         }
 
         var features = LoadLatestFeatureSnapshot(match);
+        var marketContext = ExtractMarketContext(match);
         var output = engine.Predict(MapFeatures(
             calculatorProbability,
             statisticalProbability,
             bookmakerProbability,
-            features));
+            features,
+            marketContext: marketContext));
 
         return Math.Clamp(output.Probability, 0.0f, 1.0f);
     }
@@ -154,17 +175,19 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
             var cutoff = DateTime.UtcNow.AddDays(-180);
             var prepWatch = Stopwatch.StartNew();
             var featureSnapshotsByFixture = await LoadFeatureSnapshotLookupAsync(cutoff.AddDays(-14), cancellationToken);
+            var matchContextsByFixture = await LoadMatchMarketContextLookupAsync(cutoff, cancellationToken);
             var ensembleWeights = await LoadEnsembleWeightsByMarketAsync(cancellationToken);
             _logger.LogInformation(
-                "Prepared LightGBM rebuild inputs for {MarketCount} market(s) ({SnapshotFixtures} fixture snapshot keys) in {ElapsedMs}ms.",
+                "Prepared LightGBM rebuild inputs for {MarketCount} market(s) ({SnapshotFixtures} snapshot keys, {MatchCurveFixtures} MatchData curve keys) in {ElapsedMs}ms.",
                 marketsToTrain.Count,
                 featureSnapshotsByFixture.Count,
+                matchContextsByFixture.Count,
                 prepWatch.ElapsedMilliseconds);
 
             foreach (var market in marketsToTrain)
             {
                 var marketWatch = Stopwatch.StartNew();
-                var rows = await BuildMarketTrainingRowsAsync(market, cutoff, featureSnapshotsByFixture, cancellationToken);
+                var rows = await BuildMarketTrainingRowsAsync(market, cutoff, featureSnapshotsByFixture, matchContextsByFixture, cancellationToken);
                 if (rows.Count < MinimumTrainingSamples + MinimumHoldoutSamples)
                 {
                     _logger.LogInformation(
@@ -297,12 +320,13 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
         }
 
         var featureSnapshotsByFixture = await LoadFeatureSnapshotLookupAsync(cutoff.AddDays(-30), cancellationToken);
+        var matchContextsByFixture = await LoadMatchMarketContextLookupAsync(cutoff, cancellationToken);
         var ensembleWeights = await LoadEnsembleWeightsByMarketAsync(cancellationToken);
         var challengerProfiles = new List<MarketMlModelProfile>();
 
         foreach (var market in Markets)
         {
-            var rows = await BuildMarketTrainingRowsAsync(market, cutoff, featureSnapshotsByFixture, cancellationToken);
+            var rows = await BuildMarketTrainingRowsAsync(market, cutoff, featureSnapshotsByFixture, matchContextsByFixture, cancellationToken);
             if (rows.Count < MinimumTrainingSamples + MinimumHoldoutSamples)
             {
                 continue;
@@ -640,10 +664,74 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
         return IndexFeatureSnapshots(snapshots);
     }
 
-    private async Task<List<MarketModelInput>> BuildMarketTrainingRowsAsync(
+    internal async Task<Dictionary<string, MatchMarketContext>> LoadMatchMarketContextLookupAsync(
+        DateTime cutoffUtc,
+        CancellationToken cancellationToken)
+    {
+        var cutoffLocalDate = DateOnly.FromDateTime(cutoffUtc.AddDays(-7));
+        var rows = await _dbContext.MatchDatas
+            .AsNoTracking()
+            .Where(match => !string.IsNullOrWhiteSpace(match.FixtureKey) &&
+                            (!match.MatchLocalDate.HasValue || match.MatchLocalDate.Value >= cutoffLocalDate))
+            .Select(match => new MatchData
+            {
+                Id = match.Id,
+                FixtureKey = match.FixtureKey,
+                League = match.League,
+                HomeWin = match.HomeWin,
+                Draw = match.Draw,
+                AwayWin = match.AwayWin,
+                OverTwoGoals = match.OverTwoGoals,
+                UnderTwoGoals = match.UnderTwoGoals,
+                BttsYes = match.BttsYes,
+                BttsNo = match.BttsNo,
+                OverOnePointFive = match.OverOnePointFive,
+                OverThreeGoals = match.OverThreeGoals,
+                AhZeroHome = match.AhZeroHome,
+                AhMinusHalfHome = match.AhMinusHalfHome,
+                AhMinusOneHome = match.AhMinusOneHome
+            })
+            .ToListAsync(cancellationToken);
+
+        var lookup = new Dictionary<string, (int Id, MatchMarketContext Context)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var match in rows)
+        {
+            if (lookup.TryGetValue(match.FixtureKey, out var existing) && existing.Id >= match.Id)
+            {
+                continue;
+            }
+
+            lookup[match.FixtureKey] = (match.Id, ExtractMarketContext(match));
+        }
+
+        return lookup.ToDictionary(pair => pair.Key, pair => pair.Value.Context, StringComparer.OrdinalIgnoreCase);
+    }
+
+    internal static MatchMarketContext ExtractMarketContext(MatchData match)
+    {
+        var hasOneX2 = match.TryGetNormalizedOneX2(out var oneX2);
+        var hasOver25 = match.TryGetNormalizedOver25Pair(out var over25Pair);
+        var hasBtts = match.TryGetNormalizedBttsPair(out var bttsPair);
+
+        return new MatchMarketContext(
+            HomeWin: hasOneX2 ? SanitizeProbability(oneX2.home) : null,
+            Draw: hasOneX2 ? SanitizeProbability(oneX2.draw) : null,
+            AwayWin: hasOneX2 ? SanitizeProbability(oneX2.away) : null,
+            Over25: hasOver25 ? SanitizeProbability(over25Pair.over25) : null,
+            BttsYes: hasBtts ? SanitizeProbability(bttsPair.yes) : null,
+            Over15: SanitizeProbability(match.OverOnePointFive),
+            Over35: SanitizeProbability(match.OverThreeGoals),
+            AhZeroHome: SanitizeProbability(match.AhZeroHome),
+            AhMinusHalfHome: SanitizeProbability(match.AhMinusHalfHome),
+            AhMinusOneHome: SanitizeProbability(match.AhMinusOneHome),
+            League: match.League);
+    }
+
+    internal async Task<List<MarketModelInput>> BuildMarketTrainingRowsAsync(
         PredictionMarket market,
         DateTime cutoffUtc,
         IReadOnlyDictionary<string, List<FixtureFeatureSnapshot>> featureSnapshotsByFixture,
+        IReadOnlyDictionary<string, MatchMarketContext>? matchContextsByFixture,
         CancellationToken cancellationToken)
     {
         var marketForecasts = await _dbContext.ForecastObservations
@@ -677,7 +765,7 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
 
         return PointInTimeBacktestingSelector.SelectForecasts(marketForecasts)
             .OrderBy(forecast => forecast.SettledAt ?? forecast.CreatedAt)
-            .Select(forecast => BuildTrainingRow(forecast, featureSnapshotsByFixture))
+            .Select(forecast => BuildTrainingRow(forecast, featureSnapshotsByFixture, matchContextsByFixture))
             .Where(row => row is not null)
             .Cast<MarketModelInput>()
             .ToList();
@@ -715,12 +803,13 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
         ForecastObservation forecast,
         IReadOnlyCollection<FixtureFeatureSnapshot> featureSnapshots)
     {
-        return BuildTrainingRow(forecast, IndexFeatureSnapshots(featureSnapshots));
+        return BuildTrainingRow(forecast, IndexFeatureSnapshots(featureSnapshots), matchContextsByFixture: null);
     }
 
     internal static MarketModelInput? BuildTrainingRow(
         ForecastObservation forecast,
-        IReadOnlyDictionary<string, List<FixtureFeatureSnapshot>> featureSnapshotsByFixture)
+        IReadOnlyDictionary<string, List<FixtureFeatureSnapshot>> featureSnapshotsByFixture,
+        IReadOnlyDictionary<string, MatchMarketContext>? matchContextsByFixture = null)
     {
         // BothTeamsScore observations contain both "BTTS" and "No BTTS" outcomes, while the ML
         // model always predicts P(BTTS = Yes) and DataAnalyzerService inverts at inference time.
@@ -749,13 +838,26 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
             }
         }
 
+        MatchMarketContext? fromMatchData = null;
+        if (!string.IsNullOrWhiteSpace(forecast.FixtureKey) &&
+            matchContextsByFixture is not null)
+        {
+            matchContextsByFixture.TryGetValue(forecast.FixtureKey, out fromMatchData);
+        }
+
+        var marketContext = ResolveTrainingMarketContext(
+            fromMatchData,
+            forecast.FeatureContributionsJson,
+            forecast.League);
+
         return MapFeatures(
             signals.Calculator,
             signals.Statistical,
             signals.Bookmaker,
             featureSnapshot,
             label,
-            (float)RecencyWeighting.CalculateWeight(forecast.SettledAt ?? forecast.CreatedAt, RecencyHalfLifeDays));
+            (float)RecencyWeighting.CalculateWeight(forecast.SettledAt ?? forecast.CreatedAt, RecencyHalfLifeDays),
+            marketContext);
     }
 
     internal static MarketModelInput MapFeatures(
@@ -764,12 +866,68 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
         double? bookmakerProbability,
         FixtureFeatureSnapshot? featureSnapshot,
         bool label = false,
-        float weight = 1f)
+        float weight = 1f,
+        MatchMarketContext? marketContext = null)
     {
         var hasSnapshot = featureSnapshot is not null;
         var hasRestDays = featureSnapshot?.HomeRestDays is not null && featureSnapshot?.AwayRestDays is not null;
         var homeRestDays = ToFeature(featureSnapshot?.HomeRestDays);
         var awayRestDays = ToFeature(featureSnapshot?.AwayRestDays);
+
+        var bookmakerMinusCalculator = bookmakerProbability.HasValue
+            ? (float)(bookmakerProbability.Value - calculatorProbability)
+            : float.NaN;
+        var statisticalMinusCalculator = statisticalProbability.HasValue
+            ? (float)(statisticalProbability.Value - calculatorProbability)
+            : float.NaN;
+
+        var signalMin = calculatorProbability;
+        var signalMax = calculatorProbability;
+        var signalCount = 1;
+        if (statisticalProbability.HasValue)
+        {
+            signalMin = Math.Min(signalMin, statisticalProbability.Value);
+            signalMax = Math.Max(signalMax, statisticalProbability.Value);
+            signalCount++;
+        }
+        if (bookmakerProbability.HasValue)
+        {
+            signalMin = Math.Min(signalMin, bookmakerProbability.Value);
+            signalMax = Math.Max(signalMax, bookmakerProbability.Value);
+            signalCount++;
+        }
+        var signalSpread = signalCount >= 2 ? (float)(signalMax - signalMin) : float.NaN;
+
+        var crossMarketDominance = marketContext?.HomeWin is double hw && marketContext.AwayWin is double aw
+            ? (float)Math.Abs(hw - aw)
+            : float.NaN;
+        var ahHomeWinLine = marketContext?.AhZeroHome ?? marketContext?.AhMinusHalfHome;
+
+        var formPointsDiff = featureSnapshot?.HomeFormPointsPerMatch is double hfp &&
+                             featureSnapshot.AwayFormPointsPerMatch is double afp
+            ? (float)(hfp - afp)
+            : float.NaN;
+
+        double? homeExpectedGoals = featureSnapshot?.HomeFormGoalsForPerMatch is double hgf &&
+                                    featureSnapshot.AwayFormGoalsAgainstPerMatch is double aga
+            ? 0.5 * (hgf + aga)
+            : null;
+        double? awayExpectedGoals = featureSnapshot?.AwayFormGoalsForPerMatch is double agf &&
+                                    featureSnapshot.HomeFormGoalsAgainstPerMatch is double hga
+            ? 0.5 * (agf + hga)
+            : null;
+
+        var expectedTotalGoalsProxy = homeExpectedGoals.HasValue && awayExpectedGoals.HasValue
+            ? (float)(homeExpectedGoals.Value + awayExpectedGoals.Value)
+            : float.NaN;
+        var goalSupremacyProxy = homeExpectedGoals.HasValue && awayExpectedGoals.HasValue
+            ? (float)(homeExpectedGoals.Value - awayExpectedGoals.Value)
+            : float.NaN;
+        var minTeamScoringProxy = homeExpectedGoals.HasValue && awayExpectedGoals.HasValue
+            ? (float)Math.Min(homeExpectedGoals.Value, awayExpectedGoals.Value)
+            : float.NaN;
+
+        var tierCode = EncodeLeagueTier(marketContext?.League);
 
         return new MarketModelInput
         {
@@ -794,6 +952,22 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
             HasStatistical = statisticalProbability is not null ? 1f : 0f,
             HasBookmaker = bookmakerProbability is not null ? 1f : 0f,
             HasRestDays = hasRestDays ? 1f : 0f,
+            BookmakerMinusCalculator = bookmakerMinusCalculator,
+            StatisticalMinusCalculator = statisticalMinusCalculator,
+            SignalSpread = signalSpread,
+            CrossMarketMatchDominance = crossMarketDominance,
+            CrossMarketDrawProb = ToFeature(marketContext?.Draw),
+            CrossMarketOver25Prob = ToFeature(marketContext?.Over25),
+            CrossMarketBttsProb = ToFeature(marketContext?.BttsYes),
+            Over15CurveProb = ToFeature(marketContext?.Over15),
+            Over35CurveProb = ToFeature(marketContext?.Over35),
+            AhHomeWinLineProb = ToFeature(ahHomeWinLine),
+            AhHomeBlowoutProb = ToFeature(marketContext?.AhMinusOneHome),
+            FormPointsDifferential = formPointsDiff,
+            ExpectedTotalGoalsProxy = expectedTotalGoalsProxy,
+            GoalSupremacyProxy = goalSupremacyProxy,
+            MinTeamScoringProxy = minTeamScoringProxy,
+            LeagueEfficiencyTierCode = tierCode,
             HomeExpectedGoalsFor = ToFeature(featureSnapshot?.HomeExpectedGoalsFor),
             AwayExpectedGoalsFor = ToFeature(featureSnapshot?.AwayExpectedGoalsFor),
             HasExpectedGoals = featureSnapshot?.HomeExpectedGoalsFor is not null &&
@@ -802,6 +976,82 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
                 : 0f
         };
     }
+
+    private static MatchMarketContext ResolveTrainingMarketContext(
+        MatchMarketContext? fromMatchData,
+        string? featureContributionsJson,
+        string? league)
+    {
+        var effectiveLeague = !string.IsNullOrWhiteSpace(fromMatchData?.League)
+            ? fromMatchData.League
+            : league;
+
+        if (fromMatchData is not null &&
+            fromMatchData.HomeWin.HasValue &&
+            fromMatchData.Draw.HasValue &&
+            fromMatchData.AwayWin.HasValue &&
+            fromMatchData.Over25.HasValue &&
+            fromMatchData.BttsYes.HasValue)
+        {
+            return fromMatchData with { League = effectiveLeague };
+        }
+
+        var sourceSignals = ParseSourceSignals(featureContributionsJson);
+        return new MatchMarketContext(
+            HomeWin: fromMatchData?.HomeWin ?? sourceSignals.HomeWin,
+            Draw: fromMatchData?.Draw ?? sourceSignals.Draw,
+            AwayWin: fromMatchData?.AwayWin ?? sourceSignals.AwayWin,
+            Over25: fromMatchData?.Over25 ?? sourceSignals.Over25,
+            BttsYes: fromMatchData?.BttsYes ?? sourceSignals.BttsYes,
+            Over15: fromMatchData?.Over15,
+            Over35: fromMatchData?.Over35,
+            AhZeroHome: fromMatchData?.AhZeroHome,
+            AhMinusHalfHome: fromMatchData?.AhMinusHalfHome,
+            AhMinusOneHome: fromMatchData?.AhMinusOneHome,
+            League: effectiveLeague);
+    }
+
+    private static (double? HomeWin, double? Draw, double? AwayWin, double? Over25, double? BttsYes) ParseSourceSignals(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json) || json == "{}")
+        {
+            return default;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            if (!document.RootElement.TryGetProperty("sourceSignals", out var section) ||
+                section.ValueKind != JsonValueKind.Object)
+            {
+                return default;
+            }
+
+            return (
+                HomeWin: TryReadProbability(section, "homeWin", out var hw) ? hw : null,
+                Draw: TryReadProbability(section, "draw", out var dr) ? dr : null,
+                AwayWin: TryReadProbability(section, "awayWin", out var aw) ? aw : null,
+                Over25: TryReadProbability(section, "over25", out var o25) ? o25 : null,
+                BttsYes: TryReadProbability(section, "bttsYes", out var btts) ? btts : null);
+        }
+        catch
+        {
+            return default;
+        }
+    }
+
+    private static double? SanitizeProbability(double value) =>
+        !double.IsNaN(value) && !double.IsInfinity(value) && value > 0.0001 && value < 0.9999
+            ? value
+            : null;
+
+    internal static float EncodeLeagueTier(string? league) =>
+        LeagueEfficiencyTierClassifier.Classify(league) switch
+        {
+            LeagueEfficiencyTierClassifier.TopTier => 2f,
+            LeagueEfficiencyTierClassifier.Secondary => 1f,
+            _ => 0f
+        };
 
     private async Task ResolveActiveFeatureColumnsAsync(CancellationToken cancellationToken)
     {
@@ -961,10 +1211,39 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
         public float HasStatistical { get; set; }
         public float HasBookmaker { get; set; }
         public float HasRestDays { get; set; }
+        public float BookmakerMinusCalculator { get; set; }
+        public float StatisticalMinusCalculator { get; set; }
+        public float SignalSpread { get; set; }
+        public float CrossMarketMatchDominance { get; set; }
+        public float CrossMarketDrawProb { get; set; }
+        public float CrossMarketOver25Prob { get; set; }
+        public float CrossMarketBttsProb { get; set; }
+        public float Over15CurveProb { get; set; }
+        public float Over35CurveProb { get; set; }
+        public float AhHomeWinLineProb { get; set; }
+        public float AhHomeBlowoutProb { get; set; }
+        public float FormPointsDifferential { get; set; }
+        public float ExpectedTotalGoalsProxy { get; set; }
+        public float GoalSupremacyProxy { get; set; }
+        public float MinTeamScoringProxy { get; set; }
+        public float LeagueEfficiencyTierCode { get; set; }
         public float HomeExpectedGoalsFor { get; set; }
         public float AwayExpectedGoalsFor { get; set; }
         public float HasExpectedGoals { get; set; }
     }
+
+    internal sealed record MatchMarketContext(
+        double? HomeWin,
+        double? Draw,
+        double? AwayWin,
+        double? Over25,
+        double? BttsYes,
+        double? Over15,
+        double? Over35,
+        double? AhZeroHome,
+        double? AhMinusHalfHome,
+        double? AhMinusOneHome,
+        string? League);
 
     private sealed class MarketModelOutput
     {

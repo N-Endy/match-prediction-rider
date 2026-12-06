@@ -2,7 +2,7 @@
 
 > **Project Type:** `WEB` (ASP.NET Core / .NET 10, EF Core + PostgreSQL, LightGBM / ML.NET, Hangfire, xUnit)  
 > **Plan Slug:** `ml-ht-and-calibration-wiring-fixes.md`  
-> **Status:** Implemented & Verified Locally — Deploying to Production  
+> **Status:** Complete — Deployed & Verified Live (`782ded7` / Railway `9b470286-b610-41c9-8845-37736b3fd2aa`)  
 
 ---
 
@@ -195,8 +195,7 @@ flowchart TD
   - Full `MatchPredictor.Tests.Unit` (536/536 pass).
   - Targeted `MatchPredictor.Tests.Integration` (`MarketPredictionModel`, `Calibration`, `EnsembleWeight`, `Over05HalfTime`, `ErrorAttribution`, `DataAnalyzer`, `WebScraper`, `ScoreUpdater`, `Analytics`, `Hangfire`) — 94/94 pass.
 - [x] **Security Scan:** `security_scan.py` reports zero new findings.
-- [ ] **Live Production Verification (`https://matchpredictor.dev` + Railway + Neon):**
-  - Commit & push to `origin/ai-plan`; confirm Railway deployment reaches `SUCCESS`.
-  - Confirm EF migration `AddMatchScoreHalfTimeScore` applied cleanly on Neon (`MatchScores.HalfTimeScore` column present).
-  - Confirm Railway logs show zero SofaScore challenge-block spam and zero startup/settlement errors.
-  - Confirm `https://matchpredictor.dev/` and `https://matchpredictor.dev/AiChat` return HTTP `200` with `0` console/network errors.
+- [x] **Live Production Verification (`https://matchpredictor.dev` + Railway + Neon):**
+  - Committed `782ded7` and pushed to `origin/ai-plan`; Railway deployment `9b470286-b610-41c9-8845-37736b3fd2aa` reached `SUCCESS` with `22` Hangfire jobs registered and zero runtime errors.
+  - Verified EF migration `20261206105711_AddMatchScoreHalfTimeScore` applied cleanly on Neon (`MatchScores.HalfTimeScore varchar(16) NULL`).
+  - Verified live `https://matchpredictor.dev/`, `https://matchpredictor.dev/predictions/over05ht`, and `https://matchpredictor.dev/AiChat` return HTTP `200` with `0` failed requests and `0` console/page errors.
