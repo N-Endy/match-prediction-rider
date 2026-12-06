@@ -304,10 +304,7 @@
         }
 
         if (Array.isArray(response.actions) && response.actions.length > 0) {
-            const actions = document.createElement('div');
-            actions.className = 'mp-chat-action-list';
-            response.actions.forEach(action => actions.appendChild(buildActionCard(action)));
-            bubble.appendChild(actions);
+            bubble.appendChild(buildGroupedActionSection(response.actions));
         }
 
         if (response.showBookAll && Array.isArray(response.actions) && response.actions.length > 0) {
@@ -375,19 +372,179 @@
         };
     }
 
-    function buildActionCard(rawAction) {
+    function getMarketDisplayLabel(rawMarket) {
+        const key = (rawMarket || '').trim();
+        switch (key) {
+            case 'Over1.5': return 'Over 1.5 Goals';
+            case 'Over2.5': return 'Over 2.5 Goals';
+            case 'Under2.5': return 'Under 2.5 Goals';
+            case 'Over0.5HT': return 'Over 0.5 HT';
+            case 'BTTS': return 'BTTS';
+            case 'DoubleChance': return 'Double Chance';
+            case '1X2': return 'Straight Win (1X2)';
+            default: return key || 'Picks';
+        }
+    }
+
+    function buildGroupedActionSection(rawActions) {
+        const normalized = (rawActions || []).map(normalizeAction).filter(Boolean);
+        const totalCount = normalized.length;
+        const collapseInsightByDefault = totalCount > 3;
+
+        const wrapper = document.createElement('div');
+        wrapper.className = 'mp-chat-actions-wrapper';
+
+        // Group actions by market while preserving server-ordered market sequence
+        const groups = [];
+        const groupMap = new Map();
+        normalized.forEach(action => {
+            const key = (action.market || 'Other').trim();
+            if (!groupMap.has(key)) {
+                const group = { key, label: getMarketDisplayLabel(key), items: [] };
+                groupMap.set(key, group);
+                groups.push(group);
+            }
+            groupMap.get(key).items.push(action);
+        });
+
+        // When multiple markets are present, render a quick filter pill bar
+        const sectionElements = [];
+        if (groups.length >= 2) {
+            const filterBar = document.createElement('div');
+            filterBar.className = 'mp-chat-market-tabs';
+            filterBar.setAttribute('role', 'tablist');
+
+            const tabButtons = [];
+            const setActiveFilter = (selectedKey) => {
+                tabButtons.forEach(btn => {
+                    const isActive = btn.dataset.marketFilter === selectedKey;
+                    btn.classList.toggle('is-active', isActive);
+                    btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+                });
+                sectionElements.forEach(sec => {
+                    sec.style.display = (selectedKey === '__ALL__' || sec.dataset.marketKey === selectedKey) ? '' : 'none';
+                });
+            };
+
+            const allBtn = document.createElement('button');
+            allBtn.type = 'button';
+            allBtn.className = 'mp-chat-market-tab is-active';
+            allBtn.dataset.marketFilter = '__ALL__';
+            allBtn.setAttribute('aria-pressed', 'true');
+            allBtn.textContent = `All (${totalCount})`;
+            allBtn.addEventListener('click', () => setActiveFilter('__ALL__'));
+            tabButtons.push(allBtn);
+            filterBar.appendChild(allBtn);
+
+            groups.forEach(group => {
+                const tabBtn = document.createElement('button');
+                tabBtn.type = 'button';
+                tabBtn.className = 'mp-chat-market-tab';
+                tabBtn.dataset.marketFilter = group.key;
+                tabBtn.setAttribute('aria-pressed', 'false');
+                tabBtn.textContent = `${group.label} (${group.items.length})`;
+                tabBtn.addEventListener('click', () => setActiveFilter(group.key));
+                tabButtons.push(tabBtn);
+                filterBar.appendChild(tabBtn);
+            });
+
+            wrapper.appendChild(filterBar);
+        }
+
+        groups.forEach(group => {
+            const groupEl = document.createElement('div');
+            groupEl.className = 'mp-chat-market-group';
+            groupEl.dataset.marketKey = group.key;
+
+            if (groups.length >= 2) {
+                const groupHeader = document.createElement('div');
+                groupHeader.className = 'mp-chat-market-group-header';
+
+                const titleWrap = document.createElement('div');
+                titleWrap.className = 'mp-chat-market-group-title';
+                titleWrap.innerHTML = `<span>${escapeHtml(group.label)}</span><span class="mp-chat-market-count">${group.items.length}</span>`;
+                groupHeader.appendChild(titleWrap);
+
+                const bookableInGroup = group.items.filter(a => a.canBook !== false);
+                if (bookableInGroup.length >= 2) {
+                    const addGroupBtn = document.createElement('button');
+                    addGroupBtn.type = 'button';
+                    addGroupBtn.className = 'mp-chat-group-add-btn';
+                    addGroupBtn.textContent = `+ Add All ${group.label} (${bookableInGroup.length})`;
+                    addGroupBtn.addEventListener('click', () => {
+                        const added = addAllFromContainer(groupEl, false);
+                        if (added > 0) {
+                            addGroupBtn.textContent = `✓ Added ${added} ${group.label}`;
+                            addGroupBtn.classList.add('mp-btn-added');
+                            setTimeout(() => {
+                                addGroupBtn.textContent = `+ Add All ${group.label} (${bookableInGroup.length})`;
+                                addGroupBtn.classList.remove('mp-btn-added');
+                            }, 2500);
+                        }
+                    });
+                    groupHeader.appendChild(addGroupBtn);
+                }
+
+                groupEl.appendChild(groupHeader);
+            }
+
+            const listEl = document.createElement('div');
+            listEl.className = 'mp-chat-action-list';
+            group.items.forEach(action => listEl.appendChild(buildActionCard(action, { collapseInsight: collapseInsightByDefault })));
+            groupEl.appendChild(listEl);
+
+            sectionElements.push(groupEl);
+            wrapper.appendChild(groupEl);
+        });
+
+        return wrapper;
+    }
+
+    function addAllFromContainer(container, openModal) {
+        const betBtns = container.querySelectorAll('.mp-add-cart-btn');
+        if (betBtns.length === 0) return 0;
+
+        let addedCount = 0;
+        betBtns.forEach(b => {
+            if (typeof addToCart === 'function') {
+                addToCart({
+                    homeTeam: b.dataset.home || '',
+                    awayTeam: b.dataset.away || '',
+                    league: b.dataset.league || '',
+                    market: b.dataset.market || '',
+                    prediction: b.dataset.prediction || '',
+                    predictionId: b.dataset.predictionId ? Number(b.dataset.predictionId) : null,
+                    matchDateTimeUtc: b.dataset.matchDatetimeUtc || null
+                });
+                addedCount++;
+            }
+        });
+
+        if (openModal && addedCount > 0 && typeof openCartModal === 'function') {
+            openCartModal();
+        }
+
+        return addedCount;
+    }
+
+    function buildActionCard(rawAction, options) {
+        const opts = options || {};
+        const collapseInsight = Boolean(opts.collapseInsight);
         const action = normalizeAction(rawAction);
         const card = document.createElement('div');
-        card.className = 'mp-chat-action';
+        card.className = 'mp-chat-action mp-chat-action-compact';
 
-        // Header with teams and odds pill
+        // Row 1: Teams + key pills + inline "+ Add" action
         const header = document.createElement('div');
         header.className = 'mp-action-card-header';
+
+        const leftTop = document.createElement('div');
+        leftTop.className = 'mp-action-header-main';
 
         const teams = document.createElement('div');
         teams.className = 'mp-action-teams';
         teams.textContent = `${action.homeTeam} vs ${action.awayTeam}`;
-        header.appendChild(teams);
+        leftTop.appendChild(teams);
 
         const pills = document.createElement('div');
         pills.className = 'mp-action-pills';
@@ -412,10 +569,17 @@
             }
         }
 
+        if (action.prediction) {
+            const pickPill = document.createElement('span');
+            pickPill.className = 'mp-pill-pick';
+            pickPill.textContent = action.prediction;
+            pills.appendChild(pickPill);
+        }
+
         if (Number.isFinite(Number(action.estimatedOdds))) {
             const oddsPill = document.createElement('span');
             oddsPill.className = 'mp-pill-odds';
-            oddsPill.textContent = `~${Number(action.estimatedOdds).toFixed(2)} odds`;
+            oddsPill.textContent = `@@${Number(action.estimatedOdds).toFixed(2)}`;
             pills.appendChild(oddsPill);
         }
 
@@ -423,127 +587,14 @@
             const edgeVal = Number(action.edgePoints);
             const edgePill = document.createElement('span');
             edgePill.className = 'mp-pill-edge';
-            edgePill.textContent = `${edgeVal >= 0 ? '+' : ''}${edgeVal.toFixed(1)} pts edge`;
+            edgePill.textContent = `${edgeVal >= 0 ? '+' : ''}${edgeVal.toFixed(1)} pts`;
             pills.appendChild(edgePill);
         }
 
-        header.appendChild(pills);
-        card.appendChild(header);
+        leftTop.appendChild(pills);
+        header.appendChild(leftTop);
 
-        // Metadata bar (date, league, market, pick, kickoff, status)
-        const metaBar = document.createElement('div');
-        metaBar.className = 'mp-action-meta-bar';
-
-        const metaParts = [
-            action.matchDateLabel || 'Today',
-            action.league || 'Card',
-            action.market || 'Market',
-            action.prediction || 'Pick'
-        ];
-        if (action.kickoffTime) metaParts.push(action.kickoffTime);
-        if (action.status) metaParts.push(action.status);
-
-        metaBar.textContent = metaParts.join(' • ');
-        card.appendChild(metaBar);
-
-        // Statistical Probability Grid (if available)
-        const hasModel = Number.isFinite(Number(action.modelProbability));
-        const hasMarket = Number.isFinite(Number(action.marketProbability));
-        if (hasModel || hasMarket) {
-            const probGrid = document.createElement('div');
-            probGrid.className = 'mp-action-prob-grid';
-
-            if (hasModel) {
-                const item = document.createElement('div');
-                item.className = 'mp-prob-item';
-                item.innerHTML = `<span class="mp-prob-label">Model Prob</span><span class="mp-prob-val" style="color:#38bdf8;">${(Number(action.modelProbability) * 100).toFixed(1)}%</span>`;
-                probGrid.appendChild(item);
-            }
-
-            if (hasMarket) {
-                const item = document.createElement('div');
-                item.className = 'mp-prob-item';
-                item.innerHTML = `<span class="mp-prob-label">Market Prob</span><span class="mp-prob-val" style="color:#94a3b8;">${(Number(action.marketProbability) * 100).toFixed(1)}%</span>`;
-                probGrid.appendChild(item);
-            }
-
-            card.appendChild(probGrid);
-        }
-
-        // Explanation text
-        if (action.explanation) {
-            const explanation = document.createElement('div');
-            explanation.className = 'mp-chat-action-explanation';
-            explanation.innerHTML = formatMessageHtml(action.explanation);
-            card.appendChild(explanation);
-        }
-
-        // Football Read / Insight section
-        if (action.analysisSummary || (Array.isArray(action.insightBullets) && action.insightBullets.length > 0) || action.analysisConfidence || action.insightSource) {
-            const insightPanel = document.createElement('div');
-            insightPanel.className = 'mp-chat-insight';
-
-            const insightHeader = document.createElement('div');
-            insightHeader.className = 'mp-chat-insight-header';
-
-            const insightTitle = document.createElement('div');
-            insightTitle.className = 'mp-chat-insight-title';
-            insightTitle.textContent = action.status === 'Live' ? '⚡ Live In-Play Research & Contrast' : 'Football Read';
-            insightHeader.appendChild(insightTitle);
-
-            if (action.analysisConfidence) {
-                const confidenceChip = document.createElement('span');
-                confidenceChip.className = 'mp-chat-insight-chip';
-                confidenceChip.textContent = `${action.analysisConfidence} sample`;
-                insightHeader.appendChild(confidenceChip);
-            }
-
-            if (action.insightSource) {
-                const source = document.createElement('span');
-                source.className = 'mp-chat-insight-source';
-                source.textContent = action.insightSource;
-                insightHeader.appendChild(source);
-            }
-
-            insightPanel.appendChild(insightHeader);
-
-            if (action.analysisSummary) {
-                const summary = document.createElement('div');
-                summary.className = 'mp-chat-insight-summary';
-                summary.innerHTML = formatMessageHtml(action.analysisSummary);
-                insightPanel.appendChild(summary);
-            }
-
-            if (Array.isArray(action.insightBullets) && action.insightBullets.length > 0) {
-                const bulletList = document.createElement('div');
-                bulletList.className = 'mp-chat-insight-bullets';
-
-                action.insightBullets.forEach(item => {
-                    const bullet = document.createElement('div');
-                    bullet.className = 'mp-chat-insight-bullet';
-                    bullet.innerHTML = `• ${formatMessageHtml(item)}`;
-                    bulletList.appendChild(bullet);
-                });
-
-                insightPanel.appendChild(bulletList);
-            }
-
-            card.appendChild(insightPanel);
-        }
-
-        if (action.actualScore) {
-            const scoreDiv = document.createElement('div');
-            scoreDiv.className = 'mp-chat-action-score';
-            if (action.status === 'Live') {
-                scoreDiv.style.cssText = 'color: #ef4444; font-weight: 600; display: flex; align-items: center; gap: 6px;';
-                scoreDiv.innerHTML = `<span style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#ef4444; box-shadow: 0 0 6px #ef4444;"></span> Live Score: <strong>${action.actualScore}</strong>`;
-            } else {
-                scoreDiv.textContent = `Final score: ${action.actualScore}`;
-            }
-            card.appendChild(scoreDiv);
-        }
-
-        // Interactive "+ Add Market" button with animated checkmark feedback
+        // Inline "+ Add" button in top-right for rapid scanning & booking
         if (action.canBook !== false) {
             const btn = document.createElement('button');
             btn.type = 'button';
@@ -569,7 +620,7 @@
                         matchDateTimeUtc: btn.dataset.matchDatetimeUtc || null
                     });
                 }
-                btn.textContent = '✓ Added to Slip';
+                btn.textContent = '✓ Added';
                 btn.classList.add('mp-btn-added');
                 setTimeout(() => {
                     btn.textContent = `+ Add ${action.market}`;
@@ -577,10 +628,139 @@
                 }, 2500);
             });
 
-            card.appendChild(btn);
-        } else if (action.status === 'Live') {
+            header.appendChild(btn);
+        }
+
+        card.appendChild(header);
+
+        // Row 2: Compact inline metadata + Model/Market probability bar
+        const metaBar = document.createElement('div');
+        metaBar.className = 'mp-action-meta-bar';
+
+        const metaParts = [
+            action.league || 'Card'
+        ];
+        if (action.kickoffTime) metaParts.push(action.kickoffTime);
+        if (action.matchDateLabel && action.status !== 'Live') metaParts.push(action.matchDateLabel);
+
+        const hasModel = Number.isFinite(Number(action.modelProbability));
+        const hasMarket = Number.isFinite(Number(action.marketProbability));
+
+        const metaText = document.createElement('span');
+        metaText.textContent = metaParts.join(' · ');
+        metaBar.appendChild(metaText);
+
+        if (hasModel || hasMarket) {
+            const statsInline = document.createElement('span');
+            statsInline.className = 'mp-action-inline-probs';
+            const probBits = [];
+            if (hasModel) probBits.push(`Model <strong style="color:#38bdf8;">${(Number(action.modelProbability) * 100).toFixed(1)}%</strong>`);
+            if (hasMarket) probBits.push(`Mkt <strong>${(Number(action.marketProbability) * 100).toFixed(1)}%</strong>`);
+            statsInline.innerHTML = probBits.join(' · ');
+            metaBar.appendChild(statsInline);
+        }
+
+        card.appendChild(metaBar);
+
+        // Row 3: Concise 1-sentence grounded explanation
+        if (action.explanation) {
+            const explanation = document.createElement('div');
+            explanation.className = 'mp-chat-action-explanation';
+            explanation.innerHTML = formatMessageHtml(action.explanation);
+            card.appendChild(explanation);
+        }
+
+        // Row 4: Collapsible Football Read / Insight drawer (collapsed by default on >3 picks)
+        if (action.analysisSummary || (Array.isArray(action.insightBullets) && action.insightBullets.length > 0) || action.analysisConfidence || action.insightSource) {
+            const insightPanel = document.createElement('div');
+            insightPanel.className = collapseInsight ? 'mp-chat-insight is-collapsed' : 'mp-chat-insight is-open';
+
+            const toggleBtn = document.createElement('button');
+            toggleBtn.type = 'button';
+            toggleBtn.className = 'mp-chat-insight-toggle';
+            toggleBtn.setAttribute('aria-expanded', collapseInsight ? 'false' : 'true');
+
+            const headerLeft = document.createElement('span');
+            headerLeft.className = 'mp-chat-insight-header';
+
+            const insightTitle = document.createElement('span');
+            insightTitle.className = 'mp-chat-insight-title';
+            insightTitle.textContent = action.status === 'Live' ? '⚡ Live Research' : 'Football Read';
+            headerLeft.appendChild(insightTitle);
+
+            if (action.analysisConfidence) {
+                const confidenceChip = document.createElement('span');
+                confidenceChip.className = 'mp-chat-insight-chip';
+                confidenceChip.textContent = `${action.analysisConfidence} sample`;
+                headerLeft.appendChild(confidenceChip);
+            }
+
+            if (action.insightSource) {
+                const source = document.createElement('span');
+                source.className = 'mp-chat-insight-source';
+                source.textContent = action.insightSource;
+                headerLeft.appendChild(source);
+            }
+
+            const chevron = document.createElement('span');
+            chevron.className = 'mp-chat-insight-chevron';
+            chevron.textContent = collapseInsight ? '▸ Stats & Form' : '▾ Hide Stats';
+
+            toggleBtn.appendChild(headerLeft);
+            toggleBtn.appendChild(chevron);
+            insightPanel.appendChild(toggleBtn);
+
+            const insightBody = document.createElement('div');
+            insightBody.className = 'mp-chat-insight-body';
+
+            if (action.analysisSummary) {
+                const summary = document.createElement('div');
+                summary.className = 'mp-chat-insight-summary';
+                summary.innerHTML = formatMessageHtml(action.analysisSummary);
+                insightBody.appendChild(summary);
+            }
+
+            if (Array.isArray(action.insightBullets) && action.insightBullets.length > 0) {
+                const bulletList = document.createElement('div');
+                bulletList.className = 'mp-chat-insight-bullets';
+
+                action.insightBullets.forEach(item => {
+                    const bullet = document.createElement('div');
+                    bullet.className = 'mp-chat-insight-bullet';
+                    bullet.innerHTML = `• ${formatMessageHtml(item)}`;
+                    bulletList.appendChild(bullet);
+                });
+
+                insightBody.appendChild(bulletList);
+            }
+
+            insightPanel.appendChild(insightBody);
+
+            toggleBtn.addEventListener('click', () => {
+                const isOpen = insightPanel.classList.toggle('is-open');
+                insightPanel.classList.toggle('is-collapsed', !isOpen);
+                toggleBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+                chevron.textContent = isOpen ? '▾ Hide Stats' : '▸ Stats & Form';
+            });
+
+            card.appendChild(insightPanel);
+        }
+
+        if (action.actualScore) {
+            const scoreDiv = document.createElement('div');
+            scoreDiv.className = 'mp-chat-action-score';
+            if (action.status === 'Live') {
+                scoreDiv.style.cssText = 'color: #ef4444; font-weight: 600; display: flex; align-items: center; gap: 6px;';
+                scoreDiv.innerHTML = `<span style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#ef4444; box-shadow: 0 0 6px #ef4444;"></span> Live Score: <strong>${action.actualScore}</strong>`;
+            } else {
+                scoreDiv.textContent = `Final score: ${action.actualScore}`;
+            }
+            card.appendChild(scoreDiv);
+        }
+
+        if (action.canBook === false && action.status === 'Live') {
             const inplayBadge = document.createElement('div');
-            inplayBadge.style.cssText = 'margin-top: 8px; padding: 6px 12px; background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 6px; color: #fca5a5; font-size: 12px; font-weight: 500; text-align: center;';
+            inplayBadge.style.cssText = 'margin-top: 6px; padding: 6px 12px; background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 6px; color: #fca5a5; font-size: 12px; font-weight: 500; text-align: center;';
             inplayBadge.innerHTML = '⚡ <strong>Live In-Play</strong> • Bet live directly on bookmaker';
             card.appendChild(inplayBadge);
         }
@@ -747,30 +927,7 @@
     }
 
     function addAllAndBookFromBubble(bubble) {
-        const betBtns = bubble.querySelectorAll('.mp-add-cart-btn');
-        if (betBtns.length === 0) return 0;
-
-        let addedCount = 0;
-        betBtns.forEach(b => {
-            if (typeof addToCart === 'function') {
-                addToCart({
-                    homeTeam: b.dataset.home || '',
-                    awayTeam: b.dataset.away || '',
-                    league: b.dataset.league || '',
-                    market: b.dataset.market || '',
-                    prediction: b.dataset.prediction || '',
-                    predictionId: b.dataset.predictionId ? Number(b.dataset.predictionId) : null,
-                    matchDateTimeUtc: b.dataset.matchDatetimeUtc || null
-                });
-                addedCount++;
-            }
-        });
-
-        if (addedCount > 0 && typeof openCartModal === 'function') {
-            openCartModal();
-        }
-
-        return addedCount;
+        return addAllFromContainer(bubble, true);
     }
 
     function showTypingIndicator() {
@@ -943,10 +1100,7 @@
                             }
 
                             if (accumulatedActions.length > 0) {
-                                const actionsDiv = document.createElement('div');
-                                actionsDiv.className = 'mp-chat-action-list';
-                                accumulatedActions.forEach(action => actionsDiv.appendChild(buildActionCard(action)));
-                                bubble.appendChild(actionsDiv);
+                                bubble.appendChild(buildGroupedActionSection(accumulatedActions));
                             }
 
                             const showBookAll = chunk.ShowBookAll ?? chunk.showBookAll;

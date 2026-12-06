@@ -3577,6 +3577,194 @@ a:hover {
   color: var(--text-secondary);
 }
 
+/* ─── Market-Grouped Compact Cards & Collapsible Insight Drawer ─── */
+.mp-chat-actions-wrapper {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  margin-top: 0.85rem;
+}
+
+.mp-chat-market-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.mp-chat-market-tab {
+  background: rgba(15, 23, 42, 0.65);
+  color: var(--text-secondary);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: 9999px;
+  padding: 0.3rem 0.7rem;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: var(--transition);
+}
+
+.mp-chat-market-tab:hover {
+  border-color: rgba(14, 165, 233, 0.5);
+  color: var(--text-primary);
+}
+
+.mp-chat-market-tab.is-active {
+  background: rgba(14, 165, 233, 0.18);
+  border-color: rgba(14, 165, 233, 0.6);
+  color: #38bdf8;
+}
+
+.mp-chat-market-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.mp-chat-market-group .mp-chat-action-list {
+  gap: 0.55rem;
+  margin-top: 0;
+}
+
+.mp-chat-market-group-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding-bottom: 0.35rem;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+  flex-wrap: wrap;
+}
+
+.mp-chat-market-group-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--text-primary);
+}
+
+.mp-chat-market-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.4rem;
+  padding: 0.08rem 0.45rem;
+  border-radius: 9999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: rgba(16, 185, 129, 0.16);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.32);
+}
+
+.mp-chat-group-add-btn {
+  background: rgba(16, 185, 129, 0.12);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  border-radius: var(--radius-sm);
+  padding: 0.25rem 0.65rem;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: var(--transition);
+}
+
+.mp-chat-group-add-btn:hover {
+  background: rgba(16, 185, 129, 0.22);
+  border-color: rgba(16, 185, 129, 0.6);
+}
+
+.mp-chat-action-compact {
+  padding: 0.75rem 0.95rem;
+  gap: 0.4rem;
+}
+
+.mp-chat-action-compact .mp-action-card-header {
+  align-items: center;
+  flex-wrap: nowrap;
+}
+
+.mp-action-header-main {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.mp-pill-pick {
+  font-size: 0.74rem;
+  font-weight: 700;
+  background: rgba(14, 165, 233, 0.16);
+  color: #38bdf8;
+  border: 1px solid rgba(14, 165, 233, 0.35);
+  padding: 0.12rem 0.5rem;
+  border-radius: var(--radius-sm);
+}
+
+.mp-action-inline-probs {
+  margin-left: auto;
+  color: var(--text-secondary);
+  font-size: 0.76rem;
+}
+
+.mp-chat-insight {
+  margin-top: 0.2rem;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(6, 182, 212, 0.22);
+  background: rgba(8, 47, 73, 0.22);
+  overflow: hidden;
+}
+
+.mp-chat-insight-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.45rem 0.75rem;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  text-align: left;
+  color: inherit;
+  transition: var(--transition);
+}
+
+.mp-chat-insight-toggle:hover {
+  background: rgba(14, 165, 233, 0.08);
+}
+
+.mp-chat-insight-chevron {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #38bdf8;
+  white-space: nowrap;
+}
+
+.mp-chat-insight-body {
+  padding: 0 0.75rem 0.65rem;
+  border-top: 1px solid rgba(6, 182, 212, 0.14);
+}
+
+.mp-chat-insight.is-collapsed .mp-chat-insight-body {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  .mp-chat-action-compact .mp-action-card-header {
+    flex-wrap: wrap;
+  }
+
+  .mp-action-inline-probs {
+    margin-left: 0;
+  }
+}
+
 .mp-chat-action-score {
   margin-top: 0.35rem;
   font-size: 0.8rem;

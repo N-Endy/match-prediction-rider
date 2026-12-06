@@ -111,9 +111,12 @@ public class AiChatPageScriptTests
         var script = ExtractScript(ResolveAiChatPagePath());
 
         Assert.Contains("function buildActionGrid", script);
+        Assert.Contains("function buildGroupedActionSection", script);
         Assert.Contains("function buildKnowledgeCardList", script);
         Assert.Contains("normalizeAction", script);
-        Assert.Contains("accumulatedActions.forEach", script);
+        Assert.Contains("buildGroupedActionSection(accumulatedActions)", script);
+        Assert.Contains("mp-chat-market-tabs", script);
+        Assert.Contains("mp-chat-insight-toggle", script);
         Assert.Contains("showBookAll", script);
         Assert.Contains("autoBook", script);
     }

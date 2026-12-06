@@ -431,6 +431,17 @@ public class AiChatIntentRouterAndFilterTests
     }
 
     [Fact]
+    public void BuildChatSystemPrompt_EnforcesZeroDuplicationExecutiveSummaryAndLargeSlipConciseMode()
+    {
+        var standardPrompt = AiAdvisorService.BuildChatSystemPrompt(useWebSearch: false, candidateCount: 5);
+        var largeSlipPrompt = AiAdvisorService.BuildChatSystemPrompt(useWebSearch: false, candidateCount: 40);
+
+        Assert.Contains("NEVER repeat or list individual matches in `message`", standardPrompt, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("LARGE SLIP CONCISE MODE", standardPrompt, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("LARGE SLIP CONCISE MODE", largeSlipPrompt, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task OpenAiCompatibleChatCompletionsClient_HonorsModelOverrideInPayload()
     {
         string? capturedBody = null;
