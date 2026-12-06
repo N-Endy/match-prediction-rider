@@ -580,6 +580,11 @@ public partial class WebScraperService : IWebScraperService
 
                     var score = $"{homeGoals}:{awayGoals}";
                     string? regularTimeScore = null;
+                    string? halfTimeScore = null;
+                    if (sid >= 3 && sid <= 10 && homeScores.GetArrayLength() > 1 && awayScores.GetArrayLength() > 1)
+                    {
+                        halfTimeScore = $"{homeScores[1].GetInt32()}:{awayScores[1].GetInt32()}";
+                    }
                     if (sid == 8)
                     {
                         regularTimeScore = score;
@@ -598,6 +603,7 @@ public partial class WebScraperService : IWebScraperService
                         AwayTeam = awayName,
                         Score = score,
                         RegularTimeScore = regularTimeScore,
+                        HalfTimeScore = halfTimeScore,
                         MatchTime = matchTime,
                         SourceEventId = string.IsNullOrWhiteSpace(matchId) ? null : matchId,
                         HomeTeamId = string.IsNullOrWhiteSpace(htId) ? null : htId,
@@ -729,6 +735,11 @@ public partial class WebScraperService : IWebScraperService
 
                     var score = $"{homeGoals}:{awayGoals}";
                     string? regularTimeScore = null;
+                    string? halfTimeScore = null;
+                    if (sid >= 3 && sid <= 10 && homeScores.GetArrayLength() > 1 && awayScores.GetArrayLength() > 1)
+                    {
+                        halfTimeScore = $"{homeScores[1].GetInt32()}:{awayScores[1].GetInt32()}";
+                    }
                     if (sid == 8)
                     {
                         regularTimeScore = score;
@@ -747,6 +758,7 @@ public partial class WebScraperService : IWebScraperService
                         AwayTeam = awayName,
                         Score = score,
                         RegularTimeScore = regularTimeScore,
+                        HalfTimeScore = halfTimeScore,
                         MatchTime = matchTime,
                         SourceEventId = string.IsNullOrWhiteSpace(matchId) ? null : matchId,
                         HomeTeamId = string.IsNullOrWhiteSpace(htId) ? null : htId,
@@ -874,6 +886,7 @@ public partial class WebScraperService : IWebScraperService
 
                         var score = $"{homeGoals.GetInt32()}:{awayGoals.GetInt32()}";
                         var regularTimeScore = ApiFootballScoreParser.TryReadRegularTimeScore(fixture);
+                        var halfTimeScore = ApiFootballScoreParser.TryReadHalfTimeScore(fixture, statusShort);
                         var dateStr = fixtureInfo.GetProperty("date").GetString();
                         var matchTime = DateTime.TryParse(dateStr, out var parsed) ? parsed.ToUniversalTime() : DateTime.UtcNow;
                         var homeTeamId = teams.GetProperty("home").TryGetProperty("id", out var homeIdProp)
@@ -890,6 +903,7 @@ public partial class WebScraperService : IWebScraperService
                             AwayTeam = teams.GetProperty("away").GetProperty("name").GetString() ?? "",
                             Score = score,
                             RegularTimeScore = regularTimeScore,
+                            HalfTimeScore = halfTimeScore,
                             MatchTime = matchTime,
                             SourceEventId = string.IsNullOrWhiteSpace(fixtureId) ? null : fixtureId,
                             HomeTeamId = string.IsNullOrWhiteSpace(homeTeamId) ? null : homeTeamId,

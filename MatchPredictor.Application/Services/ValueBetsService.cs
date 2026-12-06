@@ -173,6 +173,12 @@ public class ValueBetsService : IValueBetsService
                         continue;
                     }
 
+                    if (forecastCandidate.PredictionCategory == "Over0.5HT" && marketQuote.DecimalOdds < _settings.MinOver05HalfTimeOdds)
+                    {
+                        IncrementExclusion(exclusionCounts, "odds_below_floor");
+                        continue;
+                    }
+
                     var expectedValuePercent = BetPricingMath.CalculateExpectedValuePercent(calibratedProbability, marketQuote.DecimalOdds) ?? 0d;
                     currentPredictionLookup.TryGetValue(
                         BuildCurrentPredictionLookupKey(

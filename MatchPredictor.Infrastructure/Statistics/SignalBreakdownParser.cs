@@ -155,6 +155,7 @@ public static class SignalBreakdownParser
             "Draw" => "draw",
             "StraightWin" => predictedOutcome.Contains("Away", StringComparison.OrdinalIgnoreCase) ? "awayWin" : "homeWin",
             "Over1.5Goals" => "over15",
+            "Over0.5HT" => "over05Ht",
             "DoubleChance" => ResolveDoubleChanceSignalKey(predictedOutcome),
             _ => null
         };

@@ -33,6 +33,7 @@ public sealed class BetslipGenerationService : IBetslipGenerationService
         "Over2.5Goals",
         "Under2.5Goals",
         "Over1.5Goals",
+        "Over0.5HT",
         "DoubleChance"
     ];
 

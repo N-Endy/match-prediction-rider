@@ -37,6 +37,9 @@ public class PredictionQueries : IPredictionQueries
     public Task<IReadOnlyList<Prediction>> GetDoubleChanceAsync(DateTime date) =>
         GetByCategoryAsync(date, "DoubleChance");
 
+    public Task<IReadOnlyList<Prediction>> GetOver05HalfTimeAsync(DateTime date) =>
+        GetByCategoryAsync(date, "Over0.5HT");
+
     public async Task<IReadOnlyList<Prediction>> GetRecentSettledPublishedAsync(int days = 30)
     {
         var windowDays = Math.Clamp(days, 1, 90);
@@ -56,6 +59,9 @@ public class PredictionQueries : IPredictionQueries
 
         return candidates
             .Where(p => !UnsupportedFixtureFilter.IsBookingsFixture(p.HomeTeam, p.AwayTeam))
+            .Where(p => !string.Equals(p.PredictionCategory, "Over0.5HT", StringComparison.OrdinalIgnoreCase)
+                        || !string.IsNullOrWhiteSpace(p.HalfTimeScore)
+                        || !string.IsNullOrWhiteSpace(p.ActualOutcome))
             .OrderByDescending(p => p.MatchLocalDate)
             .ThenByDescending(p => p.MatchLocalTime ?? DateTimeProvider.ParseLocalTimeOrNull(p.Time))
             .ThenBy(p => p.League)

@@ -31,4 +31,6 @@ public class ProbabilityCalculatorSettings
     public double Over15XgWeight { get; set; } = 0.90;
     public double Over25XgWeight { get; set; } = 1.45;
     public double Over35XgWeight { get; set; } = 0.75;
+    public double DefaultFirstHalfGoalShare { get; set; } = 0.435;
+    public double FirstHalfDixonColesRho { get; set; } = -0.08;
 }

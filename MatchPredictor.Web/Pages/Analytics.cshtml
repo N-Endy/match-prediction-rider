@@ -467,6 +467,28 @@
                     <div class="mp-read-detail">@xg.Reason</div>
                 </div>
             }
+            @if (Model.Over05HalfTimeReadiness is not null)
+            {
+                var ht = Model.Over05HalfTimeReadiness;
+                var htBadgeClass = ht.IsPublishingActive
+                    ? "mp-read-badge-strong"
+                    : "mp-read-badge-caution";
+                <div class="mp-category-row">
+                    <div class="mp-cat-header">
+                        <span class="mp-cat-name">Over 0.5 HT Auto-Promote Gate</span>
+                        <span class="mp-read-badge @htBadgeClass">
+                            @ht.EffectiveBadge (@ht.SettledSampleCount/@Over05HalfTimeReadinessResult.MinimumSettledSamples settled · @ht.DistinctDaysCount/@Over05HalfTimeReadinessResult.MinimumDistinctDays days · HT cov @ht.SettlementCoverageRate.ToString("P0"))
+                        </span>
+                    </div>
+                    <div class="mp-read-detail">
+                        @ht.Reason
+                        @if (ht.SettledSampleCount > 0)
+                        {
+                            <span> · Shadow Brier @ht.ShadowBrierScore.ToString("F4") (base @ht.BaselineBrierScore.ToString("F4")) · ECE @ht.ShadowEce.ToString("F3") · Hit @ht.ShadowThresholdHitRate.ToString("P1") (@ht.ShadowQualifyingSampleCount picks &ge; @ht.CandidateThreshold.ToString("P0"))</span>
+                        }
+                    </div>
+                </div>
+            }
             @if (Model.MarketMlProfiles.Any())
             {
                 @foreach (var profile in Model.MarketMlProfiles)

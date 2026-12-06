@@ -174,6 +174,7 @@ public sealed class HistoricalBacktestService : IHistoricalBacktestService
                 PredictionMarket.Under25Goals => snapshot.FairUnder25,
                 PredictionMarket.BothTeamsScore => isBttsNo ? snapshot.FairBttsNo : snapshot.FairBttsYes,
                 PredictionMarket.DoubleChance => ResolveDoubleChanceFairProbability(snapshot, outcome),
+                PredictionMarket.Over05HalfTime => snapshot.FairOver05Ht,
                 _ => null
             })
             .FirstOrDefault(probability => probability is > 0 and < 1);
@@ -229,6 +230,7 @@ public sealed class HistoricalBacktestService : IHistoricalBacktestService
             PredictionMarket.Under25Goals => snapshot.Under25Odds,
             PredictionMarket.BothTeamsScore => isBttsNo ? snapshot.BttsNoOdds : snapshot.BttsYesOdds,
             PredictionMarket.DoubleChance => ResolveDoubleChanceOdds(snapshot, outcome),
+            PredictionMarket.Over05HalfTime => snapshot.Over05HtOdds,
             _ => null
         };
     }

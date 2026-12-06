@@ -171,6 +171,7 @@ public sealed class LineupAvailabilityService : ILineupAvailabilityService
                     PredictionMarket.AwayWin => -netHomeAdvantage * 0.15,
                     PredictionMarket.Over25Goals => netGoalShift * 0.10,
                     PredictionMarket.Under25Goals => -netGoalShift * 0.10,
+                    PredictionMarket.Over05HalfTime => netGoalShift * 0.06,
                     PredictionMarket.BothTeamsScore => Math.Min(lineup.HomeAttackAdjustment, lineup.AwayAttackAdjustment) * 0.10,
                     PredictionMarket.Draw => -Math.Abs(netHomeAdvantage) * 0.08,
                     _ => 0.0

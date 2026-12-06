@@ -17,6 +17,7 @@ public class DataAnalyzerService : IDataAnalyzerService
     private readonly IEnsembleWeightProvider? _ensembleWeightProvider;
     private readonly IMarketPredictionModelService? _marketPredictionModelService;
     private readonly IBookmakerShrinkageTuningService? _bookmakerShrinkageTuningService;
+    private readonly IMarketPublishReadinessService? _marketPublishReadinessService;
     private readonly EnsembleWeights _ensembleWeights;
     private readonly PredictionSettings _settings;
 
@@ -29,7 +30,8 @@ public class DataAnalyzerService : IDataAnalyzerService
         IStatisticalSignalProvider? statisticalSignalProvider = null,
         IEnsembleWeightProvider? ensembleWeightProvider = null,
         IMarketPredictionModelService? marketPredictionModelService = null,
-        IBookmakerShrinkageTuningService? bookmakerShrinkageTuningService = null)
+        IBookmakerShrinkageTuningService? bookmakerShrinkageTuningService = null,
+        IMarketPublishReadinessService? marketPublishReadinessService = null)
     {
         _probabilityCalculator = probabilityCalculator;
         _calibrationService = calibrationService;
@@ -39,6 +41,7 @@ public class DataAnalyzerService : IDataAnalyzerService
         _ensembleWeightProvider = ensembleWeightProvider;
         _marketPredictionModelService = marketPredictionModelService;
         _bookmakerShrinkageTuningService = bookmakerShrinkageTuningService;
+        _marketPublishReadinessService = marketPublishReadinessService;
         _settings = options.Value;
         // Signals: de-vigged bookmaker odds ("Bookmaker"), the sports-ai.dev feed as shaped
         // by ProbabilityCalculator ("Market"), and the Dixon-Coles + Elo statistical core
@@ -209,7 +212,48 @@ public class DataAnalyzerService : IDataAnalyzerService
             }
         }
 
+        if (IsOver05HalfTimePublishingEnabled())
+        {
+            foreach (var over05HtGroup in forecasts
+                         .Where(candidate => candidate.Market == PredictionMarket.Over05HalfTime)
+                         .GroupBy(candidate => (
+                             candidate.MatchLocalDate,
+                             candidate.HomeTeam,
+                             candidate.AwayTeam,
+                             candidate.League)))
+            {
+                var qualifiedOver05Ht = over05HtGroup
+                    .Where(candidate =>
+                        candidate.CalibratedProbability >= candidate.ThresholdUsed &&
+                        QualifiesForOver05HalfTimeAffinity(candidate, forecasts))
+                    .OrderByDescending(candidate => candidate.CalibratedProbability)
+                    .FirstOrDefault();
+
+                if (qualifiedOver05Ht is not null)
+                {
+                    qualifiedOver05Ht.WasPublished = true;
+                    published.Add(qualifiedOver05Ht);
+                }
+            }
+        }
+
         return published;
+    }
+
+    private bool IsOver05HalfTimePublishingEnabled()
+    {
+        var mode = (_settings.Over05HalfTimePublishMode ?? "Auto").Trim();
+        if (string.Equals(mode, "Live", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (string.Equals(mode, "Shadow", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return _marketPublishReadinessService?.IsOver05HalfTimePublishingEnabled() ?? false;
     }
 
     private double ResolveFallbackThreshold(PredictionMarket market) =>
@@ -223,8 +267,17 @@ public class DataAnalyzerService : IDataAnalyzerService
             PredictionMarket.Draw => _settings.DrawStrongThreshold,
             PredictionMarket.Over15Goals => _settings.OverOneFiveStrongThreshold,
             PredictionMarket.DoubleChance => _settings.DoubleChanceStrongThreshold,
+            PredictionMarket.Over05HalfTime => _settings.Over05HalfTimeStrongThreshold,
             _ => 0.5
         };
+
+    public IReadOnlyList<PredictionCandidate> Over05HalfTime(IEnumerable<MatchData> matches)
+    {
+        return SelectPublishedPredictions(BuildForecastCandidates(matches))
+            .Where(candidate => candidate.Market == PredictionMarket.Over05HalfTime)
+            .Cast<PredictionCandidate>()
+            .ToList();
+    }
 
     public IReadOnlyList<PredictionCandidate> Over15Goals(IEnumerable<MatchData> matches)
     {
@@ -675,6 +728,45 @@ public class DataAnalyzerService : IDataAnalyzerService
     }
 
     /// <summary>
+    /// Precision Over 0.5 Half-Time Gating:
+    /// - Rejects low-tempo matches where companion Over 1.5 FT falls below MinOver15ForOver05HalfTime (0.72)
+    ///   or Under 2.5 FT overwhelmingly dominates (> 0.64).
+    /// - Requires at least one real 1H signal (bookmaker 1H quote or 1H statistical signal) or explicit totals market.
+    /// </summary>
+    private bool QualifiesForOver05HalfTimeAffinity(PredictionCandidate htCandidate, IReadOnlyList<PredictionCandidate> allForecasts)
+    {
+        var companionMatches = allForecasts.Where(c => IsSameFixture(c, htCandidate)).ToList();
+        if (companionMatches.Count <= 1)
+        {
+            return true;
+        }
+
+        var over15Candidate = companionMatches.FirstOrDefault(c => c.Market == PredictionMarket.Over15Goals);
+        if (_settings.MinOver15ForOver05HalfTime > 0 &&
+            over15Candidate is not null &&
+            over15Candidate.CalibratedProbability > 0 &&
+            over15Candidate.CalibratedProbability < _settings.MinOver15ForOver05HalfTime)
+        {
+            return false;
+        }
+
+        var under25Candidate = companionMatches.FirstOrDefault(c => c.Market == PredictionMarket.Under25Goals);
+        var over25Candidate = companionMatches.FirstOrDefault(c => c.Market == PredictionMarket.Over25Goals);
+        var under25Prob = under25Candidate?.CalibratedProbability
+            ?? (over25Candidate is not null && over25Candidate.CalibratedProbability > 0
+                ? 1.0 - over25Candidate.CalibratedProbability
+                : (double?)null);
+
+        if (under25Prob is > 0.64)
+        {
+            return false;
+        }
+
+        return HasExplicitMarketFlag(htCandidate, "explicitOver05HtMarket")
+            || HasExplicitMarketFlag(htCandidate, "explicitTotalsMarket");
+    }
+
+    /// <summary>
     /// Precision Double Chance Gating:
     /// - "1X": Requires opponent (away) win probability <= MaxUnderdogProbabilityForDoubleChance (0.22)
     /// - "X2": Requires opponent (home) win probability <= MaxUnderdogProbabilityForDoubleChance (0.22)
@@ -797,6 +889,13 @@ public class DataAnalyzerService : IDataAnalyzerService
                 probabilities.Over15);
         }
 
+        // Always build Over 0.5 HT forecast candidate so Shadow mode records & settles observations for learning/promotion.
+        var over05HtCandidate = BuildCandidate(
+            match,
+            PredictionMarket.Over05HalfTime,
+            "Over 0.5 HT",
+            probabilities.Over05HalfTime);
+
         PredictionCandidate? dc1XCandidate = null;
         PredictionCandidate? dcX2Candidate = null;
         PredictionCandidate? dc12Candidate = null;
@@ -854,6 +953,7 @@ public class DataAnalyzerService : IDataAnalyzerService
                 "Draw",
                 probabilities.Draw),
             over15Candidate,
+            over05HtCandidate,
             dc1XCandidate,
             dcX2Candidate,
             dc12Candidate
@@ -1159,6 +1259,9 @@ public class DataAnalyzerService : IDataAnalyzerService
             over15 = Math.Min(resolvedOver25 + 0.15, 0.98);
         }
 
+        var statOver05Ht = statistical?.Over05HalfTime is > 0 ? statistical.Over05HalfTime : (double?)null;
+        var (over05HalfTime, _) = BlendFor(PredictionMarket.Over05HalfTime, bookmaker?.Over05HalfTime, calculator.Over05HalfTime, statOver05Ht);
+
         var dc1X = Math.Clamp(homeWin + draw, 0.0, 1.0);
         var dcX2 = Math.Clamp(awayWin + draw, 0.0, 1.0);
         var dc12 = Math.Clamp(homeWin + awayWin, 0.0, 1.0);
@@ -1173,7 +1276,8 @@ public class DataAnalyzerService : IDataAnalyzerService
             Over15: Math.Clamp(over15, 0.0, 1.0),
             DoubleChance1X: dc1X,
             DoubleChanceX2: dcX2,
-            DoubleChance12: dc12);
+            DoubleChance12: dc12,
+            Over05HalfTime: Math.Clamp(over05HalfTime, 0.0, 1.0));
     }
 
     private string BuildFeatureContributionSummary(
@@ -1216,6 +1320,7 @@ public class DataAnalyzerService : IDataAnalyzerService
                 ["awayWin"] = probabilities.AwayWin,
                 ["draw"] = probabilities.Draw,
                 ["over15"] = probabilities.Over15,
+                ["over05Ht"] = probabilities.Over05HalfTime,
                 ["doubleChance1X"] = probabilities.DoubleChance1X,
                 ["doubleChanceX2"] = probabilities.DoubleChanceX2,
                 ["doubleChance12"] = probabilities.DoubleChance12
@@ -1232,7 +1337,8 @@ public class DataAnalyzerService : IDataAnalyzerService
                     statisticalSignal.Over15,
                     statisticalSignal.DoubleChance1X,
                     statisticalSignal.DoubleChanceX2,
-                    statisticalSignal.DoubleChance12),
+                    statisticalSignal.DoubleChance12,
+                    statisticalSignal.Over05HalfTime is > 0 ? statisticalSignal.Over05HalfTime : (double?)null),
             ["statisticalSignalApplied"] = statisticalSignal is not null,
             ["calculatorSignal"] = BuildProbabilitySignalMap(
                 calculatorSignal.Btts,
@@ -1244,7 +1350,8 @@ public class DataAnalyzerService : IDataAnalyzerService
                 calculatorSignal.Over15,
                 calculatorSignal.DoubleChance1X,
                 calculatorSignal.DoubleChanceX2,
-                calculatorSignal.DoubleChance12),
+                calculatorSignal.DoubleChance12,
+                calculatorSignal.Over05HalfTime is > 0 ? calculatorSignal.Over05HalfTime : (double?)null),
             ["bookmakerSignal"] = bookmakerSignal is null
                 ? null
                 : BuildProbabilitySignalMap(
@@ -1257,7 +1364,8 @@ public class DataAnalyzerService : IDataAnalyzerService
                     bookmakerSignal.Over15,
                     bookmakerSignal.DoubleChance1X,
                     bookmakerSignal.DoubleChanceX2,
-                    bookmakerSignal.DoubleChance12),
+                    bookmakerSignal.DoubleChance12,
+                    bookmakerSignal.Over05HalfTime),
             ["bookmakerSignalApplied"] = bookmakerSignal is not null,
             ["mlSignal"] = mlSignal,
             ["mlSignalApplied"] = mlSignal is not null,
@@ -1265,7 +1373,8 @@ public class DataAnalyzerService : IDataAnalyzerService
             ["preShrinkageProbability"] = preShrinkageProbability,
             ["explicitBttsMarket"] = match.TryGetNormalizedBttsPair(out _) || bookmakerSignal?.Btts is > 0,
             ["explicitDrawMarket"] = match.TryGetNormalizedOneX2(out _) || bookmakerSignal?.Draw is > 0,
-            ["explicitTotalsMarket"] = match.TryGetNormalizedOver25Pair(out _) || (bookmakerSignal?.Over25 is > 0 || bookmakerSignal?.Under25 is > 0) || (statisticalSignal?.Over25 is > 0)
+            ["explicitTotalsMarket"] = match.TryGetNormalizedOver25Pair(out _) || (bookmakerSignal?.Over25 is > 0 || bookmakerSignal?.Under25 is > 0) || (statisticalSignal?.Over25 is > 0),
+            ["explicitOver05HtMarket"] = bookmakerSignal?.Over05HalfTime is > 0 || statisticalSignal?.Over05HalfTime is > 0
         };
 
         return JsonSerializer.Serialize(summary);
@@ -1281,7 +1390,8 @@ public class DataAnalyzerService : IDataAnalyzerService
         double? over15 = null,
         double? dc1X = null,
         double? dcX2 = null,
-        double? dc12 = null)
+        double? dc12 = null,
+        double? over05Ht = null)
     {
         var resolvedUnder25 = under25 ?? (over25 is double over ? 1.0 - over : null);
         var resolvedDc1X = dc1X ?? (homeWin.HasValue && draw.HasValue ? Math.Clamp(homeWin.Value + draw.Value, 0.0, 1.0) : null);
@@ -1297,6 +1407,7 @@ public class DataAnalyzerService : IDataAnalyzerService
             ["awayWin"] = awayWin,
             ["draw"] = draw,
             ["over15"] = over15,
+            ["over05Ht"] = over05Ht,
             ["doubleChance1X"] = resolvedDc1X,
             ["doubleChanceX2"] = resolvedDcX2,
             ["doubleChance12"] = resolvedDc12
@@ -1313,6 +1424,7 @@ public class DataAnalyzerService : IDataAnalyzerService
             PredictionMarket.AwayWin => probabilities.AwayWin,
             PredictionMarket.Draw => probabilities.Draw,
             PredictionMarket.Over15Goals => probabilities.Over15,
+            PredictionMarket.Over05HalfTime => probabilities.Over05HalfTime,
             PredictionMarket.DoubleChance => Math.Max(probabilities.DoubleChance1X, probabilities.DoubleChanceX2),
             _ => 0.0
         };
@@ -1327,6 +1439,7 @@ public class DataAnalyzerService : IDataAnalyzerService
             PredictionMarket.AwayWin => probabilities.AwayWin,
             PredictionMarket.Draw => probabilities.Draw,
             PredictionMarket.Over15Goals => probabilities.Over15,
+            PredictionMarket.Over05HalfTime => probabilities.Over05HalfTime,
             PredictionMarket.DoubleChance => probabilities.DoubleChance1X is double dc1x && probabilities.DoubleChanceX2 is double dcx2
                 ? Math.Max(dc1x, dcx2)
                 : probabilities.DoubleChance1X ?? probabilities.DoubleChanceX2,

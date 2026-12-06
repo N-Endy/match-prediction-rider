@@ -29,7 +29,8 @@ public sealed class BookmakerShrinkageTuningService : IBookmakerShrinkageTuningS
         PredictionMarket.Under25Goals,
         PredictionMarket.HomeWin,
         PredictionMarket.AwayWin,
-        PredictionMarket.Draw
+        PredictionMarket.Draw,
+        PredictionMarket.Over05HalfTime
     ];
 
     private readonly ApplicationDbContext _dbContext;
@@ -403,6 +404,7 @@ public sealed class BookmakerShrinkageTuningService : IBookmakerShrinkageTuningS
                 PredictionMarket.HomeWin => ReadNumber(bk, "homeWin"),
                 PredictionMarket.AwayWin => ReadNumber(bk, "awayWin"),
                 PredictionMarket.Draw => ReadNumber(bk, "draw"),
+                PredictionMarket.Over05HalfTime => ReadNumber(bk, "over05Ht"),
                 _ => null
             };
 

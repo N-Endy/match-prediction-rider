@@ -26,7 +26,8 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
         PredictionMarket.Under25Goals,
         PredictionMarket.HomeWin,
         PredictionMarket.AwayWin,
-        PredictionMarket.Draw
+        PredictionMarket.Draw,
+        PredictionMarket.Over05HalfTime
     ];
     private static readonly string[] BaseFeatureColumns =
     [
@@ -841,6 +842,7 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
             nameof(PredictionMarket.HomeWin) => ("homeWin", false),
             nameof(PredictionMarket.AwayWin) => ("awayWin", false),
             nameof(PredictionMarket.Draw) => ("draw", false),
+            nameof(PredictionMarket.Over05HalfTime) => ("over05Ht", false),
             _ => (string.Empty, false)
         };
 

@@ -37,7 +37,8 @@ public class ThresholdTuningService : IThresholdTuningService
         PredictionMarket.AwayWin,
         PredictionMarket.Draw,
         PredictionMarket.Over15Goals,
-        PredictionMarket.DoubleChance
+        PredictionMarket.DoubleChance,
+        PredictionMarket.Over05HalfTime
     ];
 
     private readonly ApplicationDbContext _dbContext;
@@ -566,7 +567,7 @@ public class ThresholdTuningService : IThresholdTuningService
     private static double GetMinimumThreshold(PredictionMarket market) => market switch
     {
         PredictionMarket.Draw => DrawMinimumThreshold,
-        PredictionMarket.Over15Goals or PredictionMarket.DoubleChance => BankerMinimumThreshold,
+        PredictionMarket.Over15Goals or PredictionMarket.DoubleChance or PredictionMarket.Over05HalfTime => BankerMinimumThreshold,
         _ => MinimumThreshold
     };
 

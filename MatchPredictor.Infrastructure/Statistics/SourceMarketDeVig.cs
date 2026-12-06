@@ -43,13 +43,20 @@ public static class SourceMarketDeVig
             fairBtts = btts.first;
         }
 
+        double? fairOver05Ht = null;
+        if (TryDeVigTwoWay(fixture.Over05HtOdds, fixture.Under05HtOdds, fixture.Over05HtProbability, fixture.Under05HtProbability, out var firstHalfTotals))
+        {
+            fairOver05Ht = firstHalfTotals.first;
+        }
+
         return new PartialMatchProbabilities(
             Btts: fairBtts,
             Over25: fairOver,
             Under25: fairUnder,
             Draw: fairDraw,
             HomeWin: fairHome,
-            AwayWin: fairAway);
+            AwayWin: fairAway,
+            Over05HalfTime: fairOver05Ht);
     }
 
     /// <summary>
@@ -60,7 +67,8 @@ public static class SourceMarketDeVig
         var hasOneX2Odds = IsValidOdds(fixture.HomeWinOdds) && IsValidOdds(fixture.DrawOdds) && IsValidOdds(fixture.AwayWinOdds);
         var hasTotalsOdds = IsValidOdds(fixture.Over25Odds) && IsValidOdds(fixture.Under25Odds);
         var hasBttsOdds = IsValidOdds(fixture.BttsYesOdds) && IsValidOdds(fixture.BttsNoOdds);
-        return hasOneX2Odds || hasTotalsOdds || hasBttsOdds ? ShinPowerMethod : ProportionalFallbackMethod;
+        var hasFirstHalfOdds = IsValidOdds(fixture.Over05HtOdds) && IsValidOdds(fixture.Under05HtOdds);
+        return hasOneX2Odds || hasTotalsOdds || hasBttsOdds || hasFirstHalfOdds ? ShinPowerMethod : ProportionalFallbackMethod;
     }
 
     private static bool TryDeVigOneX2(SourceMarketFixture fixture, out (double home, double draw, double away) fair)

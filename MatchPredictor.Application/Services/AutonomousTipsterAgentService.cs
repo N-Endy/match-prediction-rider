@@ -325,6 +325,7 @@ Instructions:
         "Over2.5Goals" => "Over 2.5",
         "Under2.5Goals" => "Under 2.5",
         "Over1.5Goals" => "Over 1.5",
+        "Over0.5HT" => "Over 0.5 HT",
         "DoubleChance" => "Double Chance",
         "StraightWin" => "1X2",
         "Draw" => "Draw",

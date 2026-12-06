@@ -811,6 +811,26 @@ a:hover {
   border: 1px solid rgba(6, 182, 212, 0.2);
 }
 
+.mp-badge-over05ht {
+  background: rgba(245, 158, 11, 0.14);
+  color: #f59e0b;
+  border: 1px solid rgba(245, 158, 11, 0.28);
+}
+
+.mp-icon-over05ht {
+  background: rgba(245, 158, 11, 0.14);
+  color: #f59e0b;
+}
+
+.mp-ht-subscore {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #f59e0b;
+  letter-spacing: 0.02em;
+}
+
 .mp-badge-double-chance {
   background: rgba(16, 185, 129, 0.12);
   color: var(--accent-emerald);
@@ -5676,6 +5696,11 @@ a:hover {
 .mp-dot-over15 {
   background: #06b6d4;
   box-shadow: 0 0 8px rgba(6, 182, 212, 0.6);
+}
+
+.mp-dot-over05ht {
+  background: #f59e0b;
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.6);
 }
 
 .mp-dot-dc {

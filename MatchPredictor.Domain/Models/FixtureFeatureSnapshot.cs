@@ -24,5 +24,11 @@ public class FixtureFeatureSnapshot
     public int HeadToHeadAwayWins { get; set; }
     public double? HomeExpectedGoalsFor { get; set; }
     public double? AwayExpectedGoalsFor { get; set; }
+    public double? HomeHtGoalsForPerMatch { get; set; }
+    public double? AwayHtGoalsForPerMatch { get; set; }
+    public double? HomeHtGoalsAgainstPerMatch { get; set; }
+    public double? AwayHtGoalsAgainstPerMatch { get; set; }
+    public double? HomeOver05HtRate { get; set; }
+    public double? AwayOver05HtRate { get; set; }
     public string RawPayloadJson { get; set; } = "{}";
 }

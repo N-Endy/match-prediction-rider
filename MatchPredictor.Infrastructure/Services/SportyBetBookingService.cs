@@ -326,7 +326,11 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
                 DoubleChanceX2Probability = fixture.DoubleChanceX2Probability,
                 DoubleChanceX2Odds = dcX2Odds,
                 DoubleChance12Probability = fixture.DoubleChance12Probability,
-                DoubleChance12Odds = dc12Odds
+                DoubleChance12Odds = dc12Odds,
+                Over05HtProbability = fixture.Over05HtProbability,
+                Over05HtOdds = fixture.Over05HtOdds,
+                Under05HtProbability = fixture.Under05HtProbability,
+                Under05HtOdds = fixture.Under05HtOdds
             };
         }).ToList();
     }
@@ -372,7 +376,7 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
         bool todayGamesOnly = true,
         string? cacheKeySuffix = null)
     {
-        var cacheKey = $"sportybet_fixtures_{cacheKeySuffix ?? DateTime.UtcNow.ToString("yyyyMMdd")}";
+        var cacheKey = $"sportybet_fixtures_v2_{cacheKeySuffix ?? DateTime.UtcNow.ToString("yyyyMMdd")}";
         var backupCacheKey = $"{cacheKey}_backup";
         var cachedData = await ReadCacheAsync(cacheKey, FullFixtureCacheTtl, ct, usePersistentFallback: true);
 
@@ -591,10 +595,11 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
                 {
                     liveRequestsMade++;
                     var timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                    // Request multiple markets: 1 (1X2), 10 (Double Chance), 18 (Over/Under), 29 (GG/NG / BTTS)
+                    // Request multiple markets: 1 (1X2), 10 (Double Chance), 18 (Over/Under), 29 (GG/NG / BTTS), 68 (1st Half Over/Under)
+                    var marketFirstHalfTotal = _configuration["SportyBet:MarketFirstHalfTotal"] ?? "68";
                     var url = $"{baseUrl}/api/ng/factsCenter/pcUpcomingEvents" +
                                $"?sportId={Uri.EscapeDataString(soccerSportId)}" +
-                               $"&marketId={Uri.EscapeDataString(market1X2)},10,18,29" +
+                               $"&marketId={Uri.EscapeDataString(market1X2)},10,18,29,{Uri.EscapeDataString(marketFirstHalfTotal)}" +
                                $"&pageSize={pageSize}&pageNum={page}" +
                                (todayGamesOnly ? "&todayGames=true&timeline=2.9" : string.Empty) +
                                $"&_t={timestamp}";
@@ -856,12 +861,13 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
             }
 
             var timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var marketFirstHalfTotal = _configuration["SportyBet:MarketFirstHalfTotal"] ?? "68";
             var payload = new[]
             {
                 new
                 {
                     sportId = soccerSportId,
-                    marketId = $"{market1X2},10,18,29",
+                    marketId = $"{market1X2},10,18,29,{marketFirstHalfTotal}",
                     tournamentId = new[] { matchedTournamentIds.ToArray() }
                 }
             };
@@ -1128,6 +1134,8 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
             var doubleChance12OutcomeId = "";
             var over15OutcomeId = "";
             var under15OutcomeId = "";
+            var over05HtOutcomeId = "";
+            var under05HtOutcomeId = "";
             double? homeProbability = null;
             double? drawProbability = null;
             double? awayProbability = null;
@@ -1145,6 +1153,10 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
             double? over15Odds = null;
             double? under15Probability = null;
             double? under15Odds = null;
+            double? over05HtProbability = null;
+            double? over05HtOdds = null;
+            double? under05HtProbability = null;
+            double? under05HtOdds = null;
             double? homeOdds = null;
             double? drawOdds = null;
             double? awayOdds = null;
@@ -1304,6 +1316,32 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
                             }
                         }
                     }
+                    else if (marketId == "68")
+                    {
+                        var specifier = market.TryGetProperty("specifier", out var spec) ? spec.GetString() ?? "" : "";
+                        if (IsOverUnder05Specifier(specifier) && market.TryGetProperty("outcomes", out var outcomes))
+                        {
+                            foreach (var o in outcomes.EnumerateArray())
+                            {
+                                var oid = o.GetProperty("id").GetString() ?? "";
+                                var desc = o.TryGetProperty("desc", out var d) ? d.GetString() ?? "" : "";
+                                var probability = TryParseProbability(o);
+                                var decimalOdds = TryParseDecimalOdds(o);
+                                if (oid == "12" || desc.Contains("Over", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    over05HtOutcomeId = oid;
+                                    over05HtProbability = probability;
+                                    over05HtOdds = decimalOdds;
+                                }
+                                else if (oid == "13" || desc.Contains("Under", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    under05HtOutcomeId = oid;
+                                    under05HtProbability = probability;
+                                    under05HtOdds = decimalOdds;
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -1326,6 +1364,8 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
                 DoubleChance12OutcomeId = doubleChance12OutcomeId,
                 Over15OutcomeId = over15OutcomeId,
                 Under15OutcomeId = under15OutcomeId,
+                Over05HtOutcomeId = over05HtOutcomeId,
+                Under05HtOutcomeId = under05HtOutcomeId,
                 HomeProbability = homeProbability,
                 HomeOdds = homeOdds,
                 DrawProbability = drawProbability,
@@ -1349,7 +1389,11 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
                 Over15Probability = over15Probability,
                 Over15Odds = over15Odds,
                 Under15Probability = under15Probability,
-                Under15Odds = under15Odds
+                Under15Odds = under15Odds,
+                Over05HtProbability = over05HtProbability,
+                Over05HtOdds = over05HtOdds,
+                Under05HtProbability = under05HtProbability,
+                Under05HtOdds = under05HtOdds
             };
         }
         catch (Exception ex)
@@ -1582,6 +1626,28 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
                    CultureInfo.InvariantCulture,
                    out var total)
                && Math.Abs(total - 2.5d) < 0.001d;
+    }
+
+    internal static bool IsOverUnder05Specifier(string? specifier)
+    {
+        if (string.IsNullOrWhiteSpace(specifier))
+        {
+            return false;
+        }
+
+        const string prefix = "total=";
+        var trimmed = specifier.Trim();
+        if (!trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return double.TryParse(
+                   trimmed[prefix.Length..],
+                   NumberStyles.Float,
+                   CultureInfo.InvariantCulture,
+                   out var total)
+               && Math.Abs(total - 0.5d) < 0.001d;
     }
 
     private int ResolvePageSize(bool useBookingClient)
@@ -2041,6 +2107,12 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
             case RequestedSportyBetOutcome.Under25 when !string.IsNullOrWhiteSpace(fixture.Under25OutcomeId):
                 outcome = outcome with { OutcomeId = fixture.Under25OutcomeId, MarketId = "18", Specifier = "total=2.5" };
                 return true;
+            case RequestedSportyBetOutcome.Over05HalfTime when !string.IsNullOrWhiteSpace(fixture.Over05HtOutcomeId):
+                outcome = outcome with { OutcomeId = fixture.Over05HtOutcomeId, MarketId = "68", Specifier = "total=0.5" };
+                return true;
+            case RequestedSportyBetOutcome.Under05HalfTime when !string.IsNullOrWhiteSpace(fixture.Under05HtOutcomeId):
+                outcome = outcome with { OutcomeId = fixture.Under05HtOutcomeId, MarketId = "68", Specifier = "total=0.5" };
+                return true;
             default:
                 return false;
         }
@@ -2050,6 +2122,24 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
     {
         var normalizedMarket = market?.Trim().ToLowerInvariant() ?? string.Empty;
         var normalizedPrediction = prediction?.Trim().ToLowerInvariant() ?? string.Empty;
+
+        // 1st Half Over / Under 0.5 check (must run before generic 1.5/2.5/1X2 checks)
+        if (normalizedMarket.Contains("0.5ht") ||
+            normalizedMarket.Contains("0.5 ht") ||
+            normalizedMarket.Contains("1st half") ||
+            normalizedMarket.Contains("first half") ||
+            normalizedMarket.Contains("halftime") ||
+            normalizedMarket.Contains("half time") ||
+            normalizedMarket == "68" ||
+            normalizedPrediction.Contains("0.5 ht") ||
+            normalizedPrediction.Contains("0.5ht") ||
+            normalizedPrediction.Contains("1st half") ||
+            normalizedPrediction.Contains("first half"))
+        {
+            return (normalizedPrediction.Contains("under") || normalizedMarket.Contains("under"))
+                ? RequestedSportyBetOutcome.Under05HalfTime
+                : RequestedSportyBetOutcome.Over05HalfTime;
+        }
 
         // Double Chance check
         if (normalizedMarket.Contains("doublechance") ||
@@ -2134,6 +2224,7 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
             "Under2.5Goals" => "Under2.5",
             "Over1.5Goals" => "Over1.5",
             "DoubleChance" => "DoubleChance",
+            "Over0.5HT" => "Over0.5HT",
             _ => "1X2"
         };
     }
@@ -2412,6 +2503,8 @@ public record SportyBetFixture
     public string DoubleChance12OutcomeId { get; init; } = "";
     public string Over15OutcomeId { get; init; } = "";
     public string Under15OutcomeId { get; init; } = "";
+    public string Over05HtOutcomeId { get; init; } = "";
+    public string Under05HtOutcomeId { get; init; } = "";
     public double? HomeProbability { get; init; }
     public double? HomeOdds { get; init; }
     public double? DrawProbability { get; init; }
@@ -2436,6 +2529,10 @@ public record SportyBetFixture
     public double? Over15Odds { get; init; }
     public double? Under15Probability { get; init; }
     public double? Under15Odds { get; init; }
+    public double? Over05HtProbability { get; init; }
+    public double? Over05HtOdds { get; init; }
+    public double? Under05HtProbability { get; init; }
+    public double? Under05HtOdds { get; init; }
 }
 
 public record SportyBetOutcome
@@ -2513,5 +2610,7 @@ internal enum RequestedSportyBetOutcome
     Over15,
     Over25,
     Under15,
-    Under25
+    Under25,
+    Over05HalfTime,
+    Under05HalfTime
 }

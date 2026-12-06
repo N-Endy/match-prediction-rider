@@ -248,6 +248,8 @@ public static class MarketQuoteResolver
             PredictionMarket.DoubleChance =>
                 ([sourceFixture?.DoubleChance1XOdds, sourceFixture?.DoubleChanceX2Odds, sourceFixture?.DoubleChance12Odds],
                  normOutcome switch { "x2" or "x/2" => 1, "12" or "1/2" => 2, _ => 0 }),
+            PredictionMarket.Over05HalfTime =>
+                ([sourceFixture?.Over05HtOdds, sourceFixture?.Under05HtOdds], 0),
             _ => null
         };
 
@@ -284,6 +286,7 @@ public static class MarketQuoteResolver
             PredictionMarket.DoubleChance when norm is "x2" or "x/2" => sourceFixture?.DoubleChanceX2Probability,
             PredictionMarket.DoubleChance when norm is "12" or "1/2" => sourceFixture?.DoubleChance12Probability,
             PredictionMarket.DoubleChance => sourceFixture?.DoubleChance1XProbability,
+            PredictionMarket.Over05HalfTime => sourceFixture?.Over05HtProbability,
             _ => null
         };
     }
@@ -307,6 +310,7 @@ public static class MarketQuoteResolver
             PredictionMarket.DoubleChance when norm is "x2" or "x/2" => sourceFixture?.DoubleChanceX2Odds,
             PredictionMarket.DoubleChance when norm is "12" or "1/2" => sourceFixture?.DoubleChance12Odds,
             PredictionMarket.DoubleChance => sourceFixture?.DoubleChance1XOdds,
+            PredictionMarket.Over05HalfTime => sourceFixture?.Over05HtOdds,
             _ => null
         };
     }

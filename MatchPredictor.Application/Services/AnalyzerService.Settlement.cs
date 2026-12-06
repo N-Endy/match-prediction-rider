@@ -616,7 +616,8 @@ public partial class AnalyzerService
                         aiMatch.IsLive,
                         "AiScore",
                         aiMatch.SourceEventId,
-                        aiMatch.RegularTimeScore);
+                        aiMatch.RegularTimeScore,
+                        aiMatch.HalfTimeScore);
                     aiMatchedFixtures++;
                     unmatchedDiagnostics.Remove(fixture);
                 }
@@ -720,7 +721,8 @@ public partial class AnalyzerService
                             sofaMatch.IsLive,
                             "SofaScore",
                             sofaMatch.EventId?.ToString(CultureInfo.InvariantCulture),
-                            sofaMatch.RegularTimeScore);
+                            sofaMatch.RegularTimeScore,
+                            sofaMatch.HalfTimeScore);
                         sofaMatchedFixtures++;
                         unmatchedDiagnostics.Remove(fixture);
                     }
@@ -890,11 +892,12 @@ public partial class AnalyzerService
         bool isLive,
         string? sourceName = null,
         string? sourceEventId = null,
-        string? regularTimeScore = null)
+        string? regularTimeScore = null,
+        string? halfTimeScore = null)
     {
         foreach (var prediction in fixture.Predictions)
         {
-            UpdatePredictionSettlementState(prediction, score, bttsLabel, isLive, regularTimeScore);
+            UpdatePredictionSettlementState(prediction, score, bttsLabel, isLive, regularTimeScore, halfTimeScore);
             if (!string.IsNullOrWhiteSpace(sourceName))
             {
                 prediction.SettledSourceName = sourceName;
@@ -908,7 +911,7 @@ public partial class AnalyzerService
 
         foreach (var forecast in fixture.Forecasts)
         {
-            UpdateForecastObservationState(forecast, score, bttsLabel, isLive, regularTimeScore);
+            UpdateForecastObservationState(forecast, score, bttsLabel, isLive, regularTimeScore, halfTimeScore);
             if (!string.IsNullOrWhiteSpace(sourceName))
             {
                 forecast.SettledSourceName = sourceName;
@@ -942,6 +945,7 @@ public partial class AnalyzerService
         foreach (var prediction in fixture.Predictions)
         {
             prediction.ActualScore = null;
+            prediction.HalfTimeScore = null;
             prediction.ActualOutcome = null;
             prediction.IsLive = false;
             prediction.SettledSourceName = null;
@@ -951,6 +955,7 @@ public partial class AnalyzerService
         foreach (var forecast in fixture.Forecasts)
         {
             forecast.ActualScore = null;
+            forecast.HalfTimeScore = null;
             forecast.ActualOutcome = null;
             forecast.OutcomeOccurred = null;
             forecast.IsSettled = false;
@@ -1071,8 +1076,9 @@ public partial class AnalyzerService
                 AiScoreMatchScore aiScore => aiScore.RegularTimeScore,
                 _ => null
             };
+            var halfTimeScore = resolved is AiScoreMatchScore aiScoreWithHt ? aiScoreWithHt.HalfTimeScore : null;
 
-            ApplyFixtureSettlement(fixture, score, bttsLabel, false, sourceName, sourceEventId, regularTimeScore);
+            ApplyFixtureSettlement(fixture, score, bttsLabel, false, sourceName, sourceEventId, regularTimeScore, halfTimeScore);
         }
     }
 
@@ -1447,7 +1453,8 @@ public partial class AnalyzerService
         string score,
         bool bttsLabel,
         bool isLive,
-        string? regularTimeScore = null)
+        string? regularTimeScore = null,
+        string? halfTimeScore = null)
     {
         var settlementScore = ResolveNinetyMinuteSettlementScore(score, regularTimeScore);
         var sourceStillInPlay = isLive && !HasRegularTimeScore(regularTimeScore);
@@ -1460,6 +1467,27 @@ public partial class AnalyzerService
         prediction.ActualScore = settlementScore;
         prediction.IsLive = effectiveIsLive;
 
+        var candidateHalfTime = !string.IsNullOrWhiteSpace(halfTimeScore) ? halfTimeScore : prediction.HalfTimeScore;
+        var resolvedHalfTime = ResolveHalfTimeSettlementScore(candidateHalfTime, settlementScore, effectiveIsLive);
+        if (!string.IsNullOrWhiteSpace(resolvedHalfTime))
+        {
+            prediction.HalfTimeScore = resolvedHalfTime;
+        }
+
+        if (string.Equals(prediction.PredictionCategory, "Over0.5HT", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!string.IsNullOrWhiteSpace(resolvedHalfTime))
+            {
+                prediction.ActualOutcome = DetermineOver05HalfTimeOutcome(resolvedHalfTime);
+                prediction.IsLive = false;
+            }
+            else
+            {
+                prediction.ActualOutcome = null;
+            }
+            return;
+        }
+
         if (effectiveIsLive)
         {
             prediction.ActualOutcome = null;
@@ -1469,7 +1497,8 @@ public partial class AnalyzerService
         prediction.ActualOutcome = DeterminePredictionActualOutcome(
             prediction.PredictionCategory,
             settlementScore,
-            bttsLabel);
+            bttsLabel,
+            resolvedHalfTime);
     }
 
     private void RepairPredictionOutcomeFromStoredScore(Prediction prediction, DateTime utcNow, DateOnly today)
@@ -1493,10 +1522,17 @@ public partial class AnalyzerService
             return;
         }
 
+        var resolvedHalfTime = ResolveHalfTimeSettlementScore(prediction.HalfTimeScore, prediction.ActualScore, isLive: false);
+        if (!string.IsNullOrWhiteSpace(resolvedHalfTime))
+        {
+            prediction.HalfTimeScore = resolvedHalfTime;
+        }
+
         prediction.ActualOutcome = DeterminePredictionActualOutcome(
             prediction.PredictionCategory,
             prediction.ActualScore,
-            null);
+            null,
+            resolvedHalfTime);
     }
 
     private void RepairForecastOutcomeFromStoredScore(ForecastObservation forecast, DateTime utcNow, DateOnly today)
@@ -1516,10 +1552,22 @@ public partial class AnalyzerService
 
         if (!forecast.IsSettled && !forecast.IsLive)
         {
+            var resolvedHalfTime = ResolveHalfTimeSettlementScore(forecast.HalfTimeScore, forecast.ActualScore, isLive: false);
+            if (!string.IsNullOrWhiteSpace(resolvedHalfTime))
+            {
+                forecast.HalfTimeScore = resolvedHalfTime;
+            }
+
+            if (forecast.Market == PredictionMarket.Over05HalfTime && string.IsNullOrWhiteSpace(resolvedHalfTime))
+            {
+                // Never settle Over 0.5 HT off a non-zero full-time score without a verified HT score.
+                return;
+            }
+
             forecast.IsSettled = true;
             forecast.SettledAt ??= utcNow;
-            forecast.OutcomeOccurred = DetermineForecastOutcomeOccurred(forecast.Market, forecast.ActualScore, false, forecast.PredictedOutcome);
-            forecast.ActualOutcome = DetermineForecastActualOutcome(forecast.Market, forecast.ActualScore, false);
+            forecast.OutcomeOccurred = DetermineForecastOutcomeOccurred(forecast.Market, forecast.ActualScore, false, forecast.PredictedOutcome, resolvedHalfTime);
+            forecast.ActualOutcome = DetermineForecastActualOutcome(forecast.Market, forecast.ActualScore, false, resolvedHalfTime);
         }
     }
 
@@ -1530,7 +1578,7 @@ public partial class AnalyzerService
                (!string.IsNullOrWhiteSpace(prediction.ActualScore) && IsOutcomeMissing(prediction.ActualOutcome));
     }
 
-    private string? DeterminePredictionActualOutcome(string predictionCategory, string score, bool? bttsLabel)
+    private string? DeterminePredictionActualOutcome(string predictionCategory, string score, bool? bttsLabel, string? halfTimeScore = null)
     {
         return predictionCategory switch
         {
@@ -1541,8 +1589,37 @@ public partial class AnalyzerService
             "StraightWin" => DetermineStraightWinOutcome(score),
             "Over1.5Goals" => DetermineOver15Outcome(score),
             "DoubleChance" => DetermineDoubleChanceOutcome(score),
+            "Over0.5HT" => !string.IsNullOrWhiteSpace(halfTimeScore) ? DetermineOver05HalfTimeOutcome(halfTimeScore) : null,
             _ => null
         };
+    }
+
+    private string DetermineOver05HalfTimeOutcome(string halfTimeScore)
+    {
+        if (TryParseScore(halfTimeScore, out var homeGoals, out var awayGoals))
+        {
+            return homeGoals + awayGoals >= 1 ? "Over 0.5 HT" : "Under 0.5 HT";
+        }
+        return "Unknown";
+    }
+
+    private static string? ResolveHalfTimeSettlementScore(string? halfTimeScore, string? fullTimeOrRegularScore, bool isLive)
+    {
+        if (!string.IsNullOrWhiteSpace(halfTimeScore) && TryParseScore(halfTimeScore, out var htHome, out var htAway))
+        {
+            return $"{htHome}:{htAway}";
+        }
+
+        if (!isLive &&
+            !string.IsNullOrWhiteSpace(fullTimeOrRegularScore) &&
+            TryParseScore(fullTimeOrRegularScore, out var ftHome, out var ftAway) &&
+            ftHome == 0 &&
+            ftAway == 0)
+        {
+            return "0:0";
+        }
+
+        return null;
     }
 
     private string DetermineOver15Outcome(string score)
@@ -1596,7 +1673,8 @@ public partial class AnalyzerService
         string score,
         bool bttsLabel,
         bool isLive,
-        string? regularTimeScore = null)
+        string? regularTimeScore = null,
+        string? halfTimeScore = null)
     {
         var settlementScore = ResolveNinetyMinuteSettlementScore(score, regularTimeScore);
         var sourceStillInPlay = isLive && !HasRegularTimeScore(regularTimeScore);
@@ -1609,6 +1687,33 @@ public partial class AnalyzerService
         forecast.ActualScore = settlementScore;
         forecast.IsLive = effectiveIsLive;
 
+        var candidateHalfTime = !string.IsNullOrWhiteSpace(halfTimeScore) ? halfTimeScore : forecast.HalfTimeScore;
+        var resolvedHalfTime = ResolveHalfTimeSettlementScore(candidateHalfTime, settlementScore, effectiveIsLive);
+        if (!string.IsNullOrWhiteSpace(resolvedHalfTime))
+        {
+            forecast.HalfTimeScore = resolvedHalfTime;
+        }
+
+        if (forecast.Market == PredictionMarket.Over05HalfTime)
+        {
+            if (!string.IsNullOrWhiteSpace(resolvedHalfTime))
+            {
+                forecast.IsLive = false;
+                forecast.IsSettled = true;
+                forecast.SettledAt ??= DateTime.UtcNow;
+                forecast.OutcomeOccurred = DetermineForecastOutcomeOccurred(forecast.Market, settlementScore, bttsLabel, forecast.PredictedOutcome, resolvedHalfTime);
+                forecast.ActualOutcome = DetermineForecastActualOutcome(forecast.Market, settlementScore, bttsLabel, resolvedHalfTime);
+            }
+            else
+            {
+                forecast.IsSettled = false;
+                forecast.OutcomeOccurred = null;
+                forecast.ActualOutcome = null;
+                forecast.SettledAt = null;
+            }
+            return;
+        }
+
         if (effectiveIsLive)
         {
             forecast.IsSettled = false;
@@ -1620,11 +1725,11 @@ public partial class AnalyzerService
 
         forecast.IsSettled = true;
         forecast.SettledAt = DateTime.UtcNow;
-        forecast.OutcomeOccurred = DetermineForecastOutcomeOccurred(forecast.Market, settlementScore, bttsLabel, forecast.PredictedOutcome);
-        forecast.ActualOutcome = DetermineForecastActualOutcome(forecast.Market, settlementScore, bttsLabel);
+        forecast.OutcomeOccurred = DetermineForecastOutcomeOccurred(forecast.Market, settlementScore, bttsLabel, forecast.PredictedOutcome, resolvedHalfTime);
+        forecast.ActualOutcome = DetermineForecastActualOutcome(forecast.Market, settlementScore, bttsLabel, resolvedHalfTime);
     }
 
-    private bool? DetermineForecastOutcomeOccurred(PredictionMarket market, string score, bool bttsLabel, string? predictedOutcome = null)
+    private bool? DetermineForecastOutcomeOccurred(PredictionMarket market, string score, bool bttsLabel, string? predictedOutcome = null, string? halfTimeScore = null)
     {
         switch (market)
         {
@@ -1688,12 +1793,17 @@ public partial class AnalyzerService
                 }
                 return null;
 
+            case PredictionMarket.Over05HalfTime:
+                return !string.IsNullOrWhiteSpace(halfTimeScore) && TryParseScore(halfTimeScore, out var htHome, out var htAway)
+                    ? htHome + htAway >= 1
+                    : null;
+
             default:
                 return null;
         }
     }
 
-    private string? DetermineForecastActualOutcome(PredictionMarket market, string score, bool bttsLabel)
+    private string? DetermineForecastActualOutcome(PredictionMarket market, string score, bool bttsLabel, string? halfTimeScore = null)
     {
         return market switch
         {
@@ -1706,6 +1816,7 @@ public partial class AnalyzerService
             PredictionMarket.StraightWin => DetermineStraightWinOutcome(score),
             PredictionMarket.Over15Goals => DetermineOver15Outcome(score),
             PredictionMarket.DoubleChance => DetermineDoubleChanceOutcome(score),
+            PredictionMarket.Over05HalfTime => !string.IsNullOrWhiteSpace(halfTimeScore) ? DetermineOver05HalfTimeOutcome(halfTimeScore) : null,
             _ => null
         };
     }
@@ -1865,6 +1976,10 @@ public partial class AnalyzerService
                     existingRecord.IsLive = incomingScore.IsLive;
                     existingRecord.BTTSLabel = incomingScore.BTTSLabel;
                     existingRecord.RegularTimeScore = incomingScore.RegularTimeScore;
+                    if (!string.IsNullOrWhiteSpace(incomingScore.HalfTimeScore))
+                    {
+                        existingRecord.HalfTimeScore = incomingScore.HalfTimeScore;
+                    }
                     existingRecord.HomeTeam = incomingScore.HomeTeam;
                     existingRecord.AwayTeam = incomingScore.AwayTeam;
                     existingRecord.League = incomingScore.League;
@@ -1884,6 +1999,10 @@ public partial class AnalyzerService
                     }
 
                     ScoreSnapshotKeyFactory.Apply(existingRecord);
+                }
+                else if (!string.IsNullOrWhiteSpace(incomingScore.HalfTimeScore) && string.IsNullOrWhiteSpace(existingRecord.HalfTimeScore))
+                {
+                    existingRecord.HalfTimeScore = incomingScore.HalfTimeScore;
                 }
             }
             else

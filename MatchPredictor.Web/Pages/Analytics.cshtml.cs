@@ -29,6 +29,7 @@ public class AnalyticsModel : PageModel
     public SelfAwarenessSummaryDto? SelfAwarenessSummary { get; private set; }
     public TipsterEpisodicMemoryDto? TipsterMemory { get; private set; }
     public MlXgFeatureReadinessResult? XgFeatureReadiness { get; private set; }
+    public Over05HalfTimeReadinessResult? Over05HalfTimeReadiness { get; private set; }
 
     public AnalyticsModel(
         IAnalyticsQueries analyticsQueries,
@@ -85,6 +86,7 @@ public class AnalyticsModel : PageModel
         SelfAwarenessSummary = snapshot.SelfAwarenessSummary;
         TipsterMemory = snapshot.TipsterMemory;
         XgFeatureReadiness = snapshot.XgFeatureReadiness;
+        Over05HalfTimeReadiness = snapshot.Over05HalfTimeReadiness;
 
         List<PredictionOddsSnapshot> SnapshotsFor(IEnumerable<Prediction> windowPredictions) =>
             windowPredictions

@@ -103,6 +103,9 @@ public class ResultsModel : PageModel
                         var actualScore = fg
                             .Select(r => r.Prediction.ActualScore)
                             .FirstOrDefault(s => !string.IsNullOrWhiteSpace(s)) ?? p.ActualScore;
+                        var halfTimeScore = fg
+                            .Select(r => r.Prediction.HalfTimeScore)
+                            .FirstOrDefault(s => !string.IsNullOrWhiteSpace(s));
                         return new SettledFixtureGroup(
                             fg.Key,
                             p.League,
@@ -110,6 +113,7 @@ public class ResultsModel : PageModel
                             p.AwayTeam,
                             first.KickoffTime,
                             actualScore,
+                            halfTimeScore,
                             p.MatchLocalTime ?? DateTimeProvider.ParseLocalTimeOrNull(p.Time),
                             picks);
                     })
@@ -168,6 +172,7 @@ public class ResultsModel : PageModel
             "StraightWin" => "Straight Win",
             "Draw" => "Draw",
             "Over1.5Goals" => "Over 1.5",
+            "Over0.5HT" => "Over 0.5 HT",
             "DoubleChance" => "Double Chance",
             _ => string.IsNullOrWhiteSpace(category) ? "Other" : category
         };
@@ -191,6 +196,7 @@ public class ResultsModel : PageModel
         string AwayTeam,
         string KickoffTime,
         string? ActualScore,
+        string? HalfTimeScore,
         TimeOnly? SortTime,
         IReadOnlyList<SettledResultRow> Picks);
 

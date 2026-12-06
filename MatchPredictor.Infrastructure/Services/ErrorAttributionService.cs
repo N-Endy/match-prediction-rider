@@ -891,6 +891,7 @@ public sealed class ErrorAttributionService : IErrorAttributionService
             PredictionMarket.Over25Goals => ("over25", false),
             PredictionMarket.Under25Goals => ("under25", false),
             PredictionMarket.Over15Goals => ("over15", false),
+            PredictionMarket.Over05HalfTime => ("over05Ht", false),
             PredictionMarket.HomeWin => ("homeWin", false),
             PredictionMarket.AwayWin => ("awayWin", false),
             PredictionMarket.Draw => ("draw", false),

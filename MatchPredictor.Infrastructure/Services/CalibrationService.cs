@@ -24,7 +24,8 @@ public class CalibrationService : ICalibrationService
         PredictionMarket.HomeWin,
         PredictionMarket.AwayWin,
         PredictionMarket.Draw,
-        PredictionMarket.Over15Goals
+        PredictionMarket.Over15Goals,
+        PredictionMarket.Over05HalfTime
     ];
     private readonly ApplicationDbContext _dbContext;
     private List<MarketCalibrationProfile>? _profiles;

@@ -31,4 +31,8 @@ public class SourceMarketFixture
     public double? DoubleChanceX2Odds { get; set; }
     public double? DoubleChance12Probability { get; set; }
     public double? DoubleChance12Odds { get; set; }
+    public double? Over05HtProbability { get; set; }
+    public double? Over05HtOdds { get; set; }
+    public double? Under05HtProbability { get; set; }
+    public double? Under05HtOdds { get; set; }
 }

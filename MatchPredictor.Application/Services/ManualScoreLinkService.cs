@@ -737,6 +737,9 @@ public sealed class ManualScoreLinkService : IManualScoreLinkService
             "Under2.5Goals" => DetermineOver25Outcome(score),
             "Over1.5Goals" => DetermineOver15Outcome(score),
             "DoubleChance" => DetermineDoubleChanceOutcome(score),
+            "Over0.5HT" => TryParseScore(score, out var htFtH, out var htFtA) && htFtH == 0 && htFtA == 0
+                ? "Under 0.5 HT"
+                : null,
             "StraightWin" => DetermineStraightWinOutcome(score),
             _ => null
         };
@@ -756,6 +759,7 @@ public sealed class ManualScoreLinkService : IManualScoreLinkService
                 DetermineStraightWinOutcome(score) is "Home Win" or "Away Win",
             PredictionMarket.Over15Goals => TryParseScore(score, out var ho15, out var ao15) ? ho15 + ao15 >= 2 : null,
             PredictionMarket.DoubleChance => DetermineDoubleChanceOutcomeOccurred(score, predictedOutcome),
+            PredictionMarket.Over05HalfTime => TryParseScore(score, out var htFtH, out var htFtA) && htFtH == 0 && htFtA == 0 ? false : null,
             _ => null
         };
 
@@ -787,6 +791,9 @@ public sealed class ManualScoreLinkService : IManualScoreLinkService
             PredictionMarket.StraightWin => DetermineStraightWinOutcome(score),
             PredictionMarket.Over15Goals => DetermineOver15Outcome(score),
             PredictionMarket.DoubleChance => DetermineDoubleChanceOutcome(score),
+            PredictionMarket.Over05HalfTime => TryParseScore(score, out var htFtH, out var htFtA) && htFtH == 0 && htFtA == 0
+                ? "Under 0.5 HT"
+                : null,
             _ => null
         };
 

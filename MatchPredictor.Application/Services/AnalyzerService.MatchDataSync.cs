@@ -239,6 +239,8 @@ public partial class AnalyzerService
                     Under25Odds = sourceFixture.Under25Odds,
                     BttsYesOdds = sourceFixture.BttsYesOdds,
                     BttsNoOdds = sourceFixture.BttsNoOdds,
+                    Over05HtOdds = sourceFixture.Over05HtOdds,
+                    Under05HtOdds = sourceFixture.Under05HtOdds,
                     FairHomeWin = fair.HomeWin,
                     FairDraw = fair.Draw,
                     FairAwayWin = fair.AwayWin,
@@ -246,6 +248,8 @@ public partial class AnalyzerService
                     FairUnder25 = fair.Under25,
                     FairBttsYes = fair.Btts,
                     FairBttsNo = fair.Btts is { } bttsYes ? 1.0 - bttsYes : null,
+                    FairOver05Ht = fair.Over05HalfTime,
+                    FairUnder05Ht = fair.Over05HalfTime is { } over05Ht ? 1.0 - over05Ht : null,
                     DeVigMethod = SourceMarketDeVig.ResolveMethod(sourceFixture),
                     CapturedAtUtc = nowUtc
                 });

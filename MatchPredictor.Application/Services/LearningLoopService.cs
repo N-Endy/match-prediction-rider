@@ -1,5 +1,6 @@
 using MatchPredictor.Infrastructure.Persistence;
 using MatchPredictor.Domain.Interfaces;
+using MatchPredictor.Domain.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -19,6 +20,7 @@ public class LearningLoopService : ILearningLoopService
     private readonly IEnsembleWeightTuningService? _ensembleWeightTuningService;
     private readonly IMarketPredictionModelService? _marketPredictionModelService;
     private readonly IBookmakerShrinkageTuningService? _bookmakerShrinkageTuningService;
+    private readonly IMarketPublishReadinessService? _marketPublishReadinessService;
     private readonly ApplicationDbContext _dbContext;
     private readonly ILogger<LearningLoopService> _logger;
 
@@ -30,7 +32,8 @@ public class LearningLoopService : ILearningLoopService
         ILogger<LearningLoopService> logger,
         IEnsembleWeightTuningService? ensembleWeightTuningService = null,
         IMarketPredictionModelService? marketPredictionModelService = null,
-        IBookmakerShrinkageTuningService? bookmakerShrinkageTuningService = null)
+        IBookmakerShrinkageTuningService? bookmakerShrinkageTuningService = null,
+        IMarketPublishReadinessService? marketPublishReadinessService = null)
     {
         _calibrationService = calibrationService;
         _probabilityCorrectionService = probabilityCorrectionService;
@@ -38,6 +41,7 @@ public class LearningLoopService : ILearningLoopService
         _ensembleWeightTuningService = ensembleWeightTuningService;
         _marketPredictionModelService = marketPredictionModelService;
         _bookmakerShrinkageTuningService = bookmakerShrinkageTuningService;
+        _marketPublishReadinessService = marketPublishReadinessService;
         _dbContext = dbContext;
         _logger = logger;
     }
@@ -123,6 +127,25 @@ public class LearningLoopService : ILearningLoopService
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "⚠️ Threshold tuning rebuild failed.");
+        }
+
+        if (_marketPublishReadinessService is not null)
+        {
+            try
+            {
+                _logger.LogInformation("Evaluating Over 0.5 HT shadow-to-live readiness gate...");
+                var readiness = await _marketPublishReadinessService.EvaluateAndPersistOver05HalfTimeAsync();
+                _logger.LogInformation(
+                    "✅ Over 0.5 HT readiness gate evaluated: {Badge} ({Settled}/{Required} settled, coverage {Coverage:P0}).",
+                    readiness.EffectiveBadge,
+                    readiness.SettledSampleCount,
+                    Over05HalfTimeReadinessResult.MinimumSettledSamples,
+                    readiness.SettlementCoverageRate);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "⚠️ Over 0.5 HT readiness gate evaluation failed.");
+            }
         }
     }
 }

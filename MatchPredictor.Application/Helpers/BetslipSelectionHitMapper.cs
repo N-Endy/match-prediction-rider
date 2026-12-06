@@ -202,6 +202,16 @@ public static class BetslipSelectionHitMapper
             return "Under2.5Goals";
         }
 
+        if (market.Contains("Over 0.5 HT", StringComparison.OrdinalIgnoreCase) ||
+            market.Contains("Over0.5HT", StringComparison.OrdinalIgnoreCase) ||
+            market.Contains("1st Half", StringComparison.OrdinalIgnoreCase) ||
+            market.Contains("1H Over 0.5", StringComparison.OrdinalIgnoreCase) ||
+            outcome.Contains("Over 0.5 HT", StringComparison.OrdinalIgnoreCase) ||
+            outcome.Contains("1st Half", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Over0.5HT";
+        }
+
         if (market.Contains("Over 1.5", StringComparison.OrdinalIgnoreCase) ||
             outcome.Contains("Over 1.5", StringComparison.OrdinalIgnoreCase))
         {
@@ -233,9 +243,17 @@ public static class BetslipSelectionHitMapper
         return string.Empty;
     }
 
-    private static bool IsSettled(Prediction prediction) =>
-        !string.IsNullOrWhiteSpace(prediction.ActualScore)
-        || !string.IsNullOrWhiteSpace(prediction.ActualOutcome);
+    private static bool IsSettled(Prediction prediction)
+    {
+        if (string.Equals(prediction.PredictionCategory, "Over0.5HT", StringComparison.OrdinalIgnoreCase))
+        {
+            return !string.IsNullOrWhiteSpace(prediction.ActualOutcome)
+                   || !string.IsNullOrWhiteSpace(prediction.HalfTimeScore);
+        }
+
+        return !string.IsNullOrWhiteSpace(prediction.ActualScore)
+               || !string.IsNullOrWhiteSpace(prediction.ActualOutcome);
+    }
 
     private static string Normalize(string? value) =>
         (value ?? string.Empty).Trim().ToLowerInvariant();

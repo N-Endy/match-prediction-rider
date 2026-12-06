@@ -1,0 +1,51 @@
+@page
+@model MatchPredictor.Web.Pages.Predictions.Over05Ht
+
+@{
+    ViewData["Title"] = "Over 0.5 Half-Time";
+    ViewData["Description"] = "Today’s calibrated Over 0.5 Half-Time (1st Half Goals) card from MatchPredictor — targeting fast-starting fixtures projected for at least one goal before the break.";
+    var today = MatchPredictor.Infrastructure.Utils.DateTimeProvider.GetLocalTime().ToString("dd MMM yyyy");
+}
+
+<div class="mp-container">
+    <div class="mp-page-header">
+        <div>
+            <p class="mp-page-kicker">Today’s card</p>
+            <div class="mp-page-title">
+                <div class="mp-page-title-icon mp-icon-over05ht">⏱️</div>
+                <h1>Over 0.5 Half-Time</h1>
+            </div>
+            <p class="mp-page-subtext">High-tempo fixtures modeled for at least one first-half goal, combining 1H Dixon-Coles, de-vigged 1st-half bookmaker pricing, and calibrated half-time settlement.</p>
+        </div>
+        <div class="mp-date-badge">@today</div>
+    </div>
+
+    <partial name="_PredictionPageFilters" model="Model" />
+
+    @if (Model.VisibleMatchCount > 0)
+    {
+        <div class="mp-predictions-list">
+            @{ int adIndex = 0; }
+            @foreach (var match in Model.FilteredMatches)
+            {
+                if (adIndex > 0 && adIndex % 5 == 0)
+                {
+                    <partial name="_AdBanner" />
+                }
+
+                <partial name="_PredictionCard" model="match" />
+                adIndex++;
+            }
+        </div>
+    }
+    else
+    {
+        <div class="mp-empty-state">
+            <div class="mp-empty-state-icon">⏱️</div>
+            <p>@(Model.TotalMatchCount > 0 ? "No Over 0.5 Half-Time predictions match the current filters." : "No Over 0.5 Half-Time predictions published for today yet.")</p>
+            <p class="mp-empty-state-hint">
+                @(Model.TotalMatchCount > 0 ? "Try widening the filters or checking another kickoff window." : "Over 0.5 HT publishes automatically once its shadow calibration & settlement readiness gates are active.")
+            </p>
+        </div>
+    }
+</div>

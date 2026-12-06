@@ -39,7 +39,8 @@ public class EnsembleWeightTuningService : IEnsembleWeightTuningService
         PredictionMarket.Under25Goals,
         PredictionMarket.HomeWin,
         PredictionMarket.AwayWin,
-        PredictionMarket.Draw
+        PredictionMarket.Draw,
+        PredictionMarket.Over05HalfTime
     ];
 
     private readonly ApplicationDbContext _dbContext;
@@ -452,6 +453,7 @@ public class EnsembleWeightTuningService : IEnsembleWeightTuningService
             PredictionMarket.HomeWin => ("homeWin", false),
             PredictionMarket.AwayWin => ("awayWin", false),
             PredictionMarket.Draw => ("draw", false),
+            PredictionMarket.Over05HalfTime => ("over05Ht", false),
             _ => (string.Empty, false)
         };
 

@@ -29,6 +29,7 @@ public sealed class AnalyticsDataSnapshot
     public SelfAwarenessSummaryDto? SelfAwarenessSummary { get; init; }
     public TipsterEpisodicMemoryDto? TipsterMemory { get; init; }
     public MlXgFeatureReadinessResult? XgFeatureReadiness { get; init; }
+    public Over05HalfTimeReadinessResult? Over05HalfTimeReadiness { get; init; }
 }
 
 public interface IAnalyticsQueries
@@ -45,17 +46,20 @@ public sealed class AnalyticsQueries : IAnalyticsQueries
     private readonly IErrorAttributionService? _errorAttributionService;
     private readonly ITipsterEpisodicMemoryService? _tipsterEpisodicMemoryService;
     private readonly IMlXgFeatureReadiness? _mlXgFeatureReadiness;
+    private readonly IMarketPublishReadinessService? _marketPublishReadinessService;
 
     public AnalyticsQueries(
         ApplicationDbContext dbContext,
         IErrorAttributionService? errorAttributionService = null,
         ITipsterEpisodicMemoryService? tipsterEpisodicMemoryService = null,
-        IMlXgFeatureReadiness? mlXgFeatureReadiness = null)
+        IMlXgFeatureReadiness? mlXgFeatureReadiness = null,
+        IMarketPublishReadinessService? marketPublishReadinessService = null)
     {
         _dbContext = dbContext;
         _errorAttributionService = errorAttributionService;
         _tipsterEpisodicMemoryService = tipsterEpisodicMemoryService;
         _mlXgFeatureReadiness = mlXgFeatureReadiness;
+        _marketPublishReadinessService = marketPublishReadinessService;
     }
 
     public async Task<AnalyticsDataSnapshot> GetSnapshotAsync(
@@ -155,6 +159,9 @@ public sealed class AnalyticsQueries : IAnalyticsQueries
         var xgReadinessService = _mlXgFeatureReadiness ?? new MlXgFeatureReadiness(_dbContext);
         var xgFeatureReadiness = await xgReadinessService.EvaluateAsync(cancellationToken);
 
+        var htReadinessService = _marketPublishReadinessService ?? new MarketPublishReadinessService(_dbContext);
+        var over05HalfTimeReadiness = await htReadinessService.GetOver05HalfTimeReadinessAsync(cancellationToken);
+
         return new AnalyticsDataSnapshot
         {
             Predictions = predictions,
@@ -173,7 +180,8 @@ public sealed class AnalyticsQueries : IAnalyticsQueries
             LatestFeatureDrift = latestFeatureDrift,
             SelfAwarenessSummary = selfAwarenessSummary,
             TipsterMemory = tipsterMemory,
-            XgFeatureReadiness = xgFeatureReadiness
+            XgFeatureReadiness = xgFeatureReadiness,
+            Over05HalfTimeReadiness = over05HalfTimeReadiness
         };
     }
 }

@@ -15,6 +15,7 @@ public static class PredictionSettingsExtensions
             PredictionMarket.StraightWin => settings.HomeWinStrong,
             PredictionMarket.Over15Goals => settings.OverOneFiveStrongThreshold,
             PredictionMarket.DoubleChance => settings.DoubleChanceStrongThreshold,
+            PredictionMarket.Over05HalfTime => settings.Over05HalfTimeStrongThreshold,
             _ => 0.0
         };
     }

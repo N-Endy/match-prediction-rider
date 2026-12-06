@@ -59,7 +59,7 @@ public static partial class QuickSlipParser
         // If no market was named and no team specified, ask clarification
         if (markets.Count == 0 && teams.Count == 0)
         {
-            questions.Add("Which market do you prefer? (e.g. BTTS, Over 2.5 Goals, Over 1.5 Goals, Double Chance, Straight Win, or Draw)");
+            questions.Add("Which market do you prefer? (e.g. BTTS, Over 2.5 Goals, Over 1.5 Goals, Over 0.5 HT, Double Chance, Straight Win, or Draw)");
         }
 
         var isAmbiguous = questions.Count > 0;
@@ -89,6 +89,12 @@ public static partial class QuickSlipParser
             markets.Add(PredictionMarket.BothTeamsScore);
         }
 
+        // Over 0.5 Half-Time (1st Half Goals)
+        if (Regex.IsMatch(lower, @"\b(o0\.5\s*ht|over\s*0\.5\s*(ht|1h|1st\s*half|first\s*half|half\s*time)|1st\s*half\s*(over\s*0\.5|goal)|first\s*half\s*(over\s*0\.5|goal)|1h\s*(over\s*0\.5|goal)|ht\s*over\s*0\.5|over0\.5ht)\b"))
+        {
+            markets.Add(PredictionMarket.Over05HalfTime);
+        }
+
         // Over 1.5
         if (Regex.IsMatch(lower, @"\b(o1\.5|over\s*1\.5|over\s*1(?!\.5|\s*x|x)|o15)\b"))
         {
@@ -115,7 +121,7 @@ public static partial class QuickSlipParser
 
         // Straight Win / 1X2
         if (Regex.IsMatch(lower, @"\b(straight\s*wins?|home\s*wins?|away\s*wins?|1x2|winners?|wins?)\b") &&
-            !Regex.IsMatch(lower, @"\b(over\s*2|under\s*2|over\s*1|o1\.5|btts|gg|double\s*chance)\b"))
+            !Regex.IsMatch(lower, @"\b(over\s*2|under\s*2|over\s*1|o1\.5|over\s*0\.5|1st\s*half|first\s*half|btts|gg|double\s*chance)\b"))
         {
             markets.Add(PredictionMarket.StraightWin);
         }

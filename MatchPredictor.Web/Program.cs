@@ -117,6 +117,7 @@ builder.Services.AddScoped<IFixtureFeatureService, FixtureFeatureService>();
 builder.Services.AddScoped<ITeamMatchStatsSyncService, TeamMatchStatsSyncService>();
 builder.Services.AddScoped<IStatisticalCoverageDiagnostics, StatisticalCoverageDiagnostics>();
 builder.Services.AddScoped<IMlXgFeatureReadiness, MlXgFeatureReadiness>();
+builder.Services.AddScoped<IMarketPublishReadinessService, MarketPublishReadinessService>();
 builder.Services.AddScoped<IMarketPredictionModelService, MarketPredictionModelService>();
 builder.Services.AddScoped<IProbabilityCorrectionService, ProbabilityCorrectionService>();
 builder.Services.AddScoped<IThresholdTuningService, ThresholdTuningService>();

@@ -62,6 +62,9 @@ public class ProbabilityCalculator : IProbabilityCalculator
             var sourceOver25 = hasOverUnder ? overUnder25.over25 : 0.0;
             var sourceUnder25 = hasOverUnder ? Math.Clamp(1.0 - sourceOver25, 0.0, 1.0) : 0.0;
             var sourceOver15 = match.OverOnePointFive > 0 ? match.OverOnePointFive : (sourceOver25 > 0 ? Math.Min(sourceOver25 + 0.20, 1.0) : 0.0);
+            var fallbackOver05Ht = sourceOver15 > 0
+                ? Math.Clamp(sourceOver15 * 0.86, 0.0, 0.92)
+                : (sourceOver25 > 0 ? Math.Clamp(sourceOver25 + 0.14, 0.0, 0.92) : 0.0);
             return new MatchProbabilities(
                 Btts: match.TryGetNormalizedBttsPair(out var bttsPair) ? bttsPair.yes : 0.0,
                 Over25: sourceOver25,
@@ -72,7 +75,8 @@ public class ProbabilityCalculator : IProbabilityCalculator
                 Over15: sourceOver15,
                 DoubleChance1X: Math.Clamp(homeWinSource + drawSource, 0.0, 1.0),
                 DoubleChanceX2: Math.Clamp(awayWinSource + drawSource, 0.0, 1.0),
-                DoubleChance12: Math.Clamp(homeWinSource + awayWinSource, 0.0, 1.0));
+                DoubleChance12: Math.Clamp(homeWinSource + awayWinSource, 0.0, 1.0),
+                Over05HalfTime: fallbackOver05Ht);
         }
 
         var strengthBias = EstimateStrengthBias(match, homeWinSource, awayWinSource);
@@ -161,6 +165,7 @@ public class ProbabilityCalculator : IProbabilityCalculator
         var dc1X = Math.Clamp(homeWin + draw, 0.0, 1.0);
         var dcX2 = Math.Clamp(awayWin + draw, 0.0, 1.0);
         var dc12 = Math.Clamp(homeWin + awayWin, 0.0, 1.0);
+        var over05HalfTime = ComputeFirstHalfOver05Probability(homeXg, awayXg, settings);
 
         return new MatchProbabilities(
             Btts: Math.Clamp(btts, 0.0, 1.0),
@@ -172,7 +177,24 @@ public class ProbabilityCalculator : IProbabilityCalculator
             Over15: Math.Clamp(over15, 0.0, 1.0),
             DoubleChance1X: dc1X,
             DoubleChanceX2: dcX2,
-            DoubleChance12: dc12);
+            DoubleChance12: dc12,
+            Over05HalfTime: over05HalfTime);
+    }
+
+    internal static double ComputeFirstHalfOver05Probability(
+        double homeXg,
+        double awayXg,
+        ProbabilityCalculatorSettings settings)
+    {
+        var share = Math.Clamp(settings.DefaultFirstHalfGoalShare, 0.30, 0.55);
+        var lambda1H = Math.Max(homeXg * share, 0.02);
+        var mu1H = Math.Max(awayXg * share, 0.02);
+        var rho1H = Math.Clamp(settings.FirstHalfDixonColesRho, -0.20, 0.10);
+
+        // Dixon-Coles zero-zero adjustment tau(0, 0) = 1 - lambda * mu * rho
+        var tau00 = Math.Max(0.05, 1.0 - (lambda1H * mu1H * rho1H));
+        var p00 = Math.Min(0.99, Math.Exp(-(lambda1H + mu1H)) * tau00);
+        return Math.Clamp(1.0 - p00, 0.05, 0.96);
     }
 
     private static double EstimateTotalXg(MatchData match, ProbabilityCalculatorSettings settings)

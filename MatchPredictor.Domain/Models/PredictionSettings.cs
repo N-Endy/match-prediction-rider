@@ -10,6 +10,7 @@ public class PredictionSettings
     public double DrawStrongThreshold { get; set; } = 0.30;
     public double OverOneFiveStrongThreshold { get; set; } = 0.74;
     public double DoubleChanceStrongThreshold { get; set; } = 0.74;
+    public double Over05HalfTimeStrongThreshold { get; set; } = 0.74;
 
     /// <summary>
     /// Minimum Dominance Ratio (P(Win) / (P(Draw) + P(Loss))) required to publish a Straight Win.
@@ -55,6 +56,27 @@ public class PredictionSettings
     /// When true, also allows publishing Double Chance "12" (no draw) in attacking open fixtures.
     /// </summary>
     public bool EnableDoubleChance12 { get; set; } = false;
+
+    /// <summary>
+    /// Publish gate mode for Over 0.5 Half-Time predictions:
+    /// "Shadow" (record &amp; settle only), "Auto" (auto-promote when nightly readiness gate passes), or "Live" (force publish).
+    /// </summary>
+    public string Over05HalfTimePublishMode { get; set; } = "Auto";
+
+    /// <summary>
+    /// Minimum projected full-time total xG required before publishing an Over 0.5 Half-Time pick.
+    /// </summary>
+    public double MinTotalXgForOver05HalfTime { get; set; } = 2.15;
+
+    /// <summary>
+    /// Minimum Over 1.5 FT calibrated probability required to confirm open-game tempo for Over 0.5 HT.
+    /// </summary>
+    public double MinOver15ForOver05HalfTime { get; set; } = 0.72;
+
+    /// <summary>
+    /// Minimum decimal odds floor for Over 0.5 Half-Time picks in value bets and automated betslips.
+    /// </summary>
+    public double MinOver05HalfTimeOdds { get; set; } = 1.25;
 
     /// <summary>
     /// Minimum Draw Affinity Index (P(Under 2.5) * (1 - |P_Home - P_Away|)) required to publish a Draw.

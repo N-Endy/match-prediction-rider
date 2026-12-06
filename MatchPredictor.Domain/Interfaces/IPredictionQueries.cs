@@ -11,6 +11,7 @@ public interface IPredictionQueries
     Task<IReadOnlyList<Prediction>> GetDrawAsync(DateTime date);
     Task<IReadOnlyList<Prediction>> GetOver15Async(DateTime date) => Task.FromResult<IReadOnlyList<Prediction>>([]);
     Task<IReadOnlyList<Prediction>> GetDoubleChanceAsync(DateTime date) => Task.FromResult<IReadOnlyList<Prediction>>([]);
+    Task<IReadOnlyList<Prediction>> GetOver05HalfTimeAsync(DateTime date) => Task.FromResult<IReadOnlyList<Prediction>>([]);
 
     /// <summary>
     /// Recent settled, published, current-revision picks for the public results track record.

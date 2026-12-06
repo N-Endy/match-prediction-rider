@@ -75,6 +75,7 @@ public static class PredictionDisplayHelper
             "StraightWin" when string.Equals(prediction.PredictedOutcome, "Away Win", StringComparison.OrdinalIgnoreCase) => "mp-badge-win-away",
             "StraightWin" => "mp-badge-win-home",
             "Over1.5Goals" => "mp-badge-over15",
+            "Over0.5HT" => "mp-badge-over05ht",
             "DoubleChance" => "mp-badge-double-chance",
             _ => "mp-badge-combined"
         };
@@ -89,6 +90,7 @@ public static class PredictionDisplayHelper
             "Draw" => "Draw",
             "StraightWin" => prediction.PredictedOutcome ?? "Win",
             "Over1.5Goals" => prediction.PredictedOutcome ?? "Over 1.5",
+            "Over0.5HT" => prediction.PredictedOutcome ?? "Over 0.5 HT",
             "DoubleChance" => prediction.PredictedOutcome ?? "Double Chance",
             _ => prediction.PredictedOutcome ?? prediction.PredictionCategory
         };
@@ -104,9 +106,23 @@ public static class PredictionDisplayHelper
             "Draw" => "1X2",
             "StraightWin" => "StraightWin",
             "Over1.5Goals" => "Over1.5",
+            "Over0.5HT" => "Over0.5HT",
             "DoubleChance" => "DoubleChance",
             _ => prediction.PredictionCategory
         };
+    }
+
+    public static string FormatCardScore(Prediction prediction)
+    {
+        if (string.Equals(prediction.PredictionCategory, "Over0.5HT", StringComparison.OrdinalIgnoreCase) &&
+            !string.IsNullOrWhiteSpace(prediction.HalfTimeScore))
+        {
+            return !string.IsNullOrWhiteSpace(prediction.ActualScore)
+                ? $"HT {prediction.HalfTimeScore} (FT {prediction.ActualScore})"
+                : $"HT {prediction.HalfTimeScore}";
+        }
+
+        return prediction.ActualScore ?? string.Empty;
     }
 
     public static string GetConfidenceChip(Prediction prediction)

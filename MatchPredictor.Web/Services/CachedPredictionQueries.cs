@@ -43,6 +43,9 @@ public class CachedPredictionQueries : IPredictionQueries
     public Task<IReadOnlyList<Prediction>> GetDoubleChanceAsync(DateTime date) =>
         GetOrCreateAsync($"predictions:doublechance:{date:yyyy-MM-dd}", () => _inner.GetDoubleChanceAsync(date));
 
+    public Task<IReadOnlyList<Prediction>> GetOver05HalfTimeAsync(DateTime date) =>
+        GetOrCreateAsync($"predictions:over05ht:{date:yyyy-MM-dd}", () => _inner.GetOver05HalfTimeAsync(date));
+
     public Task<IReadOnlyList<Prediction>> GetRecentSettledPublishedAsync(int days = 30)
     {
         var windowDays = Math.Clamp(days, 1, 90);

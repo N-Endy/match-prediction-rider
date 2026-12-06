@@ -441,6 +441,7 @@ public class ForecastEvaluationService : IForecastEvaluationService
             "Over2.5Goals" => PredictionMarket.Over25Goals.ToDisplayName(),
             "Under2.5Goals" => PredictionMarket.Under25Goals.ToDisplayName(),
             "Over1.5Goals" => PredictionMarket.Over15Goals.ToDisplayName(),
+            "Over0.5HT" => PredictionMarket.Over05HalfTime.ToDisplayName(),
             "DoubleChance" => PredictionMarket.DoubleChance.ToDisplayName(),
             "StraightWin" => PredictionMarket.StraightWin.ToDisplayName(),
             "Draw" => PredictionMarket.Draw.ToDisplayName(),
@@ -501,6 +502,7 @@ public class ForecastEvaluationService : IForecastEvaluationService
             "Over2.5Goals" => forecast.Market == PredictionMarket.Over25Goals,
             "Under2.5Goals" => forecast.Market == PredictionMarket.Under25Goals,
             "Over1.5Goals" => forecast.Market == PredictionMarket.Over15Goals,
+            "Over0.5HT" => forecast.Market == PredictionMarket.Over05HalfTime,
             "DoubleChance" => forecast.Market == PredictionMarket.DoubleChance,
             "StraightWin" => forecast.Market == PredictionMarket.StraightWin,
             "Draw" => forecast.Market == PredictionMarket.Draw,
@@ -520,6 +522,23 @@ public class ForecastEvaluationService : IForecastEvaluationService
 
     internal static bool IsPredictionCorrectForAnalytics(Prediction prediction)
     {
+        if (string.Equals(prediction.PredictionCategory, "Over0.5HT", StringComparison.OrdinalIgnoreCase))
+        {
+            if (TryParseScore(prediction.HalfTimeScore, out var htHome, out var htAway))
+            {
+                return htHome + htAway >= 1;
+            }
+
+            if (!prediction.IsLive &&
+                TryParseScore(prediction.ActualScore, out var ftHome, out var ftAway) &&
+                ftHome == 0 && ftAway == 0)
+            {
+                return false;
+            }
+
+            return OutcomesMatch(prediction.PredictedOutcome, ResolvePredictionActualOutcome(prediction));
+        }
+
         if (TryParseScore(prediction.ActualScore, out var homeGoals, out var awayGoals))
         {
             return prediction.PredictionCategory switch
@@ -549,6 +568,23 @@ public class ForecastEvaluationService : IForecastEvaluationService
         if (HasStoredActualOutcome(prediction))
         {
             return prediction.ActualOutcome;
+        }
+
+        if (string.Equals(prediction.PredictionCategory, "Over0.5HT", StringComparison.OrdinalIgnoreCase))
+        {
+            if (TryParseScore(prediction.HalfTimeScore, out var htHome, out var htAway))
+            {
+                return htHome + htAway >= 1 ? "Over 0.5 HT" : "Under 0.5 HT";
+            }
+
+            if (!prediction.IsLive &&
+                TryParseScore(prediction.ActualScore, out var ftHome, out var ftAway) &&
+                ftHome == 0 && ftAway == 0)
+            {
+                return "Under 0.5 HT";
+            }
+
+            return null;
         }
 
         if (prediction.IsLive)

@@ -45,6 +45,9 @@ namespace MatchPredictor.Infrastructure.Migrations
                     b.Property<bool>("BTTSLabel")
                         .HasColumnType("boolean");
 
+                    b.Property<string>("HalfTimeScore")
+                        .HasColumnType("text");
+
                     b.Property<string>("HomeTeam")
                         .IsRequired()
                         .HasColumnType("text");
@@ -636,6 +639,15 @@ namespace MatchPredictor.Infrastructure.Migrations
                     b.Property<double?>("AwayFormPointsPerMatch")
                         .HasColumnType("double precision");
 
+                    b.Property<double?>("AwayHtGoalsAgainstPerMatch")
+                        .HasColumnType("double precision");
+
+                    b.Property<double?>("AwayHtGoalsForPerMatch")
+                        .HasColumnType("double precision");
+
+                    b.Property<double?>("AwayOver05HtRate")
+                        .HasColumnType("double precision");
+
                     b.Property<double?>("AwayRestDays")
                         .HasColumnType("double precision");
 
@@ -669,6 +681,15 @@ namespace MatchPredictor.Infrastructure.Migrations
                         .HasColumnType("double precision");
 
                     b.Property<double?>("HomeFormPointsPerMatch")
+                        .HasColumnType("double precision");
+
+                    b.Property<double?>("HomeHtGoalsAgainstPerMatch")
+                        .HasColumnType("double precision");
+
+                    b.Property<double?>("HomeHtGoalsForPerMatch")
+                        .HasColumnType("double precision");
+
+                    b.Property<double?>("HomeOver05HtRate")
                         .HasColumnType("double precision");
 
                     b.Property<double?>("HomeRestDays")
@@ -746,6 +767,9 @@ namespace MatchPredictor.Infrastructure.Migrations
 
                     b.Property<string>("FixtureKey")
                         .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("HalfTimeScore")
                         .HasColumnType("text");
 
                     b.Property<string>("HomeTeam")
@@ -1167,7 +1191,13 @@ namespace MatchPredictor.Infrastructure.Migrations
                     b.Property<double?>("FairHomeWin")
                         .HasColumnType("double precision");
 
+                    b.Property<double?>("FairOver05Ht")
+                        .HasColumnType("double precision");
+
                     b.Property<double?>("FairOver25")
+                        .HasColumnType("double precision");
+
+                    b.Property<double?>("FairUnder05Ht")
                         .HasColumnType("double precision");
 
                     b.Property<double?>("FairUnder25")
@@ -1194,12 +1224,18 @@ namespace MatchPredictor.Infrastructure.Migrations
                     b.Property<DateOnly>("MatchLocalDate")
                         .HasColumnType("date");
 
+                    b.Property<double?>("Over05HtOdds")
+                        .HasColumnType("double precision");
+
                     b.Property<double?>("Over25Odds")
                         .HasColumnType("double precision");
 
                     b.Property<string>("SourceName")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<double?>("Under05HtOdds")
+                        .HasColumnType("double precision");
 
                     b.Property<double?>("Under25Odds")
                         .HasColumnType("double precision");
@@ -1211,6 +1247,69 @@ namespace MatchPredictor.Infrastructure.Migrations
                     b.HasIndex("MatchLocalDate", "FixtureKey", "SourceName");
 
                     b.ToTable("MarketOddsSnapshots");
+                });
+
+            modelBuilder.Entity("MatchPredictor.Domain.Models.MarketPublishGateState", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<double>("BaselineBrierScore")
+                        .HasColumnType("double precision");
+
+                    b.Property<int>("DistinctDaysCount")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("IsPausedForLowCoverage")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IsPromoted")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime>("LastEvaluatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("Market")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("PromotedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("SettledSampleCount")
+                        .HasColumnType("integer");
+
+                    b.Property<double>("SettlementCoverageRate")
+                        .HasColumnType("double precision");
+
+                    b.Property<double>("ShadowBrierScore")
+                        .HasColumnType("double precision");
+
+                    b.Property<double>("ShadowEce")
+                        .HasColumnType("double precision");
+
+                    b.Property<int>("ShadowQualifyingSampleCount")
+                        .HasColumnType("integer");
+
+                    b.Property<double>("ShadowThresholdHitRate")
+                        .HasColumnType("double precision");
+
+                    b.Property<string>("StatusReason")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)");
+
+                    b.Property<double>("Trailing7DayCoverageRate")
+                        .HasColumnType("double precision");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Market")
+                        .IsUnique();
+
+                    b.ToTable("MarketPublishGateStates");
                 });
 
             modelBuilder.Entity("MatchPredictor.Domain.Models.MatchData", b =>
@@ -1831,6 +1930,9 @@ namespace MatchPredictor.Infrastructure.Migrations
 
                     b.Property<string>("FixtureKey")
                         .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("HalfTimeScore")
                         .HasColumnType("text");
 
                     b.Property<string>("HomeTeam")

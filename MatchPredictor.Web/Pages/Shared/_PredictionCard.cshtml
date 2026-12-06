@@ -62,18 +62,19 @@
     </div>
 
     <div class="mp-card-badges">
-        @if (!string.IsNullOrEmpty(Model.ActualScore))
+        @if (!string.IsNullOrEmpty(Model.ActualScore) || !string.IsNullOrEmpty(Model.HalfTimeScore))
         {
             var scoreClass = MatchPredictor.Web.Helpers.PredictionDisplayHelper.GetScoreClass(Model, nowUtc);
+            var displayScore = MatchPredictor.Web.Helpers.PredictionDisplayHelper.FormatCardScore(Model);
 
             if (isActuallyLive)
             {
-                <span class="mp-score @scoreClass mp-score-value" data-prediction-id="@Model.Id"><span class="mp-live-indicator"></span>@Model.ActualScore</span>
+                <span class="mp-score @scoreClass mp-score-value" data-prediction-id="@Model.Id"><span class="mp-live-indicator"></span>@displayScore</span>
             }
             else
             {
                 <span class="mp-score @scoreClass mp-score-value" data-prediction-id="@Model.Id">
-                    @Model.ActualScore
+                    @displayScore
                 </span>
             }
         }

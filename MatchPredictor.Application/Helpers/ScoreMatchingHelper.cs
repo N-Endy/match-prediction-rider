@@ -53,6 +53,7 @@ public static class ScoreMatchingHelper
                     "Under2.5Goals"  => DetermineOver25Outcome(match.Score),
                     "Over1.5Goals"   => DetermineOver15Outcome(match.Score),
                     "DoubleChance"   => DetermineDoubleChanceOutcome(match.Score),
+                    "Over0.5HT"      => DetermineOver05HalfTimeOutcome(null, match.Score, match.IsLive),
                     "StraightWin"    => DetermineStraightWinOutcome(match.Score),
                     _                => null
                 };
@@ -82,6 +83,10 @@ public static class ScoreMatchingHelper
 
             if (match == null) continue;
 
+            if (!string.IsNullOrWhiteSpace(match.HalfTimeScore))
+            {
+                prediction.HalfTimeScore = match.HalfTimeScore;
+            }
             prediction.ActualScore = match.Score;
             prediction.IsLive = match.IsLive;
             prediction.ActualOutcome = prediction.PredictionCategory switch
@@ -92,6 +97,7 @@ public static class ScoreMatchingHelper
                 "Under2.5Goals"  => DetermineOver25Outcome(match.Score),
                 "Over1.5Goals"   => DetermineOver15Outcome(match.Score),
                 "DoubleChance"   => DetermineDoubleChanceOutcome(match.Score),
+                "Over0.5HT"      => DetermineOver05HalfTimeOutcome(match.HalfTimeScore, match.Score, match.IsLive),
                 "StraightWin"    => DetermineStraightWinOutcome(match.Score),
                 _                => null
             };
@@ -273,5 +279,28 @@ public static class ScoreMatchingHelper
         if (h > a) return "1X, 12";
         if (h == a) return "1X, X2";
         return "X2, 12";
+    }
+
+    private static string? DetermineOver05HalfTimeOutcome(string? halfTimeScore, string fullTimeScore, bool isLive)
+    {
+        if (!string.IsNullOrWhiteSpace(halfTimeScore))
+        {
+            var (htH, htA, htValid) = ParseScore(halfTimeScore);
+            if (htValid)
+            {
+                return (htH + htA) >= 1 ? "Over 0.5 HT" : "Under 0.5 HT";
+            }
+        }
+
+        if (!isLive)
+        {
+            var (ftH, ftA, ftValid) = ParseScore(fullTimeScore);
+            if (ftValid && ftH == 0 && ftA == 0)
+            {
+                return "Under 0.5 HT";
+            }
+        }
+
+        return null;
     }
 }

@@ -10,6 +10,7 @@ public class AiChatRequestedMarket
     {
         "BothTeamsScore" => "BTTS",
         "Over1.5Goals" => "Over 1.5",
+        "Over0.5HT" => "Over 0.5 HT",
         "Over2.5Goals" => "Over 2.5",
         "Under2.5Goals" => "Under 2.5",
         "DoubleChance" => "Double Chance",

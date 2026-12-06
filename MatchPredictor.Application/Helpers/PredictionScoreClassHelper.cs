@@ -22,6 +22,19 @@ public static partial class PredictionScoreClassHelper
             return "mp-score-live";
         }
 
+        if (string.Equals(prediction.PredictionCategory, "Over0.5HT", StringComparison.OrdinalIgnoreCase))
+        {
+            var htScore = ResolveHalfTimeScoreForEvaluation(prediction);
+            if (string.IsNullOrWhiteSpace(htScore) && string.IsNullOrWhiteSpace(prediction.ActualOutcome))
+            {
+                return "mp-score-live";
+            }
+
+            return IsPredictionCorrect(prediction)
+                ? "mp-score-correct"
+                : "mp-score-incorrect";
+        }
+
         if (isActuallyLive)
         {
             return IsLivePredictionCorrect(prediction)
@@ -46,6 +59,17 @@ public static partial class PredictionScoreClassHelper
 
     public static bool IsPredictionCorrect(Prediction prediction)
     {
+        if (string.Equals(prediction.PredictionCategory, "Over0.5HT", StringComparison.OrdinalIgnoreCase))
+        {
+            var htScore = ResolveHalfTimeScoreForEvaluation(prediction);
+            if (TryParseScore(htScore, out var htHome, out var htAway))
+            {
+                return DoesOver05HalfTimePredictionMatch(prediction.PredictedOutcome, htHome, htAway);
+            }
+
+            return OutcomesMatch(prediction.PredictedOutcome, prediction.ActualOutcome);
+        }
+
         if (TryParseScore(prediction.ActualScore, out var homeGoals, out var awayGoals))
         {
             return prediction.PredictionCategory switch
@@ -193,6 +217,37 @@ public static partial class PredictionScoreClassHelper
         }
 
         return isOver15;
+    }
+
+    private static string? ResolveHalfTimeScoreForEvaluation(Prediction prediction)
+    {
+        if (TryParseScore(prediction.HalfTimeScore, out var htH, out var htA))
+        {
+            return $"{htH}:{htA}";
+        }
+
+        if (!prediction.IsLive &&
+            TryParseScore(prediction.ActualScore, out var ftH, out var ftA) &&
+            ftH == 0 &&
+            ftA == 0)
+        {
+            return "0:0";
+        }
+
+        return null;
+    }
+
+    private static bool DoesOver05HalfTimePredictionMatch(string? predictedOutcome, int htHomeGoals, int htAwayGoals)
+    {
+        var isOver05Ht = htHomeGoals + htAwayGoals >= 1;
+        var normalized = NormalizeOutcome(predictedOutcome);
+
+        if (normalized.Contains("under"))
+        {
+            return !isOver05Ht;
+        }
+
+        return isOver05Ht;
     }
 
     private static bool DoesDoubleChancePredictionMatch(string? predictedOutcome, int homeGoals, int awayGoals)

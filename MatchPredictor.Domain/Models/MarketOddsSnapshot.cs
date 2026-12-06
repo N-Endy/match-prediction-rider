@@ -30,6 +30,8 @@ public class MarketOddsSnapshot
     public double? Under25Odds { get; set; }
     public double? BttsYesOdds { get; set; }
     public double? BttsNoOdds { get; set; }
+    public double? Over05HtOdds { get; set; }
+    public double? Under05HtOdds { get; set; }
 
     // De-vigged fair probabilities (margin removed; see DeVigMethod).
     public double? FairHomeWin { get; set; }
@@ -39,6 +41,8 @@ public class MarketOddsSnapshot
     public double? FairUnder25 { get; set; }
     public double? FairBttsYes { get; set; }
     public double? FairBttsNo { get; set; }
+    public double? FairOver05Ht { get; set; }
+    public double? FairUnder05Ht { get; set; }
 
     /// <summary>De-vig method used, e.g. "Shin+Power" or "Proportional" (fallback).</summary>
     public string DeVigMethod { get; set; } = string.Empty;

@@ -53,6 +53,8 @@ public sealed class FixtureFeatureService : IFixtureFeatureService
             .OrderByDescending(score => score.MatchTime)
             .ToListAsync(cancellationToken);
 
+        var halfTimeHistory = await LoadHalfTimeHistoryAsync(historyStart, earliestKickoff, cancellationToken);
+
         var existingFixtureKeys = await _dbContext.FixtureFeatureSnapshots
             .AsNoTracking()
             .Where(snapshot => snapshot.CapturedAtUtc >= nowUtc.AddHours(-6))
@@ -71,7 +73,7 @@ public sealed class FixtureFeatureService : IFixtureFeatureService
                 continue;
             }
 
-            var snapshot = BuildInternalSnapshot(fixture, history, nowUtc);
+            var snapshot = BuildInternalSnapshot(fixture, history, halfTimeHistory, nowUtc);
             if (!string.IsNullOrWhiteSpace(apiKey))
             {
                 await EnrichFromApiFootballAsync(snapshot, apiKey, apiCache, cancellationToken);
@@ -93,6 +95,7 @@ public sealed class FixtureFeatureService : IFixtureFeatureService
     private FixtureFeatureSnapshot BuildInternalSnapshot(
         MatchData fixture,
         IReadOnlyList<MatchScore> history,
+        IReadOnlyList<HalfTimeHistoryRow> halfTimeHistory,
         DateTime capturedAtUtc)
     {
         var cutoffUtc = fixture.MatchDateTime ?? capturedAtUtc;
@@ -123,6 +126,8 @@ public sealed class FixtureFeatureService : IFixtureFeatureService
         var homeForm = SummarizeTeamForm(homeHistory, fixture.HomeTeam, fixture.League);
         var awayForm = SummarizeTeamForm(awayHistory, fixture.AwayTeam, fixture.League);
         var h2hSummary = SummarizeHeadToHead(h2h, fixture.HomeTeam, fixture.AwayTeam, fixture.League);
+        var homeHtForm = SummarizeHalfTimeForm(halfTimeHistory, fixture.HomeTeam, fixture.League, cutoffUtc);
+        var awayHtForm = SummarizeHalfTimeForm(halfTimeHistory, fixture.AwayTeam, fixture.League, cutoffUtc);
 
         return new FixtureFeatureSnapshot
         {
@@ -144,9 +149,98 @@ public sealed class FixtureFeatureService : IFixtureFeatureService
             AwayFormGoalsAgainstPerMatch = awayForm.GoalsAgainstPerMatch,
             HeadToHeadHomeWins = h2hSummary.HomeWins,
             HeadToHeadDraws = h2hSummary.Draws,
-            HeadToHeadAwayWins = h2hSummary.AwayWins
+            HeadToHeadAwayWins = h2hSummary.AwayWins,
+            HomeHtGoalsForPerMatch = homeHtForm.GoalsForPerMatch,
+            AwayHtGoalsForPerMatch = awayHtForm.GoalsForPerMatch,
+            HomeHtGoalsAgainstPerMatch = homeHtForm.GoalsAgainstPerMatch,
+            AwayHtGoalsAgainstPerMatch = awayHtForm.GoalsAgainstPerMatch,
+            HomeOver05HtRate = homeHtForm.Over05HtRate,
+            AwayOver05HtRate = awayHtForm.Over05HtRate
         };
     }
+
+    private async Task<List<HalfTimeHistoryRow>> LoadHalfTimeHistoryAsync(
+        DateTime historyStart,
+        DateTime earliestKickoff,
+        CancellationToken cancellationToken)
+    {
+        var sofaRows = await _dbContext.SofaScoreMatchScores
+            .AsNoTracking()
+            .Where(s => !s.IsLive && s.HalfTimeScore != null && s.MatchTime >= historyStart && s.MatchTime < earliestKickoff)
+            .OrderByDescending(s => s.MatchTime)
+            .Select(s => new HalfTimeHistoryRow(s.HomeTeam, s.AwayTeam, s.League, s.MatchTime, s.HalfTimeScore!))
+            .ToListAsync(cancellationToken);
+
+        var aiRows = await _dbContext.AiScoreMatchScores
+            .AsNoTracking()
+            .Where(s => !s.IsLive && s.HalfTimeScore != null && s.MatchTime >= historyStart && s.MatchTime < earliestKickoff)
+            .OrderByDescending(s => s.MatchTime)
+            .Select(s => new HalfTimeHistoryRow(s.HomeTeam, s.AwayTeam, s.League, s.MatchTime, s.HalfTimeScore!))
+            .ToListAsync(cancellationToken);
+
+        return sofaRows
+            .Concat(aiRows)
+            .OrderByDescending(row => row.MatchTime)
+            .ToList();
+    }
+
+    private static (double? GoalsForPerMatch, double? GoalsAgainstPerMatch, double? Over05HtRate) SummarizeHalfTimeForm(
+        IReadOnlyList<HalfTimeHistoryRow> history,
+        string? teamName,
+        string? league,
+        DateTime cutoffUtc)
+    {
+        if (string.IsNullOrWhiteSpace(teamName) || history.Count == 0)
+        {
+            return (null, null, null);
+        }
+
+        var teamMatches = history
+            .Where(row => row.MatchTime < cutoffUtc)
+            .Where(row => TeamMatches(row.HomeTeam, teamName, row.League, league) ||
+                          TeamMatches(row.AwayTeam, teamName, row.League, league))
+            .Take(FormWindow)
+            .ToList();
+
+        var parsedCount = 0;
+        var goalsFor = 0;
+        var goalsAgainst = 0;
+        var over05Hits = 0;
+
+        foreach (var row in teamMatches)
+        {
+            if (!TryParseScore(row.HalfTimeScore, out var homeGoals, out var awayGoals))
+            {
+                continue;
+            }
+
+            var isHome = TeamMatches(row.HomeTeam, teamName, row.League, league);
+            goalsFor += isHome ? homeGoals : awayGoals;
+            goalsAgainst += isHome ? awayGoals : homeGoals;
+            if (homeGoals + awayGoals >= 1)
+            {
+                over05Hits++;
+            }
+            parsedCount++;
+        }
+
+        if (parsedCount == 0)
+        {
+            return (null, null, null);
+        }
+
+        return (
+            goalsFor / (double)parsedCount,
+            goalsAgainst / (double)parsedCount,
+            over05Hits / (double)parsedCount);
+    }
+
+    private sealed record HalfTimeHistoryRow(
+        string HomeTeam,
+        string AwayTeam,
+        string League,
+        DateTime MatchTime,
+        string HalfTimeScore);
 
     private async Task EnrichFromApiFootballAsync(
         FixtureFeatureSnapshot snapshot,

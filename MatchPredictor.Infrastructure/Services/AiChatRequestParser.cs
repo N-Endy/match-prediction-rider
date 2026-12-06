@@ -1194,6 +1194,18 @@ public partial class AiChatRequestParser
             return "BothTeamsScore";
         }
 
+        if (normalized.Contains("over0.5ht") ||
+            normalized.Contains("over05ht") ||
+            normalized.Contains("o0.5ht") ||
+            normalized.Contains("1sthalf") ||
+            normalized.Contains("firsthalf") ||
+            normalized.Contains("halftimegoal") ||
+            normalized.Contains("1hover0.5") ||
+            normalized.Contains("htover0.5"))
+        {
+            return "Over0.5HT";
+        }
+
         if (normalized.Contains("over1") || normalized.Contains("o1.5") || normalized == "o15")
         {
             return "Over1.5Goals";

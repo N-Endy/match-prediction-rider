@@ -90,6 +90,24 @@ public static class EnsembleProbabilityBlender
             (baseModel?.Btts, weights.Base),
             (dixonColes?.Btts, weights.DixonColes));
 
+        var hasOver15 = bookmaker?.Over15 is > 0 || market?.Over15 is > 0 || baseModel?.Over15 is > 0 || dixonColes?.Over15 is > 0;
+        var over15 = hasOver15
+            ? BlendLogit(
+                (bookmaker?.Over15 is > 0 ? bookmaker.Over15 : null, weights.Bookmaker),
+                (market?.Over15 is > 0 ? market.Over15 : null, weights.Market),
+                (baseModel?.Over15 is > 0 ? baseModel.Over15 : null, weights.Base),
+                (dixonColes?.Over15 is > 0 ? dixonColes.Over15 : null, weights.DixonColes))
+            : 0.0;
+
+        var hasOver05Ht = bookmaker?.Over05HalfTime is > 0 || market?.Over05HalfTime is > 0 || baseModel?.Over05HalfTime is > 0 || dixonColes?.Over05HalfTime is > 0;
+        var over05Ht = hasOver05Ht
+            ? BlendLogit(
+                (bookmaker?.Over05HalfTime is > 0 ? bookmaker.Over05HalfTime : null, weights.Bookmaker),
+                (market?.Over05HalfTime is > 0 ? market.Over05HalfTime : null, weights.Market),
+                (baseModel?.Over05HalfTime is > 0 ? baseModel.Over05HalfTime : null, weights.Base),
+                (dixonColes?.Over05HalfTime is > 0 ? dixonColes.Over05HalfTime : null, weights.DixonColes))
+            : 0.0;
+
         var total = homeWin + draw + awayWin;
         if (total > 0)
         {
@@ -104,6 +122,11 @@ public static class EnsembleProbabilityBlender
             Under25: Math.Clamp(1.0 - over25, 0.0, 1.0),
             Draw: Math.Clamp(draw, 0.0, 1.0),
             HomeWin: Math.Clamp(homeWin, 0.0, 1.0),
-            AwayWin: Math.Clamp(awayWin, 0.0, 1.0));
+            AwayWin: Math.Clamp(awayWin, 0.0, 1.0),
+            Over15: Math.Clamp(over15, 0.0, 1.0),
+            DoubleChance1X: Math.Clamp(homeWin + draw, 0.0, 1.0),
+            DoubleChanceX2: Math.Clamp(awayWin + draw, 0.0, 1.0),
+            DoubleChance12: Math.Clamp(homeWin + awayWin, 0.0, 1.0),
+            Over05HalfTime: Math.Clamp(over05Ht, 0.0, 1.0));
     }
 }

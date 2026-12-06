@@ -193,7 +193,13 @@
                                                 <span class="mp-multi-market-tag">@fixture.Picks.Count markets</span>
                                             }
                                         </td>
-                                        <td style="text-align: center;"><span class="mp-score-badge">@(fixture.ActualScore ?? "—")</span></td>
+                                        <td style="text-align: center;">
+                                            <span class="mp-score-badge">@(fixture.ActualScore ?? "—")</span>
+                                            @if (!string.IsNullOrWhiteSpace(fixture.HalfTimeScore) && fixture.Picks.Any(pk => pk.Prediction.PredictionCategory == "Over0.5HT"))
+                                            {
+                                                <div class="mp-ht-subscore">HT @fixture.HalfTimeScore</div>
+                                            }
+                                        </td>
                                         <td class="mp-cell-picks">
                                             <div class="mp-picks-stack">
                                             @foreach (var row in fixture.Picks)
@@ -240,6 +246,10 @@
                                         </div>
                                         <div class="mp-score-badge mp-score-mobile">
                                             @(fixture.ActualScore ?? "—")
+                                            @if (!string.IsNullOrWhiteSpace(fixture.HalfTimeScore) && fixture.Picks.Any(pk => pk.Prediction.PredictionCategory == "Over0.5HT"))
+                                            {
+                                                <span class="mp-ht-subscore">HT @fixture.HalfTimeScore</span>
+                                            }
                                         </div>
                                     </div>
                                     <div class="mp-mobile-card-picks">

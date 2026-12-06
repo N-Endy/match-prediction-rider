@@ -178,7 +178,7 @@
         if (!chipsContainer) return;
         chipsContainer.innerHTML = '';
 
-        const sampleSuggestions = ['Over 1.5 Goals', 'Double Chance', 'BTTS Yes', 'No BTTS', 'Straight Win', 'Under 2.5', 'EPL Matches'];
+        const sampleSuggestions = ['Over 1.5 Goals', 'Over 0.5 HT', 'Double Chance', 'BTTS Yes', 'No BTTS', 'Straight Win', 'Under 2.5', 'EPL Matches'];
         sampleSuggestions.forEach(opt => {
             const btn = document.createElement('button');
             btn.type = 'button';
@@ -212,6 +212,7 @@
             let cartMarket = pick.market || 'Unknown';
             if (cartMarket === 'BothTeamsScore') cartMarket = 'BTTS';
             else if (cartMarket === 'Over1.5Goals') cartMarket = 'Over1.5';
+            else if (cartMarket === 'Over0.5HT') cartMarket = 'Over0.5HT';
             else if (cartMarket === 'Over2.5Goals') cartMarket = 'Over2.5';
             else if (cartMarket === 'Under2.5Goals') cartMarket = 'Under2.5';
             window.addToCart({
@@ -248,6 +249,7 @@
             case 'BTTS': return 'BTTS';
             case 'Over1.5Goals':
             case 'Over1.5': return 'Over 1.5';
+            case 'Over0.5HT': return 'Over 0.5 HT';
             case 'DoubleChance': return 'Double Chance';
             case 'Over2.5Goals':
             case 'Over2.5': return 'Over 2.5';
