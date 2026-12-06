@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using MatchPredictor.Domain.Interfaces;
 using MatchPredictor.Domain.Models;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 
 namespace MatchPredictor.Infrastructure.Services;
@@ -23,55 +24,120 @@ public partial class AiChatRequestParser
 
     private readonly IAiChatSchemaFallbackService _schemaFallbackService;
     private readonly ILogger<AiChatRequestParser> _logger;
+    private readonly bool _useLlmFirstIntentRouter;
 
     public AiChatRequestParser(
         IAiChatSchemaFallbackService schemaFallbackService,
-        ILogger<AiChatRequestParser> logger)
+        ILogger<AiChatRequestParser> logger,
+        IConfiguration? configuration = null)
     {
         _schemaFallbackService = schemaFallbackService;
         _logger = logger;
+        _useLlmFirstIntentRouter = configuration?.GetValue<bool?>("AiChat:UseLlmFirstIntentRouter") ?? true;
     }
+
+    public Task<AiChatParseResult> ParseAsync(
+        string userPrompt,
+        AiChatSessionState? sessionState,
+        bool hasWorkingSlip,
+        bool hasContextCandidates,
+        CancellationToken ct = default)
+        => ParseAsync(userPrompt, sessionState, hasWorkingSlip, hasContextCandidates, routerContext: null, ct);
 
     public async Task<AiChatParseResult> ParseAsync(
         string userPrompt,
         AiChatSessionState? sessionState,
         bool hasWorkingSlip,
         bool hasContextCandidates,
+        AiChatIntentRouterContext? routerContext,
         CancellationToken ct = default)
     {
         var deterministic = ParseDeterministic(userPrompt, sessionState, hasWorkingSlip, hasContextCandidates);
-        if (!deterministic.Request.NeedsSemanticFallback)
+
+        // Zero-latency pre-gate: reject empty prompts, security-sensitive prompts, and trivial pure booking follow-ups
+        // deterministically without invoking the LLM router.
+        if (string.IsNullOrWhiteSpace(userPrompt) ||
+            deterministic.Request.Intent == AiChatIntent.SecurityRefusal ||
+            IsTrivialBookingFollowUp(deterministic.Request, hasWorkingSlip))
+        {
+            return deterministic;
+        }
+
+        if (!_useLlmFirstIntentRouter && !deterministic.Request.NeedsSemanticFallback)
         {
             return deterministic;
         }
 
         try
         {
-            var semanticRequest = await _schemaFallbackService.TryParseAsync(userPrompt, deterministic.Request, ct);
-            if (semanticRequest is null)
+            var effectiveContext = routerContext ?? BuildDefaultRouterContext(sessionState, hasWorkingSlip, hasContextCandidates);
+            var routedRequest = await _schemaFallbackService.TryParseAsync(
+                userPrompt,
+                deterministic.Request,
+                effectiveContext,
+                ct);
+            if (routedRequest is null)
             {
                 return deterministic;
             }
 
-            var sanitized = SanitizeRequest(semanticRequest, userPrompt, sessionState, deterministic.Request.Intent);
-            sanitized.UsedSemanticFallback = true;
+            var sanitized = SanitizeRequest(routedRequest, userPrompt, sessionState, deterministic.Request.Intent);
+            var usedSemanticFallback = deterministic.Request.NeedsSemanticFallback;
+            sanitized.ParsedByLlmRouter = true;
+            sanitized.UsedSemanticFallback = usedSemanticFallback;
             sanitized.NeedsSemanticFallback = false;
-            if (!sanitized.InterpretationNotes.Any(note => note.Contains("semantic", StringComparison.OrdinalIgnoreCase)))
-            {
-                sanitized.InterpretationNotes.Add("Interpreted this request through semantic fallback because the wording was looser than the deterministic parser supports.");
-            }
 
             return new AiChatParseResult
             {
                 Request = sanitized,
-                UsedSemanticFallback = true
+                UsedSemanticFallback = usedSemanticFallback,
+                ParsedByLlmRouter = true
             };
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "AI chat semantic request fallback failed. Continuing with deterministic parse.");
+            _logger.LogDebug(ex, "AI chat LLM intent router failed. Falling back to deterministic parse.");
             return deterministic;
         }
+    }
+
+    private static bool IsTrivialBookingFollowUp(AiChatNormalizedRequest request, bool hasWorkingSlip)
+    {
+        return hasWorkingSlip &&
+               request.WantsBooking &&
+               request.RequestedMarkets.Count == 0 &&
+               !request.RequestedTotalCount.HasValue &&
+               !request.TargetCombinedOdds.HasValue &&
+               request.IncludeLeagues.Count == 0 &&
+               request.ExcludeLeagues.Count == 0 &&
+               !request.KickoffAfterLocal.HasValue &&
+               !request.KickoffBeforeLocal.HasValue &&
+               !request.MinOdds.HasValue &&
+               !request.MaxOdds.HasValue &&
+               !request.MinConfidence.HasValue &&
+               request.RawPrompt.Length <= 40;
+    }
+
+    private static AiChatIntentRouterContext BuildDefaultRouterContext(
+        AiChatSessionState? sessionState,
+        bool hasWorkingSlip,
+        bool hasContextCandidates)
+    {
+        return new AiChatIntentRouterContext
+        {
+            HasWorkingSlip = hasWorkingSlip,
+            HasContextCandidates = hasContextCandidates,
+            LastIntent = sessionState?.LastIntent,
+            LastRequestedMarkets = (sessionState?.LastNormalizedRequest?.RequestedMarkets ?? sessionState?.LastResolvedMarketMix ?? [])
+                .Select(market => market.PredictionCategory)
+                .Where(category => !string.IsNullOrWhiteSpace(category))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList()
+        };
     }
 
     public static AiChatParseResult ParseDeterministic(
@@ -86,6 +152,21 @@ public partial class AiChatRequestParser
         var tokens = AiChatContextBuilder.TokenizeForParsing(prompt);
         var marketMentions = DetectMarketMentions(promptLower);
         var requestedMarkets = ExtractRequestedMarkets(prompt);
+        if (requestedMarkets.Count == 0 && marketMentions.Count >= 2)
+        {
+            var eachCount = ExtractEachMarketCount(prompt);
+            if (eachCount.HasValue)
+            {
+                requestedMarkets = marketMentions
+                    .Select(category => new AiChatRequestedMarket
+                    {
+                        PredictionCategory = category,
+                        Count = Math.Min(eachCount.Value, MaxRequestedCandidates),
+                        ExplicitCount = true
+                    })
+                    .ToList();
+            }
+        }
         var hasExplicitMarketCounts = requestedMarkets.Any(market => market.ExplicitCount && market.Count > 0);
         var requestedTotalCount = hasExplicitMarketCounts
             ? null
@@ -175,6 +256,11 @@ public partial class AiChatRequestParser
             requireSameFixtureMarkets,
             isCatalogListing);
 
+        var uniqueFixtures = DetectUniqueFixtures(promptLower, requireSameFixtureMarkets);
+        var excludeLeagues = ExtractExcludedLeagues(prompt);
+        var (minOdds, maxOdds) = ExtractDeterministicOddsBounds(prompt, isRolloverIntent || targetCombinedOdds.HasValue);
+        var minConfidence = ExtractDeterministicMinConfidence(prompt);
+
         var request = new AiChatNormalizedRequest
         {
             RawPrompt = prompt,
@@ -196,7 +282,12 @@ public partial class AiChatRequestParser
             FlexibleMix = flexibleMix,
             RandomSelection = randomSelection,
             RequireSameFixtureMarkets = requireSameFixtureMarkets,
-            IsCatalogListing = isCatalogListing
+            IsCatalogListing = isCatalogListing,
+            UniqueFixtures = uniqueFixtures,
+            ExcludeLeagues = excludeLeagues,
+            MinOdds = minOdds,
+            MaxOdds = maxOdds,
+            MinConfidence = minConfidence
         };
 
         return new AiChatParseResult
@@ -235,9 +326,32 @@ public partial class AiChatRequestParser
             FlexibleMix = request.FlexibleMix,
             RandomSelection = request.RandomSelection,
             UsedSemanticFallback = request.UsedSemanticFallback,
+            ParsedByLlmRouter = request.ParsedByLlmRouter,
             RequireSameFixtureMarkets = request.RequireSameFixtureMarkets,
-            IsCatalogListing = request.IsCatalogListing
+            IsCatalogListing = request.IsCatalogListing,
+            UniqueFixtures = request.UniqueFixtures,
+            IncludeLeagues = SanitizeLeagueFilters(request.IncludeLeagues),
+            ExcludeLeagues = SanitizeLeagueFilters(request.ExcludeLeagues),
+            KickoffAfterLocal = request.KickoffAfterLocal,
+            KickoffBeforeLocal = request.KickoffBeforeLocal,
+            MinOdds = ClampSingleLegOdds(request.MinOdds),
+            MaxOdds = ClampSingleLegOdds(request.MaxOdds),
+            MinConfidence = ClampMinConfidence(request.MinConfidence)
         };
+
+        if (normalized.KickoffAfterLocal.HasValue &&
+            normalized.KickoffBeforeLocal.HasValue &&
+            normalized.KickoffAfterLocal.Value > normalized.KickoffBeforeLocal.Value)
+        {
+            normalized.KickoffBeforeLocal = null;
+        }
+
+        if (normalized.MinOdds.HasValue &&
+            normalized.MaxOdds.HasValue &&
+            normalized.MinOdds.Value > normalized.MaxOdds.Value)
+        {
+            (normalized.MinOdds, normalized.MaxOdds) = (normalized.MaxOdds, normalized.MinOdds);
+        }
 
         normalized.RequestedMarkets = request.RequestedMarkets
             .Select(market => new AiChatRequestedMarket
@@ -297,10 +411,21 @@ public partial class AiChatRequestParser
         if (normalized.RequireSameFixtureMarkets)
         {
             normalized.FlexibleMix = false;
+            normalized.UniqueFixtures = false;
             foreach (var market in normalized.RequestedMarkets)
             {
                 market.Count = null;
                 market.ExplicitCount = false;
+            }
+        }
+        else if (normalized.RequestedMarkets.Any(market => market.ExplicitCount && market.Count > 0))
+        {
+            var explicitSum = normalized.RequestedMarkets
+                .Where(market => market.Count.HasValue)
+                .Sum(market => market.Count!.Value);
+            if (explicitSum > 0 && (!normalized.RequestedTotalCount.HasValue || normalized.RequestedTotalCount.Value < explicitSum))
+            {
+                normalized.RequestedTotalCount = Math.Min(explicitSum, MaxRequestedCandidates);
             }
         }
 
@@ -1288,10 +1413,169 @@ public partial class AiChatRequestParser
         return Math.Round(targetCombinedOdds.Value, 2);
     }
 
+    private static double? ClampSingleLegOdds(double? odds)
+    {
+        if (!odds.HasValue || double.IsNaN(odds.Value) || double.IsInfinity(odds.Value) || odds.Value < 1.01 || odds.Value > 100d)
+        {
+            return null;
+        }
+
+        return Math.Round(odds.Value, 2);
+    }
+
+    private static double? ClampMinConfidence(double? confidence)
+    {
+        if (!confidence.HasValue || double.IsNaN(confidence.Value) || double.IsInfinity(confidence.Value) || confidence.Value <= 0d)
+        {
+            return null;
+        }
+
+        var normalized = confidence.Value > 1d && confidence.Value <= 100d
+            ? confidence.Value / 100d
+            : confidence.Value;
+        if (normalized < 0.05 || normalized > 0.99)
+        {
+            return null;
+        }
+
+        return Math.Round(normalized, 4);
+    }
+
+    private static List<string> SanitizeLeagueFilters(IEnumerable<string>? leagues)
+    {
+        if (leagues is null)
+        {
+            return [];
+        }
+
+        return leagues
+            .Where(league => !string.IsNullOrWhiteSpace(league))
+            .Select(league => league.Trim())
+            .Where(league => league.Length is >= 2 and <= 80)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(10)
+            .ToList();
+    }
+
+    private static int? ExtractEachMarketCount(string userPrompt)
+    {
+        if (string.IsNullOrWhiteSpace(userPrompt))
+        {
+            return null;
+        }
+
+        var match = EachMarketCountRegex().Match(userPrompt);
+        if (!match.Success)
+        {
+            return null;
+        }
+
+        return ClampCount(ResolveCount(match.Groups["count"].Value));
+    }
+
+    private static bool DetectUniqueFixtures(string promptLower, bool requireSameFixtureMarkets)
+    {
+        if (requireSameFixtureMarkets)
+        {
+            return false;
+        }
+
+        if (promptLower.Contains("allow duplicate", StringComparison.Ordinal) ||
+            promptLower.Contains("duplicates allowed", StringComparison.Ordinal) ||
+            promptLower.Contains("allow repeat", StringComparison.Ordinal) ||
+            promptLower.Contains("can repeat matches", StringComparison.Ordinal) ||
+            promptLower.Contains("same match twice", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    private static List<string> ExtractExcludedLeagues(string userPrompt)
+    {
+        if (string.IsNullOrWhiteSpace(userPrompt))
+        {
+            return [];
+        }
+
+        var excluded = new List<string>();
+        foreach (Match match in ExcludeLeagueRegex().Matches(userPrompt))
+        {
+            var league = match.Groups["league"].Value.Trim().TrimEnd(',', '.', ';', '!', '?');
+            if (league.Length >= 3 && !excluded.Contains(league, StringComparer.OrdinalIgnoreCase))
+            {
+                excluded.Add(league);
+            }
+        }
+
+        return excluded;
+    }
+
+    private static (double? MinOdds, double? MaxOdds) ExtractDeterministicOddsBounds(string userPrompt, bool hasRolloverTarget)
+    {
+        if (string.IsNullOrWhiteSpace(userPrompt) || hasRolloverTarget)
+        {
+            return (null, null);
+        }
+
+        double? minOdds = null;
+        double? maxOdds = null;
+
+        var maxMatch = MaxOddsRegex().Match(userPrompt);
+        if (maxMatch.Success &&
+            double.TryParse(maxMatch.Groups["odds"].Value.Replace(',', '.'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var parsedMax))
+        {
+            maxOdds = ClampSingleLegOdds(parsedMax);
+        }
+
+        var minMatch = MinOddsRegex().Match(userPrompt);
+        if (minMatch.Success &&
+            double.TryParse(minMatch.Groups["odds"].Value.Replace(',', '.'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var parsedMin))
+        {
+            minOdds = ClampSingleLegOdds(parsedMin);
+        }
+
+        return (minOdds, maxOdds);
+    }
+
+    private static double? ExtractDeterministicMinConfidence(string userPrompt)
+    {
+        if (string.IsNullOrWhiteSpace(userPrompt))
+        {
+            return null;
+        }
+
+        var match = MinConfidenceRegex().Match(userPrompt);
+        if (!match.Success)
+        {
+            return null;
+        }
+
+        return double.TryParse(match.Groups["pct"].Value.Replace(',', '.'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var parsed)
+            ? ClampMinConfidence(parsed)
+            : null;
+    }
+
     [GeneratedRegex(
-        @"(?:(?:\b(?:a\s+)?(?<count>\d{1,3}|couple|few|several|handful)\b)\s*(?:of\s+)?(?:(?:random(?:ly)?|strong|safe|safer|best|top)\s+)*(?<market>\b(?:both teams to score|both teams score|goal\s*goal|goalgoal|btts|bts|gg|over\s*1(?:\.|,)?5|over1(?:\.|,)?5|o1(?:\.|,)?5|o15|over\s*2(?:\.|,)?5|over2(?:\.|,)?5|under\s*2(?:\.|,)?5|under2(?:\.|,)?5|double\s*chances?|doublechance|1x|x2|12|dc|straight wins?|straightwins?|straightwin|straights|1x2|home wins?|away wins?|wins?|draws?|draw|overs?(?!\s*[12](?:\.|,)?5)|unders?(?!\s*2(?:\.|,)?5))\b))|(?:(?<marketAfter>\b(?:both teams to score|both teams score|goal\s*goal|goalgoal|btts|bts|gg|over\s*1(?:\.|,)?5|over1(?:\.|,)?5|o1(?:\.|,)?5|o15|over\s*2(?:\.|,)?5|over2(?:\.|,)?5|under\s*2(?:\.|,)?5|under2(?:\.|,)?5|double\s*chances?|doublechance|1x|x2|12|dc|straight wins?|straightwins?|straightwin|straights|1x2|home wins?|away wins?|wins?|draws?|draw|overs?(?!\s*[12](?:\.|,)?5)|unders?(?!\s*2(?:\.|,)?5))\b)\s*(?:(?:random(?:ly)?|strong|safe|safer|best|top)\s+)*(?<countAfter>\d{1,3}|couple|few|several|handful)\b)",
+        @"(?:(?:\b(?:a\s+)?(?<count>\d{1,3}|couple|few|several|handful)\b)\s*(?:of\s+)?(?:(?:random(?:ly)?|strong|safe|safer|best|top|banker|bankers)\s+)*(?<market>\b(?:both teams to score|both teams score|goal\s*goal|goalgoal|btts|bts|gg|over\s*0(?:\.|,)?5\s*(?:ht|1h|first\s*half|1st\s*half|half\s*time)|over0(?:\.|,)?5ht|o0(?:\.|,)?5\s*ht|first\s*half\s*goals?|1st\s*half\s*goals?|ht\s*over\s*0(?:\.|,)?5|1h\s*over\s*0(?:\.|,)?5|over\s*1(?:\.|,)?5|over1(?:\.|,)?5|o1(?:\.|,)?5|o15|over\s*2(?:\.|,)?5|over2(?:\.|,)?5|under\s*2(?:\.|,)?5|under2(?:\.|,)?5|double\s*chances?|doublechance|1x|x2|12|dc|straight wins?|straightwins?|straightwin|straights|1x2|home wins?|away wins?|wins?|draws?|draw|overs?(?!\s*[012](?:\.|,)?5)|unders?(?!\s*(?:2(?:\.|,)?5|both\b|the\b|a\b|\d)))\b))|(?:(?<marketAfter>\b(?:both teams to score|both teams score|goal\s*goal|goalgoal|btts|bts|gg|over\s*0(?:\.|,)?5\s*(?:ht|1h|first\s*half|1st\s*half|half\s*time)|over0(?:\.|,)?5ht|o0(?:\.|,)?5\s*ht|first\s*half\s*goals?|1st\s*half\s*goals?|ht\s*over\s*0(?:\.|,)?5|1h\s*over\s*0(?:\.|,)?5|over\s*1(?:\.|,)?5|over1(?:\.|,)?5|o1(?:\.|,)?5|o15|over\s*2(?:\.|,)?5|over2(?:\.|,)?5|under\s*2(?:\.|,)?5|under2(?:\.|,)?5|double\s*chances?|doublechance|1x|x2|12|dc|straight wins?|straightwins?|straightwin|straights|1x2|home wins?|away wins?|wins?|draws?|draw|overs?(?!\s*[012](?:\.|,)?5)|unders?(?!\s*(?:2(?:\.|,)?5|both\b|the\b|a\b|\d)))\b)\s*(?:(?:random(?:ly)?|strong|safe|safer|best|top|banker|bankers)\s+)*(?<countAfter>\d{1,3}|couple|few|several|handful)\b)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled)]
     private static partial Regex ExplicitMarketCountRegex();
+
+    [GeneratedRegex(@"\b(?<count>\d{1,3}|couple|few|several|handful)\b(?:\s+[a-z0-9.\-]+){0,4}\s+each\b", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    private static partial Regex EachMarketCountRegex();
+
+    [GeneratedRegex(@"\b(?:skip|exclude|without|no)\s+(?<league>premier\s+league|epl|la\s+liga|serie\s+a|bundesliga|ligue\s+1|champions\s+league|europa\s+league|eredivisie|championship|mls|copa\s+libertadores|cup\s+games?)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    private static partial Regex ExcludeLeagueRegex();
+
+    [GeneratedRegex(@"\b(?:odds\s+(?:under|below|at\s+most|<=?)|max(?:imum)?\s+odds(?:\s+of)?)\s*(?<odds>\d{1,2}(?:[.,]\d{1,2})?)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    private static partial Regex MaxOddsRegex();
+
+    [GeneratedRegex(@"\b(?:odds\s+(?:over|above|at\s+least|>=?)|min(?:imum)?\s+odds(?:\s+of)?)\s*(?<odds>\d{1,2}(?:[.,]\d{1,2})?)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    private static partial Regex MinOddsRegex();
+
+    [GeneratedRegex(@"\b(?:(?:at\s+least|min(?:imum)?|over|above|>=?)\s*(?<pct>\d{2}(?:[.,]\d)?)\s*%?\s*(?:confidence|prob(?:ability)?)|(?<pct>\d{2}(?:[.,]\d)?)\s*%\+?\s*(?:confidence|prob(?:ability)?)|confidence\s*(?:at\s+least|over|above|>=?)\s*(?<pct>\d{2}(?:[.,]\d)?)\s*%?)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    private static partial Regex MinConfidenceRegex();
 
     [GeneratedRegex(@"\b(?:total(?:\s+of)?\s*(?<count>\d{1,3}|couple|few|several|handful)|(?<count>\d{1,3}|couple|few|several|handful)\s*total)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
     private static partial Regex TotalCountRegex();
@@ -1305,11 +1589,11 @@ public partial class AiChatRequestParser
     [GeneratedRegex(@"\b(?:(?:i\s+)?(?:asked|wanted|needed|said)\s+for|(?:make\s+it)|(?:give\s+me)|(?:need))\s+(?<count>\d{1,3}|couple|few|several|handful)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
     private static partial Regex CountFollowUpRegex();
 
-    [GeneratedRegex(@"\b(?:both teams to score|both teams score|goal\s*goal|goalgoal|btts|bts|gg|over\s*1(?:\.|,)?5|over1(?:\.|,)?5|o1(?:\.|,)?5|o15|over\s*2(?:\.|,)?5|over2(?:\.|,)?5|under\s*2(?:\.|,)?5|under2(?:\.|,)?5|double\s*chances?|doublechance|1x|x2|12|dc|draws?|draw|straight wins?|straightwins?|straightwin|straights|1x2|wins?|overs?(?!\s*[12](?:\.|,)?5)|unders?(?!\s*2(?:\.|,)?5))\b", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    [GeneratedRegex(@"\b(?:both teams to score|both teams score|goal\s*goal|goalgoal|btts|bts|gg|over\s*0(?:\.|,)?5\s*(?:ht|1h|first\s*half|1st\s*half|half\s*time)|over0(?:\.|,)?5ht|o0(?:\.|,)?5\s*ht|first\s*half\s*goals?|1st\s*half\s*goals?|ht\s*over\s*0(?:\.|,)?5|1h\s*over\s*0(?:\.|,)?5|over\s*1(?:\.|,)?5|over1(?:\.|,)?5|o1(?:\.|,)?5|o15|over\s*2(?:\.|,)?5|over2(?:\.|,)?5|under\s*2(?:\.|,)?5|under2(?:\.|,)?5|double\s*chances?|doublechance|1x|x2|12|dc|draws?|draw|straight wins?|straightwins?|straightwin|straights|1x2|wins?|overs?(?!\s*[012](?:\.|,)?5)|unders?(?!\s*(?:2(?:\.|,)?5|both\b|the\b|a\b|\d)))\b", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
     private static partial Regex MarketMentionRegex();
 
     [GeneratedRegex(
-        @"\b(?:both teams to score|both teams score|goal\s*goal|goalgoal|btts|bts|gg|over\s*1(?:\.|,)?5|over1(?:\.|,)?5|o1(?:\.|,)?5|o15|over\s*2(?:\.|,)?5|over2(?:\.|,)?5|under\s*2(?:\.|,)?5|under2(?:\.|,)?5|double\s*chances?|doublechance|1x|x2|12|dc|straight wins?|straightwins?|straightwin|straights|1x2|wins?|draws?|draw|overs?(?!\s*[12](?:\.|,)?5)|unders?(?!\s*2(?:\.|,)?5))\b\s*(?:and|&|/|\+|plus)\s*\b(?:both teams to score|both teams score|goal\s*goal|goalgoal|btts|bts|gg|over\s*1(?:\.|,)?5|over1(?:\.|,)?5|o1(?:\.|,)?5|o15|over\s*2(?:\.|,)?5|over2(?:\.|,)?5|under\s*2(?:\.|,)?5|under2(?:\.|,)?5|double\s*chances?|doublechance|1x|x2|12|dc|straight wins?|straightwins?|straightwin|straights|1x2|wins?|draws?|draw|overs?(?!\s*[12](?:\.|,)?5)|unders?(?!\s*2(?:\.|,)?5))\b",
+        @"\b(?:both teams to score|both teams score|goal\s*goal|goalgoal|btts|bts|gg|over\s*0(?:\.|,)?5\s*(?:ht|1h|first\s*half|1st\s*half|half\s*time)|over0(?:\.|,)?5ht|o0(?:\.|,)?5\s*ht|first\s*half\s*goals?|1st\s*half\s*goals?|ht\s*over\s*0(?:\.|,)?5|1h\s*over\s*0(?:\.|,)?5|over\s*1(?:\.|,)?5|over1(?:\.|,)?5|o1(?:\.|,)?5|o15|over\s*2(?:\.|,)?5|over2(?:\.|,)?5|under\s*2(?:\.|,)?5|under2(?:\.|,)?5|double\s*chances?|doublechance|1x|x2|12|dc|straight wins?|straightwins?|straightwin|straights|1x2|wins?|draws?|draw|overs?(?!\s*[012](?:\.|,)?5)|unders?(?!\s*(?:2(?:\.|,)?5|both\b|the\b|a\b|\d)))\b\s*(?:and|&|/|\+|plus)\s*\b(?:both teams to score|both teams score|goal\s*goal|goalgoal|btts|bts|gg|over\s*0(?:\.|,)?5\s*(?:ht|1h|first\s*half|1st\s*half|half\s*time)|over0(?:\.|,)?5ht|o0(?:\.|,)?5\s*ht|first\s*half\s*goals?|1st\s*half\s*goals?|ht\s*over\s*0(?:\.|,)?5|1h\s*over\s*0(?:\.|,)?5|over\s*1(?:\.|,)?5|over1(?:\.|,)?5|o1(?:\.|,)?5|o15|over\s*2(?:\.|,)?5|over2(?:\.|,)?5|under\s*2(?:\.|,)?5|under2(?:\.|,)?5|double\s*chances?|doublechance|1x|x2|12|dc|straight wins?|straightwins?|straightwin|straights|1x2|wins?|draws?|draw|overs?(?!\s*[012](?:\.|,)?5)|unders?(?!\s*(?:2(?:\.|,)?5|both\b|the\b|a\b|\d)))\b",
         RegexOptions.IgnoreCase | RegexOptions.Compiled)]
     private static partial Regex SameFixtureMarketPairRegex();
 }

@@ -108,8 +108,35 @@ public static partial class AiChatContextBuilder
             : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var requestedCandidateCount = ResolveRequestedCandidateCount(request);
 
-        var ranked = candidates
+        var scopeMatched = candidates
             .Where(candidate => MatchesSelectionIntent(candidate, selectionIntent, todayLocalDate, request.BookableOnly))
+            .ToList();
+
+        var hasRichFilters = HasRichFilters(request);
+        var richFiltered = hasRichFilters
+            ? scopeMatched.Where(candidate => MatchesRichFilters(candidate, request)).ToList()
+            : scopeMatched;
+
+        if (hasRichFilters && scopeMatched.Count > 0 && richFiltered.Count == 0)
+        {
+            return new AiChatContextSelection
+            {
+                Candidates = [],
+                TotalAvailableCount = candidates.Count,
+                NoRelevantMatchesFound = true,
+                RequestedMarketSlices = BuildRequestedMarketSlices(request),
+                RequestedCandidateCount = requestedCandidateCount,
+                IsRolloverRequest = request.ActionDirective == "target_odds",
+                RequestedCombinedOdds = request.TargetCombinedOdds,
+                NeedsRolloverTargetOdds = request.ActionDirective == "target_odds" && !request.TargetCombinedOdds.HasValue,
+                DateScopeLabel = selectionIntent.DisplayLabel,
+                NormalizedRequest = request,
+                ShortfallWarnings = [BuildZeroFilterMatchMessage(request)],
+                InterpretationNotes = request.InterpretationNotes
+            };
+        }
+
+        var ranked = richFiltered
             .Select(candidate => CreateRankedCandidate(candidate, request, marketFilters, entityTerms, selectionIntent, todayLocalDate))
             .ToList();
 
@@ -160,7 +187,7 @@ public static partial class AiChatContextBuilder
             Candidates = selectionOutcome.Candidates,
             TotalAvailableCount = candidates.Count,
             NoRelevantMatchesFound = selectionOutcome.Candidates.Count == 0 &&
-                                     (entityTerms.Count > 0 || request.RequireSameFixtureMarkets),
+                                     (entityTerms.Count > 0 || request.RequireSameFixtureMarkets || hasRichFilters),
             RequestedMarketSlices = selectionOutcome.RequestedSlices,
             RequestedCandidateCount = requestedCandidateCount,
             IsRolloverRequest = request.ActionDirective == "target_odds",
@@ -291,6 +318,7 @@ public static partial class AiChatContextBuilder
         return prediction.PredictionCategory switch
         {
             "BothTeamsScore" => "BTTS",
+            "Over0.5HT" => "Over0.5HT",
             "Over1.5Goals" => "Over1.5",
             "Over2.5Goals" => "Over2.5",
             "Under2.5Goals" => "Under2.5",
@@ -365,6 +393,7 @@ public static partial class AiChatContextBuilder
             ActionKey = CreateActionKey(prediction),
             PredictionId = prediction.Id,
             MatchLocalDate = prediction.MatchLocalDate,
+            MatchLocalTime = prediction.MatchLocalTime ?? TryParseLocalTime(prediction.Time),
             MatchDateTimeUtc = prediction.MatchDateTime,
             League = prediction.League,
             KickoffTime = prediction.MatchLocalTime?.ToString("HH:mm", CultureInfo.InvariantCulture) ?? prediction.Time,
@@ -441,6 +470,7 @@ public static partial class AiChatContextBuilder
         {
             score += candidate.PredictionCategory == "StraightWin" ? 20d : 0d;
             score += (candidate.PredictionCategory == "DoubleChance" || candidate.PredictionCategory == "Over1.5Goals") ? 25d : 0d;
+            score += candidate.PredictionCategory == "Over0.5HT" ? 22d : 0d;
             score -= candidate.PredictionCategory == "Draw" ? 10d : 0d;
 
             if (candidate.EstimatedOdds is > 0)
@@ -622,6 +652,11 @@ public static partial class AiChatContextBuilder
             filters.Add("BothTeamsScore");
         }
 
+        var mentionsOver05Ht = promptTokens.Contains("over0.5ht") ||
+                               promptTokens.Contains("over05ht") ||
+                               promptTokens.Contains("o0.5ht") ||
+                               (promptTokens.Contains("half") && (promptTokens.Contains("first") || promptTokens.Contains("1st")) && (promptTokens.Contains("goal") || promptTokens.Contains("goals") || promptTokens.Contains("over")));
+
         var mentionsOver15 = promptTokens.Contains("o1.5") ||
                              promptTokens.Contains("over1.5") ||
                              promptTokens.Contains("o15") ||
@@ -632,6 +667,11 @@ public static partial class AiChatContextBuilder
                                    promptTokens.Contains("x2") ||
                                    promptTokens.Contains("dc") ||
                                    (promptTokens.Contains("double") && promptTokens.Contains("chance"));
+
+        if (mentionsOver05Ht)
+        {
+            filters.Add("Over0.5HT");
+        }
 
         if (mentionsOver15)
         {
@@ -644,6 +684,7 @@ public static partial class AiChatContextBuilder
         }
 
         if (!mentionsOver15 &&
+            !mentionsOver05Ht &&
             (promptTokens.Contains("over") ||
              promptTokens.Contains("goals") ||
              promptTokens.Any(token => token.StartsWith("over", StringComparison.OrdinalIgnoreCase))))
@@ -823,6 +864,13 @@ public static partial class AiChatContextBuilder
         AddMarketMention(matches, userPrompt, "goalgoal", "BothTeamsScore");
         AddMarketMention(matches, userPrompt, "goal goal", "BothTeamsScore");
         AddMarketMention(matches, userPrompt, "both teams to score", "BothTeamsScore");
+        AddMarketMention(matches, userPrompt, "over 0.5 ht", "Over0.5HT");
+        AddMarketMention(matches, userPrompt, "over0.5ht", "Over0.5HT");
+        AddMarketMention(matches, userPrompt, "o0.5ht", "Over0.5HT");
+        AddMarketMention(matches, userPrompt, "first half goal", "Over0.5HT");
+        AddMarketMention(matches, userPrompt, "1st half goal", "Over0.5HT");
+        AddMarketMention(matches, userPrompt, "1h over 0.5", "Over0.5HT");
+        AddMarketMention(matches, userPrompt, "ht over 0.5", "Over0.5HT");
         AddMarketMention(matches, userPrompt, "over 1.5", "Over1.5Goals");
         AddMarketMention(matches, userPrompt, "over1.5", "Over1.5Goals");
         AddMarketMention(matches, userPrompt, "o1.5", "Over1.5Goals");
@@ -976,6 +1024,17 @@ public static partial class AiChatContextBuilder
             return "BothTeamsScore";
         }
 
+        if (normalized.Contains("over0.5ht") ||
+            normalized.Contains("over05ht") ||
+            normalized.Contains("o0.5ht") ||
+            normalized.Contains("firsthalf") ||
+            normalized.Contains("1sthalf") ||
+            normalized.Contains("1hover0.5") ||
+            normalized.Contains("htover0.5"))
+        {
+            return "Over0.5HT";
+        }
+
         if (normalized.Contains("over1") || normalized.Contains("o1.5") || normalized == "o15")
         {
             return "Over1.5Goals";
@@ -1019,42 +1078,91 @@ public static partial class AiChatContextBuilder
         return null;
     }
 
-    private static List<AiChatContextCandidate> SelectRequestedMarketSlices(
+    private static (List<AiChatContextCandidate> Selected, HashSet<string> SeenFixtureKeys, HashSet<string> ShortfallDueToUniqueness) SelectRequestedMarketSlices(
         IReadOnlyList<RankedCandidate> orderedRanked,
         IReadOnlyList<RequestedMarketSlice> requestedMarketSlices,
-        int limit)
+        int limit,
+        bool enforceUniqueFixtures)
     {
-        var selected = new List<AiChatContextCandidate>();
         var seenActionKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenFixtureKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var shortfallDueToUniqueness = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var maxCandidates = Math.Min(
             MaxRequestedCandidates,
             Math.Max(limit, requestedMarketSlices.Sum(slice => slice.Count)));
 
-        foreach (var slice in requestedMarketSlices)
+        var bucketsByCategory = requestedMarketSlices.ToDictionary(
+            slice => slice.PredictionCategory,
+            _ => new List<AiChatContextCandidate>(),
+            StringComparer.OrdinalIgnoreCase);
+
+        // Scarcity-First Allocation: when unique fixtures are enforced across multiple markets,
+        // fill the scarcest markets first so abundant markets (e.g. Over 1.5) do not starve rarer markets (e.g. Over 2.5).
+        var orderedSlices = enforceUniqueFixtures && requestedMarketSlices.Count > 1
+            ? requestedMarketSlices
+                .Select((slice, originalIndex) => (
+                    Slice: slice,
+                    OriginalIndex: originalIndex,
+                    AvailableSupply: orderedRanked.Count(item =>
+                        string.Equals(item.Candidate.PredictionCategory, slice.PredictionCategory, StringComparison.OrdinalIgnoreCase))))
+                .OrderBy(entry => entry.AvailableSupply)
+                .ThenBy(entry => entry.OriginalIndex)
+                .Select(entry => entry.Slice)
+                .ToList()
+            : requestedMarketSlices.ToList();
+
+        var totalSelected = 0;
+        foreach (var slice in orderedSlices)
         {
+            var bucket = bucketsByCategory[slice.PredictionCategory];
+            var skippedBecauseDuplicateFixture = 0;
+
             foreach (var candidate in orderedRanked
-                         .Where(item => item.Candidate.PredictionCategory == slice.PredictionCategory)
+                         .Where(item => string.Equals(item.Candidate.PredictionCategory, slice.PredictionCategory, StringComparison.OrdinalIgnoreCase))
                          .Select(item => item.Candidate))
             {
-                if (selected.Count >= maxCandidates)
-                {
-                    return selected;
-                }
-
-                if (!seenActionKeys.Add(candidate.ActionKey))
-                {
-                    continue;
-                }
-
-                selected.Add(candidate);
-                if (selected.Count(candidateItem => candidateItem.PredictionCategory == slice.PredictionCategory) >= slice.Count)
+                if (totalSelected >= maxCandidates || bucket.Count >= slice.Count)
                 {
                     break;
                 }
+
+                if (!seenActionKeys.Contains(candidate.ActionKey))
+                {
+                    var fixtureKey = BuildSameFixtureGroupKey(candidate);
+                    if (enforceUniqueFixtures && seenFixtureKeys.Contains(fixtureKey))
+                    {
+                        skippedBecauseDuplicateFixture++;
+                        continue;
+                    }
+
+                    seenActionKeys.Add(candidate.ActionKey);
+                    if (enforceUniqueFixtures)
+                    {
+                        seenFixtureKeys.Add(fixtureKey);
+                    }
+
+                    bucket.Add(candidate);
+                    totalSelected++;
+                }
+            }
+
+            if (enforceUniqueFixtures && bucket.Count < slice.Count && skippedBecauseDuplicateFixture > 0)
+            {
+                shortfallDueToUniqueness.Add(slice.PredictionCategory);
             }
         }
 
-        return selected;
+        // Restore user-requested market display order.
+        var selected = new List<AiChatContextCandidate>(totalSelected);
+        foreach (var slice in requestedMarketSlices)
+        {
+            if (bucketsByCategory.TryGetValue(slice.PredictionCategory, out var bucket))
+            {
+                selected.AddRange(bucket);
+            }
+        }
+
+        return (selected, seenFixtureKeys, shortfallDueToUniqueness);
     }
 
     private static SelectionOutcome SelectRequestedCandidates(
@@ -1062,16 +1170,30 @@ public static partial class AiChatContextBuilder
         AiChatNormalizedRequest request,
         int limit)
     {
+        var enforceUniqueFixtures = request.UniqueFixtures && !request.RequireSameFixtureMarkets;
+
         if (request.RequestedMarkets.Count == 0)
         {
             var maxCandidates = request.ActionDirective == "target_odds" || ShouldSendFullRecommendationPool(request)
                 ? limit
                 : ResolveSelectionLimit(limit, ResolveRequestedCandidateCount(request));
 
-            var genericSelection = orderedRanked
-                .Take(maxCandidates)
-                .Select(item => item.Candidate)
-                .ToList();
+            var genericSelection = new List<AiChatContextCandidate>();
+            var seenGenericFixtures = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var candidate in orderedRanked.Select(item => item.Candidate))
+            {
+                if (genericSelection.Count >= maxCandidates)
+                {
+                    break;
+                }
+
+                if (enforceUniqueFixtures && !seenGenericFixtures.Add(BuildSameFixtureGroupKey(candidate)))
+                {
+                    continue;
+                }
+
+                genericSelection.Add(candidate);
+            }
 
             return new SelectionOutcome(
                 genericSelection,
@@ -1081,8 +1203,12 @@ public static partial class AiChatContextBuilder
         }
 
         var requestedSlices = BuildRequestedMarketSlices(request);
-        var selected = SelectRequestedMarketSlices(orderedRanked, requestedSlices, limit);
-        var shortfallWarnings = BuildShortfallWarnings(requestedSlices, selected);
+        var (selected, seenFixtureKeys, shortfallDueToUniqueness) = SelectRequestedMarketSlices(
+            orderedRanked,
+            requestedSlices,
+            limit,
+            enforceUniqueFixtures);
+        var shortfallWarnings = BuildShortfallWarnings(requestedSlices, selected, shortfallDueToUniqueness);
         var resolvedMarketMix = BuildResolvedMarketMix(selected);
 
         var explicitRequestedCounts = request.RequestedMarkets.Any(market => market.ExplicitCount && market.Count.HasValue);
@@ -1105,15 +1231,22 @@ public static partial class AiChatContextBuilder
                     break;
                 }
 
-                if (!allowedMarkets.Contains(candidate.PredictionCategory) || !seenActionKeys.Add(candidate.ActionKey))
+                if (!allowedMarkets.Contains(candidate.PredictionCategory) || seenActionKeys.Contains(candidate.ActionKey))
                 {
                     continue;
                 }
 
+                var fixtureKey = BuildSameFixtureGroupKey(candidate);
+                if (enforceUniqueFixtures && !seenFixtureKeys.Add(fixtureKey))
+                {
+                    continue;
+                }
+
+                seenActionKeys.Add(candidate.ActionKey);
                 selected.Add(candidate);
             }
 
-            shortfallWarnings = BuildShortfallWarnings(requestedSlices, selected);
+            shortfallWarnings = BuildShortfallWarnings(requestedSlices, selected, shortfallDueToUniqueness);
             resolvedMarketMix = BuildResolvedMarketMix(selected);
         }
 
@@ -1202,7 +1335,7 @@ public static partial class AiChatContextBuilder
             shortfallWarnings);
     }
 
-    private static string BuildSameFixtureGroupKey(AiChatContextCandidate candidate)
+    internal static string BuildSameFixtureGroupKey(AiChatContextCandidate candidate)
     {
         if (!string.IsNullOrWhiteSpace(candidate.FixtureKey))
         {
@@ -1222,6 +1355,7 @@ public static partial class AiChatContextBuilder
         predictionCategory switch
         {
             "BothTeamsScore" => "BTTS",
+            "Over0.5HT" => "Over 0.5 HT",
             "Over1.5Goals" => "Over 1.5",
             "Over2.5Goals" => "Over 2.5",
             "Under2.5Goals" => "Under 2.5",
@@ -1354,7 +1488,8 @@ public static partial class AiChatContextBuilder
 
     private static List<string> BuildShortfallWarnings(
         IReadOnlyList<RequestedMarketSlice> requestedSlices,
-        IReadOnlyCollection<AiChatContextCandidate> selectedCandidates)
+        IReadOnlyCollection<AiChatContextCandidate> selectedCandidates,
+        HashSet<string>? shortfallDueToUniqueness = null)
     {
         var warnings = new List<string>();
         foreach (var slice in requestedSlices)
@@ -1366,10 +1501,175 @@ public static partial class AiChatContextBuilder
                 continue;
             }
 
-            warnings.Add($"Requested {slice.Count} {slice.DisplayName}, but only {selectedCount} are currently available on the published card.");
+            if (shortfallDueToUniqueness?.Contains(slice.PredictionCategory) == true)
+            {
+                warnings.Add($"Requested {slice.Count} {slice.DisplayName}, but only {selectedCount} unique fixtures remained without repeating matches already used in your other markets.");
+            }
+            else
+            {
+                warnings.Add($"Requested {slice.Count} {slice.DisplayName}, but only {selectedCount} are currently available on the published card.");
+            }
         }
 
         return warnings;
+    }
+
+    private static bool HasRichFilters(AiChatNormalizedRequest request) =>
+        request.IncludeLeagues.Count > 0 ||
+        request.ExcludeLeagues.Count > 0 ||
+        request.KickoffAfterLocal.HasValue ||
+        request.KickoffBeforeLocal.HasValue ||
+        request.MinOdds.HasValue ||
+        request.MaxOdds.HasValue ||
+        request.MinConfidence.HasValue;
+
+    private static bool MatchesRichFilters(AiChatContextCandidate candidate, AiChatNormalizedRequest request)
+    {
+        if (request.IncludeLeagues.Count > 0 &&
+            !request.IncludeLeagues.Any(filter => MatchesLeagueFilter(candidate.League, filter)))
+        {
+            return false;
+        }
+
+        if (request.ExcludeLeagues.Count > 0 &&
+            request.ExcludeLeagues.Any(filter => MatchesLeagueFilter(candidate.League, filter)))
+        {
+            return false;
+        }
+
+        if (request.KickoffAfterLocal.HasValue)
+        {
+            if (!candidate.MatchLocalTime.HasValue || candidate.MatchLocalTime.Value < request.KickoffAfterLocal.Value)
+            {
+                return false;
+            }
+        }
+
+        if (request.KickoffBeforeLocal.HasValue)
+        {
+            if (!candidate.MatchLocalTime.HasValue || candidate.MatchLocalTime.Value > request.KickoffBeforeLocal.Value)
+            {
+                return false;
+            }
+        }
+
+        if (request.MinOdds.HasValue)
+        {
+            if (!candidate.EstimatedOdds.HasValue || candidate.EstimatedOdds.Value < request.MinOdds.Value)
+            {
+                return false;
+            }
+        }
+
+        if (request.MaxOdds.HasValue)
+        {
+            if (!candidate.EstimatedOdds.HasValue || candidate.EstimatedOdds.Value > request.MaxOdds.Value)
+            {
+                return false;
+            }
+        }
+
+        if (request.MinConfidence.HasValue)
+        {
+            var confidence = (double)(candidate.ConfidenceScore ?? candidate.RawConfidenceScore ?? decimal.Zero);
+            if (confidence + 1e-6 < request.MinConfidence.Value)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool MatchesLeagueFilter(string candidateLeague, string rawFilter)
+    {
+        if (string.IsNullOrWhiteSpace(candidateLeague) || string.IsNullOrWhiteSpace(rawFilter))
+        {
+            return false;
+        }
+
+        var normalizedLeague = candidateLeague.Trim();
+        var filter = rawFilter.Trim();
+        if (normalizedLeague.Contains(filter, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var alias = ExpandLeagueAlias(filter);
+        return alias is not null && normalizedLeague.Contains(alias, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string? ExpandLeagueAlias(string rawFilter) =>
+        rawFilter.Trim().ToLowerInvariant() switch
+        {
+            "epl" => "Premier League",
+            "ucl" => "Champions League",
+            "uel" => "Europa League",
+            "uecl" => "Conference League",
+            "cup games" or "cup game" => "Cup",
+            _ => null
+        };
+
+    private static string BuildZeroFilterMatchMessage(AiChatNormalizedRequest request)
+    {
+        var activeFilters = new List<string>();
+        if (request.IncludeLeagues.Count > 0)
+        {
+            activeFilters.Add($"leagues: {string.Join(", ", request.IncludeLeagues)}");
+        }
+
+        if (request.ExcludeLeagues.Count > 0)
+        {
+            activeFilters.Add($"excluding: {string.Join(", ", request.ExcludeLeagues)}");
+        }
+
+        if (request.KickoffAfterLocal.HasValue)
+        {
+            activeFilters.Add($"kickoff >= {request.KickoffAfterLocal.Value:HH:mm}");
+        }
+
+        if (request.KickoffBeforeLocal.HasValue)
+        {
+            activeFilters.Add($"kickoff <= {request.KickoffBeforeLocal.Value:HH:mm}");
+        }
+
+        if (request.MinOdds.HasValue)
+        {
+            activeFilters.Add($"odds >= {request.MinOdds.Value:F2}");
+        }
+
+        if (request.MaxOdds.HasValue)
+        {
+            activeFilters.Add($"odds <= {request.MaxOdds.Value:F2}");
+        }
+
+        if (request.MinConfidence.HasValue)
+        {
+            activeFilters.Add($"confidence >= {request.MinConfidence.Value * 100:F0}%");
+        }
+
+        return activeFilters.Count == 0
+            ? "No picks on today's card matched your requested filters."
+            : $"No picks on the current card matched all requested filters ({string.Join("; ", activeFilters)}).";
+    }
+
+    private static TimeOnly? TryParseLocalTime(string? timeText)
+    {
+        if (string.IsNullOrWhiteSpace(timeText))
+        {
+            return null;
+        }
+
+        var trimmed = timeText.Trim();
+        string[] formats = ["HH:mm", "H:mm", "HH:mm:ss", "h:mm tt"];
+        if (TimeOnly.TryParseExact(trimmed, formats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed))
+        {
+            return parsed;
+        }
+
+        return TimeOnly.TryParse(trimmed, CultureInfo.InvariantCulture, DateTimeStyles.None, out var fallback)
+            ? fallback
+            : null;
     }
 
     internal static HashSet<string> TokenizeForParsing(string value) => Tokenize(value);
@@ -1508,6 +1808,7 @@ public static partial class AiChatContextBuilder
         public string ActionKey { get; init; } = string.Empty;
         public int PredictionId { get; init; }
         public DateOnly MatchLocalDate { get; init; }
+        public TimeOnly? MatchLocalTime { get; init; }
         public DateTime? MatchDateTimeUtc { get; init; }
         public string League { get; init; } = string.Empty;
         public string KickoffTime { get; init; } = string.Empty;
@@ -1551,6 +1852,7 @@ public static partial class AiChatContextBuilder
         public string DisplayName => PredictionCategory switch
         {
             "BothTeamsScore" => "BTTS",
+            "Over0.5HT" => "Over 0.5 HT",
             "Over1.5Goals" => "Over 1.5",
             "Over2.5Goals" => "Over 2.5",
             "Under2.5Goals" => "Under 2.5",

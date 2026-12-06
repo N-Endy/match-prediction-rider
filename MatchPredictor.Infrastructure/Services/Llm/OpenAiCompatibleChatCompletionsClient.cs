@@ -102,13 +102,16 @@ public sealed class OpenAiCompatibleChatCompletionsClient : IChatCompletionsClie
             fallback.Provider,
             fallback.Model);
 
-        var fallbackRequest = request.UseWebSearch
+        var fallbackRequest = request.UseWebSearch || !string.IsNullOrWhiteSpace(request.ModelOverride)
             ? new ChatCompletionsRequest
             {
                 Messages = request.Messages,
-                JsonMode = true,
+                JsonMode = request.UseWebSearch || request.JsonMode,
                 Temperature = request.Temperature,
-                MaxTokens = request.MaxTokens
+                MaxTokens = request.MaxTokens,
+                TimeoutSeconds = request.TimeoutSeconds,
+                ReasoningEffort = request.ReasoningEffort,
+                ModelOverride = null
             }
             : request;
         var fallbackResult = await CompleteWithSettingsAsync(fallback, fallbackRequest, ct);
@@ -244,7 +247,7 @@ public sealed class OpenAiCompatibleChatCompletionsClient : IChatCompletionsClie
             }
 
             using var httpClient = _httpClientFactory.CreateClient(HttpClientName);
-            if (httpClient.Timeout == Timeout.InfiniteTimeSpan || httpClient.Timeout.TotalSeconds < timeoutSeconds)
+            if (request.TimeoutSeconds.HasValue || httpClient.Timeout == Timeout.InfiniteTimeSpan || httpClient.Timeout.TotalSeconds < timeoutSeconds)
             {
                 httpClient.Timeout = TimeSpan.FromSeconds(timeoutSeconds);
             }
@@ -252,6 +255,7 @@ public sealed class OpenAiCompatibleChatCompletionsClient : IChatCompletionsClie
             var url = useResponses
                 ? AiLlmSettingsResolver.BuildResponsesUrl(settings.BaseUrl)
                 : AiLlmSettingsResolver.BuildChatCompletionsUrl(settings.BaseUrl);
+            var effectiveModel = ResolveEffectiveModel(settings, request);
             var body = useResponses
                 ? BuildResponsesRequestBody(settings, request)
                 : BuildRequestBody(settings, request);
@@ -264,7 +268,7 @@ public sealed class OpenAiCompatibleChatCompletionsClient : IChatCompletionsClie
             _logger.LogInformation(
                 "Calling LLM provider {LlmProvider} model {LlmModel} at {LlmUrl}",
                 settings.Provider,
-                settings.Model,
+                effectiveModel,
                 url);
 
             using var response = await httpClient.SendAsync(httpRequest, ct);
@@ -377,13 +381,20 @@ public sealed class OpenAiCompatibleChatCompletionsClient : IChatCompletionsClie
         return "unknown";
     }
 
+    private static string ResolveEffectiveModel(
+        ResolvedAiLlmSettings settings,
+        ChatCompletionsRequest request) =>
+        !string.IsNullOrWhiteSpace(request.ModelOverride)
+            ? request.ModelOverride.Trim()
+            : settings.Model;
+
     private static Dictionary<string, object?> BuildRequestBody(
         ResolvedAiLlmSettings settings,
         ChatCompletionsRequest request)
     {
         var body = new Dictionary<string, object?>
         {
-            ["model"] = settings.Model,
+            ["model"] = ResolveEffectiveModel(settings, request),
             ["messages"] = request.Messages
                 .Select(m => new { role = m.Role, content = m.Content })
                 .ToArray()
@@ -437,7 +448,7 @@ public sealed class OpenAiCompatibleChatCompletionsClient : IChatCompletionsClie
     {
         var body = new Dictionary<string, object?>
         {
-            ["model"] = settings.Model,
+            ["model"] = ResolveEffectiveModel(settings, request),
             ["input"] = request.Messages
                 .Select(m => new { role = m.Role, content = m.Content })
                 .ToArray(),

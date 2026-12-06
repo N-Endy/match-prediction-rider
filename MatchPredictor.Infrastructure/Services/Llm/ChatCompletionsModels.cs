@@ -24,6 +24,12 @@ public sealed class ChatCompletionsRequest
     /// Optional OpenAI-compat reasoning_effort (e.g. "none" for Gemini latency-sensitive calls).
     /// </summary>
     public string? ReasoningEffort { get; init; }
+
+    /// <summary>
+    /// Optional model name override for the active provider (e.g. routing to a Fast tier model).
+    /// Cleared automatically if failing over to a secondary provider.
+    /// </summary>
+    public string? ModelOverride { get; init; }
 }
 
 public sealed class ChatCompletionsResult

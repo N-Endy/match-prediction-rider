@@ -21,6 +21,15 @@ public class AiChatNormalizedRequest
     public bool FlexibleMix { get; set; }
     public bool RandomSelection { get; set; }
     public bool UsedSemanticFallback { get; set; }
+    public bool ParsedByLlmRouter { get; set; }
     public bool RequireSameFixtureMarkets { get; set; }
     public bool IsCatalogListing { get; set; }
+    public bool UniqueFixtures { get; set; } = true;
+    public List<string> IncludeLeagues { get; set; } = [];
+    public List<string> ExcludeLeagues { get; set; } = [];
+    public TimeOnly? KickoffAfterLocal { get; set; }
+    public TimeOnly? KickoffBeforeLocal { get; set; }
+    public double? MinOdds { get; set; }
+    public double? MaxOdds { get; set; }
+    public double? MinConfidence { get; set; }
 }

@@ -64,8 +64,8 @@ public class AiLlmRouter : IAiLlmRouter
 
         if (tier == ModelTier.Fast)
         {
-            // If already on flash/mini, keep it
-            if (lower.Contains("flash") || lower.Contains("mini") || lower.Contains("8b"))
+            // If already on flash/mini, keep it (use "-mini" so "gemini" is not mistaken for "mini")
+            if (lower.Contains("flash") || lower.Contains("-mini") || lower.Contains("8b"))
             {
                 return normalizedDefault;
             }
