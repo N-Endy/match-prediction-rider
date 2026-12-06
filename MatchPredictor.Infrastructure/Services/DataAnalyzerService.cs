@@ -1380,7 +1380,13 @@ public class DataAnalyzerService : IDataAnalyzerService
         return JsonSerializer.Serialize(summary);
     }
 
-    private static Dictionary<string, double?> BuildProbabilitySignalMap(
+    private static double? SanitizeSignalProbability(double? value) =>
+        value.HasValue && !double.IsNaN(value.Value) && !double.IsInfinity(value.Value) &&
+        value.Value > 0.0001 && value.Value < 0.9999
+            ? value.Value
+            : null;
+
+    internal static Dictionary<string, double?> BuildProbabilitySignalMap(
         double? btts,
         double? over25,
         double? under25,
@@ -1393,21 +1399,33 @@ public class DataAnalyzerService : IDataAnalyzerService
         double? dc12 = null,
         double? over05Ht = null)
     {
-        var resolvedUnder25 = under25 ?? (over25 is double over ? 1.0 - over : null);
-        var resolvedDc1X = dc1X ?? (homeWin.HasValue && draw.HasValue ? Math.Clamp(homeWin.Value + draw.Value, 0.0, 1.0) : null);
-        var resolvedDcX2 = dcX2 ?? (awayWin.HasValue && draw.HasValue ? Math.Clamp(awayWin.Value + draw.Value, 0.0, 1.0) : null);
-        var resolvedDc12 = dc12 ?? (homeWin.HasValue && awayWin.HasValue ? Math.Clamp(homeWin.Value + awayWin.Value, 0.0, 1.0) : null);
+        var safeBtts = SanitizeSignalProbability(btts);
+        var safeOver25 = SanitizeSignalProbability(over25);
+        var safeUnder25 = SanitizeSignalProbability(under25);
+        var safeHomeWin = SanitizeSignalProbability(homeWin);
+        var safeAwayWin = SanitizeSignalProbability(awayWin);
+        var safeDraw = SanitizeSignalProbability(draw);
+        var safeOver15 = SanitizeSignalProbability(over15);
+        var safeOver05Ht = SanitizeSignalProbability(over05Ht);
+        var safeDc1X = SanitizeSignalProbability(dc1X);
+        var safeDcX2 = SanitizeSignalProbability(dcX2);
+        var safeDc12 = SanitizeSignalProbability(dc12);
+
+        var resolvedUnder25 = safeUnder25 ?? (safeOver25 is double over ? 1.0 - over : null);
+        var resolvedDc1X = safeDc1X ?? (safeHomeWin.HasValue && safeDraw.HasValue ? Math.Clamp(safeHomeWin.Value + safeDraw.Value, 0.0, 1.0) : null);
+        var resolvedDcX2 = safeDcX2 ?? (safeAwayWin.HasValue && safeDraw.HasValue ? Math.Clamp(safeAwayWin.Value + safeDraw.Value, 0.0, 1.0) : null);
+        var resolvedDc12 = safeDc12 ?? (safeHomeWin.HasValue && safeAwayWin.HasValue ? Math.Clamp(safeHomeWin.Value + safeAwayWin.Value, 0.0, 1.0) : null);
 
         return new Dictionary<string, double?>
         {
-            ["btts"] = btts,
-            ["over25"] = over25,
+            ["btts"] = safeBtts,
+            ["over25"] = safeOver25,
             ["under25"] = resolvedUnder25,
-            ["homeWin"] = homeWin,
-            ["awayWin"] = awayWin,
-            ["draw"] = draw,
-            ["over15"] = over15,
-            ["over05Ht"] = over05Ht,
+            ["homeWin"] = safeHomeWin,
+            ["awayWin"] = safeAwayWin,
+            ["draw"] = safeDraw,
+            ["over15"] = safeOver15,
+            ["over05Ht"] = safeOver05Ht,
             ["doubleChance1X"] = resolvedDc1X,
             ["doubleChanceX2"] = resolvedDcX2,
             ["doubleChance12"] = resolvedDc12

@@ -269,6 +269,15 @@ public class SportyBetBookingService : ISportyBetBookingService, ISourceMarketPr
         return GetSourceMarketFixturesForDateAsync(DateTimeProvider.GetLocalDate(), ct);
     }
 
+    public async Task<int> WarmUpTodayFixturesCacheAsync(CancellationToken ct = default)
+    {
+        var fixtures = await GetTodaySourceMarketFixturesAsync(ct);
+        _logger.LogInformation(
+            "SportyBet cache warm-up cycle complete: {FixtureCount} fixture(s) currently cached for today.",
+            fixtures.Count);
+        return fixtures.Count;
+    }
+
     public async Task<IReadOnlyList<SourceMarketFixture>> GetSourceMarketFixturesForDateAsync(
         DateOnly targetLocalDate,
         CancellationToken ct = default)

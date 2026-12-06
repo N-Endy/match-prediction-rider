@@ -348,4 +348,263 @@ public class ErrorAttributionServiceTests
         Assert.NotNull(summary.LineupEffectiveness);
         Assert.Equal(1, summary.LineupEffectiveness!.SampleCount);
     }
+
+    [Fact]
+    public async Task RunNightlyAttributionAsync_IgnoresZeroDefaultStatisticalSignals_AndRepairsCorruptedRowsIdempotently()
+    {
+        await using var context = CreateContext();
+        var today = DateTimeProvider.GetLocalDate();
+        var nowUtc = DateTime.UtcNow;
+
+        // 1. Over1.5 pick where DixonColes wrote uncomputed over15 = 0.0
+        var obsOver15 = new ForecastObservation
+        {
+            Id = 701,
+            MatchLocalDate = today.AddDays(-2),
+            MatchDateTime = nowUtc.AddDays(-2),
+            FixtureKey = "fx-zero-o15",
+            League = "Premier League",
+            HomeTeam = "Chelsea",
+            AwayTeam = "Fulham",
+            Market = PredictionMarket.Over15Goals,
+            PredictedOutcome = "Over 1.5",
+            RawProbability = 0.82,
+            CorrectedProbability = 0.82,
+            CalibratedProbability = 0.82,
+            OutcomeOccurred = true,
+            IsPublished = true,
+            IsSettled = true,
+            IsCurrentRevision = true,
+            PredictionRunId = Guid.NewGuid(),
+            CreatedAt = nowUtc.AddDays(-2),
+            SettledAt = nowUtc.AddDays(-1),
+            FeatureContributionsJson = JsonSerializer.Serialize(new
+            {
+                bookmakerSignal = new { over15 = 0.80 },
+                calculatorSignal = new { over15 = 0.83 },
+                statisticalSignal = new { over15 = 0.0, homeWin = 0.55, draw = 0.25, awayWin = 0.20 }
+            })
+        };
+
+        // 2. DoubleChance 1X pick where doubleChance1X = 0.0 but 1X2 simplex has homeWin + draw = 0.80
+        var obsDc = new ForecastObservation
+        {
+            Id = 702,
+            MatchLocalDate = today.AddDays(-2),
+            MatchDateTime = nowUtc.AddDays(-2),
+            FixtureKey = "fx-zero-dc",
+            League = "Premier League",
+            HomeTeam = "Liverpool",
+            AwayTeam = "Brighton",
+            Market = PredictionMarket.DoubleChance,
+            PredictedOutcome = "1X",
+            RawProbability = 0.81,
+            CorrectedProbability = 0.81,
+            CalibratedProbability = 0.81,
+            OutcomeOccurred = true,
+            IsPublished = true,
+            IsSettled = true,
+            IsCurrentRevision = true,
+            PredictionRunId = Guid.NewGuid(),
+            CreatedAt = nowUtc.AddDays(-2),
+            SettledAt = nowUtc.AddDays(-1),
+            FeatureContributionsJson = JsonSerializer.Serialize(new
+            {
+                bookmakerSignal = new { doubleChance1X = 0.79 },
+                calculatorSignal = new { doubleChance1X = 0.82 },
+                statisticalSignal = new { doubleChance1X = 0.0, homeWin = 0.55, draw = 0.25, awayWin = 0.20 }
+            })
+        };
+
+        context.ForecastObservations.AddRange(obsOver15, obsDc);
+
+        // Pre-seed corrupted historical attribution rows (as written before the fix)
+        context.PredictionErrorAttributions.AddRange(
+            new PredictionErrorAttribution
+            {
+                ForecastObservationId = 701,
+                FixtureKey = obsOver15.FixtureKey,
+                MatchLocalDate = obsOver15.MatchLocalDate,
+                League = obsOver15.League,
+                HomeTeam = obsOver15.HomeTeam,
+                AwayTeam = obsOver15.AwayTeam,
+                Market = PredictionMarket.Over15Goals,
+                PredictedOutcome = "Over 1.5",
+                OutcomeOccurred = true,
+                CalibratedProbability = 0.82,
+                BookmakerProbability = 0.80,
+                CalculatorProbability = 0.83,
+                StatisticalProbability = 0.0,
+                BlendedBrierLoss = Math.Pow(0.82 - 1.0, 2),
+                BookmakerBrierLoss = Math.Pow(0.80 - 1.0, 2),
+                CalculatorBrierLoss = Math.Pow(0.83 - 1.0, 2),
+                StatisticalBrierLoss = 1.0,
+                BestSignalName = "Calculator",
+                WorstSignalName = "DixonColes",
+                PrimaryFailureTag = "Hit",
+                AttributedAtUtc = nowUtc.AddDays(-1)
+            },
+            new PredictionErrorAttribution
+            {
+                ForecastObservationId = 702,
+                FixtureKey = obsDc.FixtureKey,
+                MatchLocalDate = obsDc.MatchLocalDate,
+                League = obsDc.League,
+                HomeTeam = obsDc.HomeTeam,
+                AwayTeam = obsDc.AwayTeam,
+                Market = PredictionMarket.DoubleChance,
+                PredictedOutcome = "1X",
+                OutcomeOccurred = true,
+                CalibratedProbability = 0.81,
+                BookmakerProbability = 0.79,
+                CalculatorProbability = 0.82,
+                StatisticalProbability = 0.0,
+                BlendedBrierLoss = Math.Pow(0.81 - 1.0, 2),
+                BookmakerBrierLoss = Math.Pow(0.79 - 1.0, 2),
+                CalculatorBrierLoss = Math.Pow(0.82 - 1.0, 2),
+                StatisticalBrierLoss = 1.0,
+                BestSignalName = "Calculator",
+                WorstSignalName = "DixonColes",
+                PrimaryFailureTag = "Hit",
+                AttributedAtUtc = nowUtc.AddDays(-1)
+            });
+        await context.SaveChangesAsync();
+
+        var service = new ErrorAttributionService(context, NullLogger<ErrorAttributionService>.Instance);
+
+        await service.RunNightlyAttributionAsync();
+
+        var repairedOver15 = await context.PredictionErrorAttributions.SingleAsync(r => r.ForecastObservationId == 701);
+        Assert.Null(repairedOver15.StatisticalProbability);
+        Assert.Null(repairedOver15.StatisticalBrierLoss);
+        Assert.NotEqual("DixonColes", repairedOver15.WorstSignalName);
+
+        var repairedDc = await context.PredictionErrorAttributions.SingleAsync(r => r.ForecastObservationId == 702);
+        Assert.NotNull(repairedDc.StatisticalProbability);
+        Assert.Equal(0.80, repairedDc.StatisticalProbability!.Value, 3);
+        Assert.Equal(0.04, repairedDc.StatisticalBrierLoss!.Value, 3);
+
+        var firstLog = await context.ScrapingLogs.OrderByDescending(l => l.Id).FirstAsync();
+        Assert.Contains("repaired 2 corrupted signal row(s)", firstLog.Message);
+
+        // Second run must be idempotent (0 repaired rows)
+        await service.RunNightlyAttributionAsync();
+        var secondLog = await context.ScrapingLogs.OrderByDescending(l => l.Id).FirstAsync();
+        Assert.DoesNotContain("repaired", secondLog.Message);
+    }
+
+    [Fact]
+    public async Task RunNightlyAttributionAsync_DoesNotFlagHealthySliceWithThinPricedSubset_AsColdPocket()
+    {
+        await using var context = CreateContext();
+        var today = DateTimeProvider.GetLocalDate();
+        var runId = Guid.NewGuid();
+        var nowUtc = DateTime.UtcNow;
+
+        // Slice A: Healthy 80% hit rate vs 79.1% expected (n=15), only 2 picks have publish odds and both lost => ROI must be omitted and NOT cold pocket
+        for (var i = 1; i <= 15; i++)
+        {
+            var hit = i <= 12; // 12/15 = 80.0%
+            context.ForecastObservations.Add(new ForecastObservation
+            {
+                Id = 800 + i,
+                MatchLocalDate = today.AddDays(-2),
+                MatchDateTime = nowUtc.AddDays(-2),
+                FixtureKey = $"fx-u19-{i}",
+                League = "Portugal - U19 Championship",
+                HomeTeam = $"U19Home{i}",
+                AwayTeam = $"U19Away{i}",
+                Market = PredictionMarket.Over15Goals,
+                PredictedOutcome = "Over 1.5",
+                RawProbability = 0.791,
+                CorrectedProbability = 0.791,
+                CalibratedProbability = 0.791,
+                OutcomeOccurred = hit,
+                IsPublished = true,
+                IsSettled = true,
+                IsCurrentRevision = true,
+                PredictionRunId = runId,
+                CreatedAt = nowUtc.AddDays(-2),
+                SettledAt = nowUtc.AddDays(-1),
+                FeatureContributionsJson = "{}"
+            });
+
+            if (i >= 14) // Only 2 losing picks have publish odds -> thin priced sample
+            {
+                context.Predictions.Add(new Prediction
+                {
+                    Id = 900 + i,
+                    PredictionRunId = runId,
+                    FixtureKey = $"fx-u19-{i}",
+                    MatchLocalDate = today.AddDays(-2),
+                    Date = today.AddDays(-2).ToString("dd-MM-yyyy"),
+                    Time = "15:00",
+                    League = "Portugal - U19 Championship",
+                    HomeTeam = $"U19Home{i}",
+                    AwayTeam = $"U19Away{i}",
+                    PredictionCategory = "Over1.5Goals",
+                    PredictedOutcome = "Over 1.5",
+                    WasPublished = true,
+                    IsCurrentRevision = true
+                });
+                context.PredictionOddsSnapshots.Add(new PredictionOddsSnapshot
+                {
+                    PredictionId = 900 + i,
+                    SnapshotKind = PredictionOddsSnapshotKind.Publish,
+                    DecimalOdds = 1.25,
+                    CapturedAtUtc = nowUtc.AddDays(-2)
+                });
+            }
+        }
+
+        // Slice B: Genuine cold pocket (Algeria Ligue 1 BTTS: 4/15 = 26.7% hit vs 62.9% expected => -36.3% bias)
+        for (var i = 1; i <= 15; i++)
+        {
+            var hit = i <= 4;
+            context.ForecastObservations.Add(new ForecastObservation
+            {
+                Id = 850 + i,
+                MatchLocalDate = today.AddDays(-2),
+                MatchDateTime = nowUtc.AddDays(-2),
+                FixtureKey = $"fx-dz-{i}",
+                League = "Algeria - Ligue 1",
+                HomeTeam = $"DzHome{i}",
+                AwayTeam = $"DzAway{i}",
+                Market = PredictionMarket.BothTeamsScore,
+                PredictedOutcome = "BTTS",
+                RawProbability = 0.629,
+                CorrectedProbability = 0.629,
+                CalibratedProbability = 0.629,
+                OutcomeOccurred = hit,
+                IsPublished = true,
+                IsSettled = true,
+                IsCurrentRevision = true,
+                PredictionRunId = runId,
+                CreatedAt = nowUtc.AddDays(-2),
+                SettledAt = nowUtc.AddDays(-1),
+                FeatureContributionsJson = "{}"
+            });
+        }
+
+        await context.SaveChangesAsync();
+
+        var service = new ErrorAttributionService(context, NullLogger<ErrorAttributionService>.Instance);
+        await service.RunNightlyAttributionAsync();
+
+        var u19Slice = await context.BiasSliceReports.SingleAsync(s =>
+            s.SliceDimension == ErrorAttributionService.SliceDimensionMarketLeague &&
+            s.SliceKey == "Over15Goals|portugal - u19 championship");
+        Assert.Null(u19Slice.FlatStakeRoiPercent);
+        Assert.False(u19Slice.IsColdPocket);
+
+        var algeriaSlice = await context.BiasSliceReports.SingleAsync(s =>
+            s.SliceDimension == ErrorAttributionService.SliceDimensionMarketLeague &&
+            s.SliceKey == "BothTeamsScore|algeria - ligue 1");
+        Assert.True(algeriaSlice.IsColdPocket);
+
+        Assert.False(await context.ColdPocketSuppressionProfiles.AnyAsync(p =>
+            p.Market == PredictionMarket.Over15Goals && p.League == "portugal - u19 championship"));
+        Assert.True(await context.ColdPocketSuppressionProfiles.AnyAsync(p =>
+            p.Market == PredictionMarket.BothTeamsScore && p.League == "algeria - ligue 1" && p.IsSuppressed));
+    }
 }

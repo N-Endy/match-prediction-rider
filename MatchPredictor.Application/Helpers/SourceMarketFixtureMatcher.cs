@@ -71,4 +71,30 @@ public static class SourceMarketFixtureMatcher
         // Both teams already passed IsMatch; combined score only ranks candidates.
         return bestFixture;
     }
+
+    /// <summary>
+    /// Returns true when at least one SportyBet fixture belongs to a league compatible with
+    /// <paramref name="predictionLeague"/>, distinguishing genuine team-matching misses from
+    /// youth/lower-tier competitions that SportyBet does not list at all.
+    /// </summary>
+    public static bool HasLeagueCoverage(
+        IEnumerable<string> availableFixtureLeagues,
+        string? predictionLeague)
+    {
+        if (string.IsNullOrWhiteSpace(predictionLeague))
+        {
+            return false;
+        }
+
+        foreach (var fixtureLeague in availableFixtureLeagues)
+        {
+            if (!string.IsNullOrWhiteSpace(fixtureLeague) &&
+                ScoreMatchingHelper.GetLeagueMatchScore(predictionLeague, fixtureLeague) >= 0.6)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 }

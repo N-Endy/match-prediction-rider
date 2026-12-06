@@ -54,6 +54,8 @@ public class OpsJobsController : ControllerBase
                 service => service.CleanupOldPredictionsAndMatchDataAsync()),
             "betslip-generation" => _backgroundJobs.Enqueue<IBetslipGenerationService>(
                 service => service.GenerateDailyBetslipsAsync(null)),
+            "sportybet-warmup" => _backgroundJobs.Enqueue<ISportyBetBookingService>(
+                service => service.WarmUpTodayFixturesCacheAsync(CancellationToken.None)),
             "feature-drift-check" => _backgroundJobs.Enqueue<IFeatureDriftMonitorService>(
                 service => service.RunNightlyDriftCheckAsync(CancellationToken.None)),
             "error-attribution" => _backgroundJobs.Enqueue<IErrorAttributionService>(

@@ -28,6 +28,7 @@ internal static class HangfireRecurringJobs
         "team-match-stats-sync-job",
         "statistical-coverage-diagnostics-job",
         "cleanup-old-predictions",
+        "sportybet-cache-warmup-job",
         "betslip-generation-job",
         "betslip-generation-midday-job",
         "lineup-refresh-job",
@@ -209,6 +210,17 @@ internal static class HangfireRecurringJobs
         var middayCron = configuration?["BETSLIP_MIDDAY_CRON"]
             ?? configuration?["Betslips:MiddayCron"]
             ?? "0 13 * * *";
+
+        var sportyBetWarmupCron = configuration?["SPORTYBET_WARMUP_CRON"]
+            ?? configuration?["SportyBet:WarmupCron"]
+            ?? "10,35 1-4 * * *";
+
+        TryWithLockRetry(logger, "register:sportybet-cache-warmup-job", () =>
+            recurringJobs.AddOrUpdate<ISportyBetBookingService>(
+                "sportybet-cache-warmup-job",
+                service => service.WarmUpTodayFixturesCacheAsync(CancellationToken.None),
+                sportyBetWarmupCron,
+                new RecurringJobOptions { TimeZone = watTimeZone }));
 
         TryWithLockRetry(logger, "register:betslip-generation-job", () =>
             recurringJobs.AddOrUpdate<IBetslipGenerationService>(

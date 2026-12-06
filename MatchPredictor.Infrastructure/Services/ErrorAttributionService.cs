@@ -13,8 +13,12 @@ public sealed class ErrorAttributionService : IErrorAttributionService
     private const int AttributionLookbackDays = 60;
     private const int SliceWindowDays = 30;
     private const int ColdPocketMinimumSamples = 15;
+    private const int MinimumPricedSamplesForRoiDisplay = 5;
+    private const int ColdPocketMinimumPricedSamples = 10;
     private const double ColdPocketRoiFloorPercent = -5.0;
     private const double ColdPocketCalibrationBiasFloor = -0.08;
+    private const double MinValidSignalProbability = 0.0001;
+    private const double MaxValidSignalProbability = 0.9999;
 
     public const string SliceDimensionMarketLeague = "MarketLeague";
     public const string SliceDimensionConfidenceBand = "ConfidenceBand";
@@ -71,6 +75,7 @@ public sealed class ErrorAttributionService : IErrorAttributionService
 
         var todayLocal = DateTimeProvider.GetLocalDate();
         var sliceStart = todayLocal.AddDays(-SliceWindowDays);
+        var repairedCount = await RepairCorruptedSignalAttributionsAsync(sliceStart, ct);
         var recentAttributions = await _dbContext.PredictionErrorAttributions
             .AsNoTracking()
             .Where(item => item.MatchLocalDate >= sliceStart)
@@ -97,7 +102,9 @@ public sealed class ErrorAttributionService : IErrorAttributionService
             EventName = ScrapingEventNames.ErrorAttribution,
             Timestamp = nowUtc,
             Status = "Success",
-            Message = $"Attributed {newForecasts.Count} newly settled pick(s); rebuilt {slices.Count} bias slice(s) over {recentAttributions.Count} 30d picks."
+            Message = repairedCount > 0
+                ? $"Attributed {newForecasts.Count} newly settled pick(s); repaired {repairedCount} corrupted signal row(s); rebuilt {slices.Count} bias slice(s) over {recentAttributions.Count} 30d picks."
+                : $"Attributed {newForecasts.Count} newly settled pick(s); rebuilt {slices.Count} bias slice(s) over {recentAttributions.Count} 30d picks."
         }, ct);
         await _dbContext.SaveChangesAsync(ct);
 
@@ -675,7 +682,7 @@ public sealed class ErrorAttributionService : IErrorAttributionService
 
         var oddsItems = items.Where(item => item.PublishDecimalOdds is > 1.0).ToList();
         double? roiPercent = null;
-        if (oddsItems.Count > 0)
+        if (oddsItems.Count >= MinimumPricedSamplesForRoiDisplay)
         {
             var returned = oddsItems.Sum(item => item.OutcomeOccurred ? item.PublishDecimalOdds!.Value : 0.0);
             roiPercent = ((returned - oddsItems.Count) / oddsItems.Count) * 100.0;
@@ -686,10 +693,16 @@ public sealed class ErrorAttributionService : IErrorAttributionService
             ? clvItems.Average(item => item.ClvPercent!.Value * 100.0)
             : null;
 
+        var requiredPricedSamplesForRoiColdPocket = calibrationBias >= 0.0
+            ? ColdPocketMinimumSamples
+            : ColdPocketMinimumPricedSamples;
+        var isRoiColdPocket = roiPercent.HasValue &&
+                              oddsItems.Count >= requiredPricedSamplesForRoiColdPocket &&
+                              roiPercent.Value < ColdPocketRoiFloorPercent;
+        var isBiasColdPocket = calibrationBias < ColdPocketCalibrationBiasFloor;
         var isColdPocket = allowColdPocket &&
                            items.Count >= ColdPocketMinimumSamples &&
-                           ((roiPercent.HasValue && roiPercent.Value < ColdPocketRoiFloorPercent) ||
-                            calibrationBias < ColdPocketCalibrationBiasFloor);
+                           (isRoiColdPocket || isBiasColdPocket);
 
         return new BiasSliceReport
         {
@@ -844,9 +857,11 @@ public sealed class ErrorAttributionService : IErrorAttributionService
             double? ml = null;
             if (root.TryGetProperty("mlSignal", out var mlElement) &&
                 mlElement.ValueKind == JsonValueKind.Number &&
-                mlElement.TryGetDouble(out var mlValue))
+                mlElement.TryGetDouble(out var mlValue) &&
+                IsValidSignalProbability(mlValue))
             {
-                ml = invertBtts ? Math.Clamp(1.0 - mlValue, 0.0, 1.0) : Math.Clamp(mlValue, 0.0, 1.0);
+                var resolvedMl = invertBtts ? 1.0 - mlValue : mlValue;
+                ml = IsValidSignalProbability(resolvedMl) ? Math.Clamp(resolvedMl, 0.0, 1.0) : null;
             }
 
             var lineupAdjusted = root.TryGetProperty("lineupAdjusted", out var lineupElem) &&
@@ -901,16 +916,18 @@ public sealed class ErrorAttributionService : IErrorAttributionService
         if (propertyName.Length > 0 &&
             section.TryGetProperty(propertyName, out var value) &&
             value.ValueKind == JsonValueKind.Number &&
-            value.TryGetDouble(out var directProb))
+            value.TryGetDouble(out var directProb) &&
+            IsValidSignalProbability(directProb))
         {
             var resolved = complement ? 1.0 - directProb : directProb;
-            return Math.Clamp(resolved, 0.0, 1.0);
+            return IsValidSignalProbability(resolved) ? Math.Clamp(resolved, 0.0, 1.0) : null;
         }
 
         if (market == PredictionMarket.Under25Goals &&
             section.TryGetProperty("over25", out var over25Value) &&
             over25Value.ValueKind == JsonValueKind.Number &&
-            over25Value.TryGetDouble(out var over25Prob))
+            over25Value.TryGetDouble(out var over25Prob) &&
+            IsValidSignalProbability(over25Prob))
         {
             return Math.Clamp(1.0 - over25Prob, 0.0, 1.0);
         }
@@ -935,14 +952,15 @@ public sealed class ErrorAttributionService : IErrorAttributionService
 
         if (section.TryGetProperty(key, out var direct) &&
             direct.ValueKind == JsonValueKind.Number &&
-            direct.TryGetDouble(out var directProb))
+            direct.TryGetDouble(out var directProb) &&
+            IsValidSignalProbability(directProb))
         {
             return Math.Clamp(directProb, 0.0, 1.0);
         }
 
-        var home = ReadNumber(section, "homeWin");
-        var draw = ReadNumber(section, "draw");
-        var away = ReadNumber(section, "awayWin");
+        var home = ReadValidProbability(section, "homeWin");
+        var draw = ReadValidProbability(section, "draw");
+        var away = ReadValidProbability(section, "awayWin");
 
         return key switch
         {
@@ -953,13 +971,99 @@ public sealed class ErrorAttributionService : IErrorAttributionService
         };
     }
 
-    private static double? ReadNumber(JsonElement element, string property)
+    private static bool IsValidSignalProbability(double value) =>
+        !double.IsNaN(value) &&
+        !double.IsInfinity(value) &&
+        value > MinValidSignalProbability &&
+        value < MaxValidSignalProbability;
+
+    private static double? ReadValidProbability(JsonElement element, string property)
     {
         return element.TryGetProperty(property, out var prop) &&
                prop.ValueKind == JsonValueKind.Number &&
-               prop.TryGetDouble(out var val)
+               prop.TryGetDouble(out var val) &&
+               IsValidSignalProbability(val)
             ? val
             : null;
+    }
+
+    private async Task<int> RepairCorruptedSignalAttributionsAsync(DateOnly sliceStart, CancellationToken ct)
+    {
+        var corrupted = await _dbContext.PredictionErrorAttributions
+            .Where(item =>
+                item.MatchLocalDate >= sliceStart &&
+                ((item.StatisticalProbability != null && (item.StatisticalProbability <= MinValidSignalProbability || item.StatisticalProbability >= MaxValidSignalProbability)) ||
+                 (item.BookmakerProbability != null && (item.BookmakerProbability <= MinValidSignalProbability || item.BookmakerProbability >= MaxValidSignalProbability)) ||
+                 (item.CalculatorProbability != null && (item.CalculatorProbability <= MinValidSignalProbability || item.CalculatorProbability >= MaxValidSignalProbability)) ||
+                 (item.MlProbability != null && (item.MlProbability <= MinValidSignalProbability || item.MlProbability >= MaxValidSignalProbability))))
+            .ToListAsync(ct);
+
+        if (corrupted.Count == 0)
+        {
+            return 0;
+        }
+
+        var forecastIds = corrupted.Select(item => item.ForecastObservationId).Distinct().ToList();
+        var forecastsById = await _dbContext.ForecastObservations
+            .AsNoTracking()
+            .Where(forecast => forecastIds.Contains(forecast.Id))
+            .ToDictionaryAsync(forecast => forecast.Id, ct);
+
+        foreach (var row in corrupted)
+        {
+            var outcomeValue = row.OutcomeOccurred ? 1.0 : 0.0;
+            if (forecastsById.TryGetValue(row.ForecastObservationId, out var forecast))
+            {
+                var signals = ParseSignals(forecast);
+                row.BookmakerProbability = signals.Bookmaker;
+                row.CalculatorProbability = signals.Calculator;
+                row.StatisticalProbability = signals.Statistical;
+                row.MlProbability = signals.Ml;
+            }
+            else
+            {
+                if (row.StatisticalProbability.HasValue && !IsValidSignalProbability(row.StatisticalProbability.Value))
+                    row.StatisticalProbability = null;
+                if (row.BookmakerProbability.HasValue && !IsValidSignalProbability(row.BookmakerProbability.Value))
+                    row.BookmakerProbability = null;
+                if (row.CalculatorProbability.HasValue && !IsValidSignalProbability(row.CalculatorProbability.Value))
+                    row.CalculatorProbability = null;
+                if (row.MlProbability.HasValue && !IsValidSignalProbability(row.MlProbability.Value))
+                    row.MlProbability = null;
+            }
+
+            row.BookmakerBrierLoss = row.BookmakerProbability.HasValue ? Math.Pow(row.BookmakerProbability.Value - outcomeValue, 2) : null;
+            row.CalculatorBrierLoss = row.CalculatorProbability.HasValue ? Math.Pow(row.CalculatorProbability.Value - outcomeValue, 2) : null;
+            row.StatisticalBrierLoss = row.StatisticalProbability.HasValue ? Math.Pow(row.StatisticalProbability.Value - outcomeValue, 2) : null;
+            row.MlBrierLoss = row.MlProbability.HasValue ? Math.Pow(row.MlProbability.Value - outcomeValue, 2) : null;
+            row.ModelVsBookmakerGap = row.BookmakerProbability.HasValue
+                ? row.CalibratedProbability - row.BookmakerProbability.Value
+                : null;
+
+            var (bestSignal, worstSignal) = ResolveBestAndWorstSignals(
+                ("Bookmaker", row.BookmakerBrierLoss),
+                ("Calculator", row.CalculatorBrierLoss),
+                ("DixonColes", row.StatisticalBrierLoss),
+                ("ML", row.MlBrierLoss));
+            row.BestSignalName = bestSignal;
+            row.WorstSignalName = worstSignal;
+            row.PrimaryFailureTag = ClassifyPrimaryFailureTag(
+                outcomeOccurred: row.OutcomeOccurred,
+                riskLevel: row.RiskLevelAtPublish,
+                recommendPublish: row.RecommendPublishAtPublish,
+                clvPercent: row.ClvPercent,
+                modelVsBookmakerGap: row.ModelVsBookmakerGap,
+                blendedLoss: row.BlendedBrierLoss,
+                bookmakerLoss: row.BookmakerBrierLoss,
+                statisticalLoss: row.StatisticalBrierLoss,
+                mlLoss: row.MlBrierLoss,
+                hasStatisticalSignal: row.StatisticalProbability.HasValue,
+                lineupAdjusted: row.LineupAdjustedAtPublish);
+        }
+
+        await _dbContext.SaveChangesAsync(ct);
+        _logger.LogInformation("Repaired {Count} error attribution row(s) with uninitialized 0/1 sub-signal defaults.", corrupted.Count);
+        return corrupted.Count;
     }
 
     private static bool IsBttsNoOutcome(string? outcome)

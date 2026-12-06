@@ -1741,9 +1741,9 @@ public sealed class BetslipGenerationService : IBetslipGenerationService
             .Where(p => MainCategories.Contains(p.PredictionCategory) || p.PredictionCategory == "Draw")
             .ToList();
         var liveQuoted = new List<LiveQuotedCandidate>();
-        var unmatched = 0;
+        var unmatchedPredictions = new List<Prediction>();
+        var matchedLeagues = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var noLiveQuote = 0;
-        var unmatchedSample = new List<string>();
         var unmatchedReasons = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var prediction in screenable)
@@ -1758,15 +1758,13 @@ public sealed class BetslipGenerationService : IBetslipGenerationService
 
             if (fixture is null)
             {
-                unmatched++;
-                unmatchedReasons["NoTeamMatch"] = unmatchedReasons.GetValueOrDefault("NoTeamMatch") + 1;
-                if (unmatchedSample.Count < 8)
-                {
-                    unmatchedSample.Add(
-                        $"NoTeamMatch: {prediction.HomeTeam} vs {prediction.AwayTeam} ({prediction.League})");
-                }
-
+                unmatchedPredictions.Add(prediction);
                 continue;
+            }
+
+            if (!string.IsNullOrWhiteSpace(prediction.League))
+            {
+                matchedLeagues.Add(prediction.League.Trim());
             }
 
             if (!TryGetLiveQuote(prediction, fixture, out var liveOdds, out var marketProbability))
@@ -1798,23 +1796,66 @@ public sealed class BetslipGenerationService : IBetslipGenerationService
             });
         }
 
+        var availableFixtureLeagues = fixtures
+            .Select(f => f.League)
+            .Where(l => !string.IsNullOrWhiteSpace(l))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var unlistedLeague = 0;
+        var trueUnmatched = 0;
+        var unmatchedSample = new List<string>();
+        foreach (var prediction in unmatchedPredictions)
+        {
+            var isCoveredLeague = (!string.IsNullOrWhiteSpace(prediction.League) &&
+                                   matchedLeagues.Contains(prediction.League.Trim())) ||
+                                  SourceMarketFixtureMatcher.HasLeagueCoverage(availableFixtureLeagues, prediction.League);
+
+            if (!isCoveredLeague)
+            {
+                unlistedLeague++;
+                unmatchedReasons["UnlistedLeague"] = unmatchedReasons.GetValueOrDefault("UnlistedLeague") + 1;
+                continue;
+            }
+
+            trueUnmatched++;
+            unmatchedReasons["NoTeamMatch"] = unmatchedReasons.GetValueOrDefault("NoTeamMatch") + 1;
+            if (unmatchedSample.Count < 8)
+            {
+                unmatchedSample.Add(
+                    $"NoTeamMatch: {prediction.HomeTeam} vs {prediction.AwayTeam} ({prediction.League})");
+            }
+        }
+
+        var matchedCount = screenable.Count - unmatchedPredictions.Count;
+        var quotableCount = screenable.Count - unlistedLeague;
+        var quotableMatchRate = quotableCount == 0
+            ? 0d
+            : matchedCount / (double)quotableCount;
+        var overallMatchRate = screenable.Count == 0
+            ? 0d
+            : matchedCount / (double)screenable.Count;
+
         _logger.LogInformation(
-            "Live-quoted universe: {Published} published main/draw picks, {SportyBetFixtures} SportyBet fixtures; unmatched={Unmatched}, noLiveQuote={NoLiveQuote}, liveQuoted={LiveQuoted}, aliasKeys={AliasKeys}.",
+            "Live-quoted universe: {Published} published main/draw picks ({Quotable} in SportyBet-covered leagues, {UnlistedLeague} unlisted-league), {SportyBetFixtures} SportyBet fixtures; matched={Matched}, trueUnmatched={TrueUnmatched}, noLiveQuote={NoLiveQuote}, liveQuoted={LiveQuoted}, quotableRate={QuotableRate:P0}, overallRate={OverallRate:P0}, aliasKeys={AliasKeys}.",
             screenable.Count,
+            quotableCount,
+            unlistedLeague,
             fixtures.Count,
-            unmatched,
+            matchedCount,
+            trueUnmatched,
             noLiveQuote,
             liveQuoted.Count,
+            quotableMatchRate,
+            overallMatchRate,
             aliasLookup?.Count ?? 0);
 
         if (unmatchedSample.Count > 0)
         {
-            _logger.LogInformation("Live-quoted unmatched sample: {UnmatchedSample}.", string.Join("; ", unmatchedSample));
+            _logger.LogInformation("Live-quoted covered-league unmatched sample: {UnmatchedSample}.", string.Join("; ", unmatchedSample));
         }
 
-        var matchRate = screenable.Count == 0
-            ? 0d
-            : (screenable.Count - unmatched) / (double)screenable.Count;
+        var status = ResolveBetslipMatchRateStatus(fixtures.Count, quotableCount, quotableMatchRate);
         var reasonSummary = unmatchedReasons.Count == 0
             ? string.Empty
             : $"; reasons={string.Join(',', unmatchedReasons.OrderByDescending(pair => pair.Value).Select(pair => $"{pair.Key}={pair.Value}"))}";
@@ -1822,12 +1863,31 @@ public sealed class BetslipGenerationService : IBetslipGenerationService
         {
             EventName = ScrapingEventNames.BetslipMatchRate,
             Timestamp = DateTime.UtcNow,
-            Status = matchRate >= 0.7d ? "Success" : matchRate >= 0.4d ? "Degraded" : "Failed",
+            Status = status,
             Message =
-                $"matchRate={matchRate:P0}; published={screenable.Count}; sportyBet={fixtures.Count}; unmatched={unmatched}; noLiveQuote={noLiveQuote}; liveQuoted={liveQuoted.Count}; aliasKeys={aliasLookup?.Count ?? 0}{reasonSummary}"
+                $"quotableRate={quotableMatchRate:P0}; overallRate={overallMatchRate:P0}; quotable={quotableCount}; matched={matchedCount}; unlistedLeague={unlistedLeague}; unmatched={trueUnmatched}; noLiveQuote={noLiveQuote}; sportyBet={fixtures.Count}; liveQuoted={liveQuoted.Count}; aliasKeys={aliasLookup?.Count ?? 0}{reasonSummary}"
         });
 
         return liveQuoted;
+    }
+
+    public static string ResolveBetslipMatchRateStatus(int sportyBetFixtureCount, int quotableCount, double quotableMatchRate)
+    {
+        if (sportyBetFixtureCount <= 0)
+        {
+            return "Failed";
+        }
+
+        if (sportyBetFixtureCount < 50 || quotableCount <= 0)
+        {
+            return "Degraded";
+        }
+
+        return quotableMatchRate >= 0.7d
+            ? "Success"
+            : quotableMatchRate >= 0.4d
+                ? "Degraded"
+                : "Failed";
     }
 
     private void LogComposeFunnel(
