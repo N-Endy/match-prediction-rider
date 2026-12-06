@@ -342,6 +342,40 @@ public class AiChatIntentRouterAndFilterTests
     }
 
     [Fact]
+    public void BuildSelection_MarketAndKickoffFilterZeroMatch_ExplainsActiveFilterInMessage()
+    {
+        var nowUtc = new DateTime(2026, 12, 6, 10, 0, 0, DateTimeKind.Utc);
+        var predictions = new[]
+        {
+            // Over 1.5 exists, but kicks off before 17:00
+            CreatePrediction(1, "Over1.5Goals", "Over 1.5", "Arsenal", "Everton", "England - Premier League", 0.85m, nowUtc, "12:00"),
+            // Straight Win kicks off after 17:00 (so richFiltered is non-empty, only Over 1.5 + kickoff >= 17:00 is empty)
+            CreatePrediction(2, "StraightWin", "Home Win", "AC Milan", "Parma", "Italy - Serie A", 0.84m, nowUtc, "20:45")
+        };
+
+        var request = new AiChatNormalizedRequest
+        {
+            Intent = AiChatIntent.RecommendPicks,
+            Scope = "today",
+            BookableOnly = true,
+            RequestedTotalCount = 3,
+            RequestedMarkets =
+            [
+                new AiChatRequestedMarket { PredictionCategory = "Over1.5Goals", Count = 3, ExplicitCount = true }
+            ],
+            KickoffAfterLocal = new TimeOnly(17, 0)
+        };
+
+        var selection = AiChatContextBuilder.BuildSelection(predictions, request, nowUtc);
+
+        Assert.True(selection.NoRelevantMatchesFound);
+        Assert.Empty(selection.Candidates);
+        var warning = Assert.Single(selection.ShortfallWarnings);
+        Assert.Contains("Over 1.5", warning, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("kickoff >= 17:00", warning, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void BuildSelection_SameFixtureDoubleQuery_DisablesUniqueFixturesAndReturnsBothMarkets()
     {
         var nowUtc = new DateTime(2026, 12, 6, 10, 0, 0, DateTimeKind.Utc);

@@ -131,7 +131,7 @@ public static partial class AiChatContextBuilder
                 NeedsRolloverTargetOdds = request.ActionDirective == "target_odds" && !request.TargetCombinedOdds.HasValue,
                 DateScopeLabel = selectionIntent.DisplayLabel,
                 NormalizedRequest = request,
-                ShortfallWarnings = [BuildZeroFilterMatchMessage(request)],
+                ShortfallWarnings = [BuildZeroFilterMatchMessage(request, marketFilters)],
                 InterpretationNotes = request.InterpretationNotes
             };
         }
@@ -174,6 +174,25 @@ public static partial class AiChatContextBuilder
             ranked = ranked
                 .Where(item => marketFilters.Contains(item.Candidate.PredictionCategory))
                 .ToList();
+
+            if (hasRichFilters && scopeMatched.Count > 0 && ranked.Count == 0)
+            {
+                return new AiChatContextSelection
+                {
+                    Candidates = [],
+                    TotalAvailableCount = candidates.Count,
+                    NoRelevantMatchesFound = true,
+                    RequestedMarketSlices = BuildRequestedMarketSlices(request),
+                    RequestedCandidateCount = requestedCandidateCount,
+                    IsRolloverRequest = request.ActionDirective == "target_odds",
+                    RequestedCombinedOdds = request.TargetCombinedOdds,
+                    NeedsRolloverTargetOdds = request.ActionDirective == "target_odds" && !request.TargetCombinedOdds.HasValue,
+                    DateScopeLabel = selectionIntent.DisplayLabel,
+                    NormalizedRequest = request,
+                    ShortfallWarnings = [BuildZeroFilterMatchMessage(request, marketFilters)],
+                    InterpretationNotes = request.InterpretationNotes
+                };
+            }
         }
 
         var orderedRanked = OrderRankedCandidates(ranked, request, nowUtc);
@@ -1208,7 +1227,7 @@ public static partial class AiChatContextBuilder
             requestedSlices,
             limit,
             enforceUniqueFixtures);
-        var shortfallWarnings = BuildShortfallWarnings(requestedSlices, selected, shortfallDueToUniqueness);
+        var shortfallWarnings = BuildShortfallWarnings(requestedSlices, selected, shortfallDueToUniqueness, request);
         var resolvedMarketMix = BuildResolvedMarketMix(selected);
 
         var explicitRequestedCounts = request.RequestedMarkets.Any(market => market.ExplicitCount && market.Count.HasValue);
@@ -1246,7 +1265,7 @@ public static partial class AiChatContextBuilder
                 selected.Add(candidate);
             }
 
-            shortfallWarnings = BuildShortfallWarnings(requestedSlices, selected, shortfallDueToUniqueness);
+            shortfallWarnings = BuildShortfallWarnings(requestedSlices, selected, shortfallDueToUniqueness, request);
             resolvedMarketMix = BuildResolvedMarketMix(selected);
         }
 
@@ -1489,9 +1508,11 @@ public static partial class AiChatContextBuilder
     private static List<string> BuildShortfallWarnings(
         IReadOnlyList<RequestedMarketSlice> requestedSlices,
         IReadOnlyCollection<AiChatContextCandidate> selectedCandidates,
-        HashSet<string>? shortfallDueToUniqueness = null)
+        HashSet<string>? shortfallDueToUniqueness = null,
+        AiChatNormalizedRequest? request = null)
     {
         var warnings = new List<string>();
+        var filterSummary = request is not null ? BuildActiveFilterSummary(request) : string.Empty;
         foreach (var slice in requestedSlices)
         {
             var selectedCount = selectedCandidates.Count(candidate =>
@@ -1504,6 +1525,10 @@ public static partial class AiChatContextBuilder
             if (shortfallDueToUniqueness?.Contains(slice.PredictionCategory) == true)
             {
                 warnings.Add($"Requested {slice.Count} {slice.DisplayName}, but only {selectedCount} unique fixtures remained without repeating matches already used in your other markets.");
+            }
+            else if (!string.IsNullOrWhiteSpace(filterSummary))
+            {
+                warnings.Add($"Requested {slice.Count} {slice.DisplayName}, but only {selectedCount} matched your filters ({filterSummary}).");
             }
             else
             {
@@ -1610,7 +1635,7 @@ public static partial class AiChatContextBuilder
             _ => null
         };
 
-    private static string BuildZeroFilterMatchMessage(AiChatNormalizedRequest request)
+    private static string BuildActiveFilterSummary(AiChatNormalizedRequest request)
     {
         var activeFilters = new List<string>();
         if (request.IncludeLeagues.Count > 0)
@@ -1648,9 +1673,21 @@ public static partial class AiChatContextBuilder
             activeFilters.Add($"confidence >= {request.MinConfidence.Value * 100:F0}%");
         }
 
-        return activeFilters.Count == 0
-            ? "No picks on today's card matched your requested filters."
-            : $"No picks on the current card matched all requested filters ({string.Join("; ", activeFilters)}).";
+        return string.Join("; ", activeFilters);
+    }
+
+    private static string BuildZeroFilterMatchMessage(
+        AiChatNormalizedRequest request,
+        IReadOnlyCollection<string>? marketFilters = null)
+    {
+        var filterSummary = BuildActiveFilterSummary(request);
+        var marketPrefix = marketFilters is { Count: > 0 }
+            ? $"{string.Join(" / ", marketFilters.Select(GetMarketDisplayName))} "
+            : string.Empty;
+
+        return string.IsNullOrWhiteSpace(filterSummary)
+            ? $"No {marketPrefix}picks on today's card matched your requested filters."
+            : $"No {marketPrefix}picks on the current card matched all requested filters ({filterSummary}).";
     }
 
     private static TimeOnly? TryParseLocalTime(string? timeText)
