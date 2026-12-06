@@ -3780,6 +3780,38 @@ a:hover {
   background: rgba(6, 182, 212, 0.08);
 }
 
+.mp-chat-working-slip-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem;
+  flex-wrap: wrap;
+}
+
+.mp-chat-working-slip-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.mp-book-btn-inline {
+  background: linear-gradient(135deg, #10b981, #0ea5e9);
+  color: #fff;
+  border: none;
+  padding: 0.5rem 0.95rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 3px 10px rgba(16, 185, 129, 0.3);
+  transition: var(--transition);
+}
+
+.mp-book-btn-inline:hover {
+  filter: brightness(1.1);
+  transform: translateY(-1px);
+}
+
 .mp-chat-working-slip-title {
   font-size: 0.78rem;
   text-transform: uppercase;

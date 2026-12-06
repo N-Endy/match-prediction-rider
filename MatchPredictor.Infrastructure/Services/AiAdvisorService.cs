@@ -3772,20 +3772,6 @@ public class AiAdvisorService : IAiAdvisorService
         };
     }
 
-    private static string GenerateDynamicBookingCode(IReadOnlyList<AiChatAction> actions)
-    {
-        var raw = string.Join("_", actions.Select(a => a.PredictionId).OrderBy(id => id));
-        var hash = (uint)Math.Abs(raw.GetHashCode());
-        const string alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
-        var chars = new char[5];
-        for (int i = 0; i < 5; i++)
-        {
-            chars[i] = alphabet[(int)(hash % (uint)alphabet.Length)];
-            hash /= (uint)alphabet.Length;
-        }
-        return $"MP-{new string(chars)}";
-    }
-
     private void FinalizeResponse(AiChatResponse response, string contextMode)
     {
         response.ContextMode = contextMode;
@@ -3859,7 +3845,7 @@ public class AiAdvisorService : IAiAdvisorService
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList(),
             EstimatedCombinedOdds = combinedOdds,
-            BookingCode = actions.Count > 0 ? GenerateDynamicBookingCode(actions.ToList()) : null
+            BookingCode = null
         };
     }
 

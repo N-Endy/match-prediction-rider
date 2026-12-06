@@ -120,6 +120,8 @@ public class AiChatPageScriptTests
         Assert.Contains("summary.count ?? summary.Count", script);
         Assert.Contains("summary.bookableCount ?? summary.BookableCount", script);
         Assert.Contains("summary.markets ?? summary.Markets", script);
+        Assert.Contains("mp-book-btn-inline", script);
+        Assert.DoesNotContain("mp-chat-booking-code", script);
         Assert.Contains("showBookAll", script);
         Assert.Contains("autoBook", script);
     }

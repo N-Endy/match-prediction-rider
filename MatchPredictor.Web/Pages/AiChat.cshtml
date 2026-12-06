@@ -772,10 +772,16 @@
         const shell = document.createElement('div');
         shell.className = 'mp-chat-working-slip';
 
+        const row = document.createElement('div');
+        row.className = 'mp-chat-working-slip-row';
+
+        const info = document.createElement('div');
+        info.className = 'mp-chat-working-slip-info';
+
         const title = document.createElement('div');
         title.className = 'mp-chat-working-slip-title';
         title.textContent = 'Working Slip';
-        shell.appendChild(title);
+        info.appendChild(title);
 
         const stats = document.createElement('div');
         stats.className = 'mp-chat-working-slip-stats';
@@ -794,17 +800,19 @@
             statParts.push(`~${Number(combinedOddsVal).toFixed(2)} combined odds`);
         }
         stats.textContent = statParts.join(' • ');
-        shell.appendChild(stats);
+        info.appendChild(stats);
+        row.appendChild(info);
 
-        const bookingCode = summary.bookingCode || summary.BookingCode;
-        if (bookingCode) {
-            const codeEl = document.createElement('div');
-            codeEl.className = 'mp-chat-booking-code';
-            codeEl.style.cssText = 'margin-top: 6px; font-size: 0.85rem; display: flex; align-items: center; gap: 6px; color: var(--text-secondary);';
-            codeEl.innerHTML = `📋 Code: <code class="mp-copyable-code" title="Click to copy">${escapeHtml(bookingCode)}</code>`;
-            shell.appendChild(codeEl);
+        if (bookableVal > 0) {
+            const bookBtn = document.createElement('button');
+            bookBtn.type = 'button';
+            bookBtn.className = 'mp-book-btn mp-book-btn-inline';
+            bookBtn.textContent = bookableVal === 1 ? 'Add & Open Slip' : `Add All (${bookableVal}) & Open Slip`;
+            bookBtn.addEventListener('click', () => addAllAndBook(bookBtn));
+            row.appendChild(bookBtn);
         }
 
+        shell.appendChild(row);
         return shell;
     }
 
