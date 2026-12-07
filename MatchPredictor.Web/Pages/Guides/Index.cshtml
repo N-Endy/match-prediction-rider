@@ -5,15 +5,16 @@
     var request = HttpContext.Request;
     var origin = $"{request.Scheme}://{request.Host.Value}";
     var canonicalUrl = $"{origin}/guides";
+    var activeCategory = (Model.Category ?? string.Empty).Trim();
 }
 
 <script type="application/ld+json">
 {
   "@@context": "https://schema.org",
   "@@type": "CollectionPage",
-  "name": "MatchPredictor Football Predictive Modeling Guides",
+  "name": "MatchPredictor Football Predictive Modeling Guides & Quantitative Research",
   "url": "@canonicalUrl",
-  "description": "Educational articles on Dixon-Coles Poisson modeling, probability calibration, and quantitative football analytics.",
+  "description": "Original football analytics guides, Dixon-Coles Poisson modeling, probability calibration research, and weekly data-grounded calibration journals.",
   "publisher": {
     "@@type": "Organization",
     "name": "MatchPredictor",
@@ -24,22 +25,34 @@
 
 <div class="mp-container mp-guides-container">
     <div class="mp-guides-header">
-        <span class="mp-hero-badge"><i class="fas fa-graduation-cap"></i> Knowledge Base</span>
+        <span class="mp-hero-badge"><i class="fas fa-graduation-cap"></i> Research Library · @Model.TotalArticleCount Articles</span>
         <h1>Predictive Football Modeling &amp; Quantitative Analytics</h1>
         <p>
-            Explore the mathematics behind sports forecasting. From Dixon-Coles bivariate Poisson score distributions to Shin margin removal and nightly Brier calibration, read our in-depth research guides.
+            Explore the mathematics behind sports forecasting. From Dixon-Coles score distributions and Shin margin removal to weekly data-grounded calibration reviews audited against our live settled ledger.
         </p>
     </div>
+
+    @if (Model.AvailableCategories.Count > 1)
+    {
+        <nav class="mp-guides-filter-bar" aria-label="Filter research articles by category">
+            <a href="/guides" class="mp-filter-pill @(string.IsNullOrEmpty(activeCategory) ? "active" : "")">All Research (@Model.TotalArticleCount)</a>
+            @foreach (var cat in Model.AvailableCategories)
+            {
+                <a href="/guides?Category=@Uri.EscapeDataString(cat)"
+                   class="mp-filter-pill @(string.Equals(activeCategory, cat, StringComparison.OrdinalIgnoreCase) ? "active" : "")">@cat</a>
+            }
+        </nav>
+    }
 
     <div class="mp-guides-grid">
         @foreach (var guide in Model.Guides)
         {
             <a href="/guides/@guide.Slug" class="mp-guide-card">
-                <span class="mp-guide-category">@guide.Category</span>
+                <span class="mp-guide-category @(guide.IsDataJournal ? "mp-guide-category-journal" : "")">@guide.Category</span>
                 <h2>@guide.Title</h2>
                 <p>@guide.Summary</p>
                 <div class="mp-guide-meta">
-                    <span><i class="far fa-clock"></i> @guide.ReadingTime</span>
+                    <span><i class="far fa-calendar-alt"></i> @guide.PublishedDate · @guide.ReadingTime</span>
                     <span class="mp-read-more">Read Article &rarr;</span>
                 </div>
             </a>

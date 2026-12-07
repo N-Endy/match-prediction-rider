@@ -3,7 +3,8 @@
 
 @{
     ViewData["Title"] = "Smart Daily Football Predictions";
-    ViewData["Description"] = "MatchPredictor publishes calibrated daily football picks, selection lists, and an honest settled-results track record — an informational statistics tool, not a bookmaker.";
+    ViewData["Description"] = "MatchPredictor publishes calibrated daily football picks, selection lists, quantitative research guides, and an honest settled-results track record — an informational statistics tool, not a bookmaker.";
+    ViewData["HideAds"] = true;
 }
 
 <section class="mp-hero">
@@ -16,7 +17,7 @@
     
     <div class="mp-hero-stat-strip">
         <span class="mp-hero-stat-pill">⚡ Runs at 4:45 AM &amp; 1:00 PM WAT</span>
-        <span class="mp-hero-stat-pill">📊 7 Mathematical Markets</span>
+        <span class="mp-hero-stat-pill">📊 8 Mathematical Markets</span>
         <span class="mp-hero-stat-pill">🛡️ 100% Honest Public Ledger</span>
     </div>
 
@@ -206,6 +207,34 @@
             Frequently asked questions in the <a href="/faq">FAQ</a>
         </p>
     </div>
+
+    @if (Model.LatestArticles.Count > 0)
+    {
+        <div class="mp-home-block">
+            <div class="mp-section-header-row" style="margin-bottom: 1.25rem; display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 0.75rem;">
+                <div>
+                    <h2 class="mp-section-heading">Latest Quantitative Research</h2>
+                    <p class="mp-section-subtitle">Original football modeling guides and weekly data-grounded calibration journals</p>
+                </div>
+                <a href="/guides" class="mp-read-more">Browse All Research &rarr;</a>
+            </div>
+
+            <div class="mp-guides-grid">
+                @foreach (var article in Model.LatestArticles)
+                {
+                    <a href="/guides/@article.Slug" class="mp-guide-card">
+                        <span class="mp-guide-category">@article.Category</span>
+                        <h3>@article.Title</h3>
+                        <p>@article.Summary</p>
+                        <div class="mp-guide-meta">
+                            <span>@article.PublishedDate · @article.ReadingTime</span>
+                            <span class="mp-read-more">Read &rarr;</span>
+                        </div>
+                    </a>
+                }
+            </div>
+        </div>
+    }
 
     <div class="mp-home-ad">
         <partial name="_AdBanner" />

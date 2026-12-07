@@ -45,7 +45,7 @@
     <title>@ViewData["Title"] - MatchPredictor</title>
 
     <meta name="description" content="@ogDescription">
-    <meta name="keywords" content="football predictions, btts, over 2.5, betting tips, match predictor, AI football tips">
+    <meta name="keywords" content="football analytics, football statistics, poisson model, dixon-coles, match probabilities, football data research">
     <meta name="author" content="MatchPredictor">
     @if (!string.IsNullOrWhiteSpace(adClientId))
     {
@@ -175,7 +175,10 @@
             <li class="mp-mobile-only"><a class="@NavClass("/predictions/doublechance")" href="/predictions/doublechance">Double Chance</a></li>
             <li class="mp-mobile-only"><a class="@NavClass("/predictions/draw")" href="/predictions/draw">Draw</a></li>
             <li><a class="@NavClass("/betslips")" href="/betslips">Selections</a></li>
-            <li><a class="@NavClass("/aitipster")" href="/aitipster">AI Tipster <span class="mp-nav-pro-badge">PRO</span></a></li>
+            @if (!reviewSafePublicUi)
+            {
+                <li><a class="@NavClass("/aitipster")" href="/aitipster">AI Tipster <span class="mp-nav-pro-badge">PRO</span></a></li>
+            }
             <li><a class="@NavClass("/results")" href="/results">Results</a></li>
             <li><a class="@NavClass("/aichat")" href="/aichat">AI Chat</a></li>
             <li><a class="@NavClass("/guides")" href="/guides">Guides</a></li>

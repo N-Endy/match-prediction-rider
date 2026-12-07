@@ -55,6 +55,7 @@ public class ApplicationDbContext : DbContext, IDataProtectionKeyContext
     public DbSet<OperationsTicketLegRecord> OperationsTicketLegRecords => Set<OperationsTicketLegRecord>();
     public DbSet<SportyBetCacheEntry> SportyBetCacheEntries => Set<SportyBetCacheEntry>();
     public DbSet<MarketPublishGateState> MarketPublishGateStates => Set<MarketPublishGateState>();
+    public DbSet<EditorialArticle> EditorialArticles => Set<EditorialArticle>();
     // Required by IDataProtectionKeyContext
     public DbSet<DataProtectionKey> DataProtectionKeys { get; set; }
 
@@ -464,6 +465,22 @@ public class ApplicationDbContext : DbContext, IDataProtectionKeyContext
         {
             entity.Property(e => e.StatusReason).HasMaxLength(512);
             entity.HasIndex(e => e.Market).IsUnique();
+        });
+
+        modelBuilder.Entity<EditorialArticle>(entity =>
+        {
+            entity.Property(e => e.Slug).HasMaxLength(180);
+            entity.Property(e => e.Title).HasMaxLength(220);
+            entity.Property(e => e.Category).HasMaxLength(64);
+            entity.Property(e => e.ArticleKind).HasMaxLength(48);
+            entity.Property(e => e.Summary).HasMaxLength(500);
+            entity.Property(e => e.AuthorName).HasMaxLength(120);
+            entity.Property(e => e.AuthorRole).HasMaxLength(180);
+            entity.Property(e => e.ReadingTime).HasMaxLength(32);
+            entity.Property(e => e.ContentHtml).HasColumnType("TEXT");
+            entity.Property(e => e.DataSnapshotJson).HasColumnType("TEXT");
+            entity.HasIndex(e => e.Slug).IsUnique();
+            entity.HasIndex(e => new { e.IsPublished, e.PublishedAtUtc });
         });
     }
 }

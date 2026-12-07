@@ -44,7 +44,7 @@
             @{ int adIndex = 0; }
             @foreach (var match in Model.FilteredMatches)
             {
-                if (adIndex > 0 && adIndex % 5 == 0)
+                if (Model.VisibleMatchCount >= 10 && (adIndex == 8 || adIndex == 20))
                 {
                     <partial name="_AdBanner" />
                 }

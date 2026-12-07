@@ -50,6 +50,13 @@ public abstract class FilteredPredictionPageModel : PageModel
 
     public int TotalMatchCount => Matches.Count;
     public int VisibleMatchCount => FilteredMatches.Count;
+    public bool HasActiveFilters =>
+        !string.IsNullOrWhiteSpace(Search) ||
+        !string.IsNullOrWhiteSpace(League) ||
+        !IsDefaultFilter(KickoffWindow) ||
+        !IsDefaultFilter(Status) ||
+        !IsDefaultFilter(ConfidenceBand) ||
+        !IsDefaultFilter(OutcomeFilter);
 
     protected async Task<IActionResult> LoadAsync(Task<IReadOnlyList<Prediction>> resultsTask)
     {
@@ -78,6 +85,16 @@ public abstract class FilteredPredictionPageModel : PageModel
         if (PageContext?.ViewData is not null)
         {
             ViewData["ScoreNearMissHints"] = ScoreNearMissHints;
+            if (HasActiveFilters || TotalMatchCount == 0)
+            {
+                ViewData["Robots"] = "noindex, follow";
+            }
+
+            if (VisibleMatchCount == 0)
+            {
+                ViewData["HideAds"] = true;
+            }
+
             if (HttpContext is not null)
             {
                 ViewData["IsAdminOperator"] = HttpContext.IsAdminOperator();
@@ -86,6 +103,9 @@ public abstract class FilteredPredictionPageModel : PageModel
 
         return Page();
     }
+
+    private static bool IsDefaultFilter(string? value) =>
+        string.IsNullOrWhiteSpace(value) || string.Equals(value.Trim(), "all", StringComparison.OrdinalIgnoreCase);
 
     private async Task LoadScoreNearMissHintsAsync()
     {

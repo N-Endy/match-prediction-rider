@@ -68,6 +68,10 @@ public class OpsJobsController : ControllerBase
                 service => service.EvaluateAndSettleShadowPredictionsAsync(CancellationToken.None)),
             "bookmaker-shrinkage" => _backgroundJobs.Enqueue<IBookmakerShrinkageTuningService>(
                 service => service.RebuildProfilesAsync(CancellationToken.None)),
+            "editorial-weekly-recap" => _backgroundJobs.Enqueue<IEditorialContentService>(
+                service => service.GenerateWeeklyModelRecapAsync(CancellationToken.None)),
+            "editorial-weekend-briefing" => _backgroundJobs.Enqueue<IEditorialContentService>(
+                service => service.GenerateWeekendStatisticalBriefingAsync(CancellationToken.None)),
             "startup-catchup" => EnqueueStartupCatchup(),
             _ => null
         };

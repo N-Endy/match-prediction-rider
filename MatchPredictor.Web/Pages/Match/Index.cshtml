@@ -3,6 +3,7 @@
 @using MatchPredictor.Web.Helpers
 
 @{
+    ViewData["Robots"] = "noindex, follow";
     var p = Model.CurrentPrediction;
     var nowUtc = DateTime.UtcNow;
     var isActuallyLive = PredictionDisplayHelper.IsActuallyLive(p, nowUtc);

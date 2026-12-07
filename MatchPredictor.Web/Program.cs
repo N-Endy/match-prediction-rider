@@ -103,6 +103,7 @@ builder.Services.AddScoped<IBetslipQueries>(provider => new CachedBetslipQueries
     provider.GetRequiredService<Microsoft.Extensions.Caching.Memory.IMemoryCache>()));
 builder.Services.AddScoped<IHealthQueryService, HealthQueryService>();
 builder.Services.AddSingleton<IGuideContentService, GuideContentService>();
+builder.Services.AddScoped<IEditorialContentService, EditorialContentService>();
 builder.Services.AddScoped<IScrapeStatusQueries, ScrapeStatusQueries>();
 builder.Services.AddScoped<IAnalyticsQueries, AnalyticsQueries>();
 builder.Services.AddScoped<IDataAnalyzerService, DataAnalyzerService>();
@@ -532,63 +533,73 @@ app.MapGet("/sitemap.xml", async (
     HttpContext context) =>
 {
     var origin = "https://matchpredictor.dev";
-    var urls = new List<(string Loc, string ChangeFreq, string Priority)>
+    var todayIso = DateTime.UtcNow.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+    var urls = new List<(string Loc, string ChangeFreq, string Priority, string? LastMod)>
     {
-        ($"{origin}/", "daily", "1.0"),
-        ($"{origin}/betslips", "daily", "0.9"),
-        ($"{origin}/results", "daily", "0.9"),
-        ($"{origin}/guides", "weekly", "0.9"),
-        ($"{origin}/predictions/btts", "daily", "0.8"),
-        ($"{origin}/predictions/over2", "daily", "0.8"),
-        ($"{origin}/predictions/under2", "daily", "0.8"),
-        ($"{origin}/predictions/straightwin", "daily", "0.8"),
-        ($"{origin}/predictions/draw", "daily", "0.8"),
-        ($"{origin}/about", "monthly", "0.7"),
-        ($"{origin}/methodology", "monthly", "0.7"),
-        ($"{origin}/faq", "monthly", "0.6"),
-        ($"{origin}/contact", "monthly", "0.5"),
-        ($"{origin}/terms", "yearly", "0.4"),
-        ($"{origin}/Privacy", "yearly", "0.4")
+        ($"{origin}/", "daily", "1.0", todayIso),
+        ($"{origin}/betslips", "daily", "0.9", todayIso),
+        ($"{origin}/results", "daily", "0.9", todayIso),
+        ($"{origin}/guides", "weekly", "0.9", todayIso),
+        ($"{origin}/predictions/btts", "daily", "0.8", todayIso),
+        ($"{origin}/predictions/straightwin", "daily", "0.8", todayIso),
+        ($"{origin}/predictions/over15", "daily", "0.8", todayIso),
+        ($"{origin}/predictions/over2", "daily", "0.8", todayIso),
+        ($"{origin}/predictions/under2", "daily", "0.8", todayIso),
+        ($"{origin}/predictions/doublechance", "daily", "0.8", todayIso),
+        ($"{origin}/predictions/draw", "daily", "0.8", todayIso),
+        ($"{origin}/about", "monthly", "0.7", "2026-12-07"),
+        ($"{origin}/methodology", "monthly", "0.7", "2026-12-07"),
+        ($"{origin}/faq", "monthly", "0.6", "2026-12-07"),
+        ($"{origin}/contact", "monthly", "0.5", "2026-12-07"),
+        ($"{origin}/terms", "yearly", "0.4", "2026-09-19"),
+        ($"{origin}/Privacy", "yearly", "0.4", "2026-09-03")
     };
 
-    foreach (var guide in guideService.GetAllGuides())
-    {
-        urls.Add(($"{origin}/guides/{guide.Slug}", "monthly", "0.8"));
-    }
+    var seenSlugs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
     try
     {
-        var recentMatches = await dbContext.Predictions
+        var publishedEditorial = await dbContext.EditorialArticles
             .AsNoTracking()
-            .Where(p => p.WasPublished)
-            .OrderByDescending(p => p.Id)
-            .Take(120)
-            .Select(p => new { p.Id, p.HomeTeam, p.AwayTeam })
+            .Where(a => a.IsPublished)
+            .OrderByDescending(a => a.PublishedAtUtc)
+            .Select(a => new { a.Slug, a.UpdatedAtUtc, a.PublishedAtUtc })
             .ToListAsync();
 
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var m in recentMatches)
+        foreach (var article in publishedEditorial)
         {
-            var slug = PredictionDisplayHelper.GenerateMatchSlug(m.HomeTeam, m.AwayTeam);
-            var key = $"{m.Id}/{slug}";
-            if (seen.Add(key))
+            if (seenSlugs.Add(article.Slug))
             {
-                urls.Add(($"{origin}/match/{key}", "daily", "0.7"));
+                var lastMod = (article.UpdatedAtUtc > article.PublishedAtUtc ? article.UpdatedAtUtc : article.PublishedAtUtc)
+                    .ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+                urls.Add(($"{origin}/guides/{article.Slug}", "monthly", "0.8", lastMod));
             }
         }
     }
     catch
     {
-        // Graceful fallback to static core URLs if database query times out
+        // Graceful fallback to static evergreen guides if editorial table is unavailable.
+    }
+
+    foreach (var guide in guideService.GetAllGuides())
+    {
+        if (seenSlugs.Add(guide.Slug))
+        {
+            urls.Add(($"{origin}/guides/{guide.Slug}", "monthly", "0.8", guide.PublishedIsoDate));
+        }
     }
 
     var xml = new System.Text.StringBuilder();
     xml.AppendLine("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
     xml.AppendLine("<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">");
-    foreach (var (loc, changeFreq, priority) in urls)
+    foreach (var (loc, changeFreq, priority, lastMod) in urls)
     {
         xml.AppendLine("  <url>");
         xml.AppendLine($"    <loc>{System.Security.SecurityElement.Escape(loc)}</loc>");
+        if (!string.IsNullOrWhiteSpace(lastMod))
+        {
+            xml.AppendLine($"    <lastmod>{lastMod}</lastmod>");
+        }
         xml.AppendLine($"    <changefreq>{changeFreq}</changefreq>");
         xml.AppendLine($"    <priority>{priority}</priority>");
         xml.AppendLine("  </url>");

@@ -1,5 +1,16 @@
 @page "/guides/{slug}"
 @model MatchPredictor.Web.Pages.Guides.DetailsModel
+@{
+    var initials = string.Concat(
+        Model.Article.AuthorName
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Take(2)
+            .Select(part => char.ToUpperInvariant(part[0])));
+    if (string.IsNullOrWhiteSpace(initials))
+    {
+        initials = "MP";
+    }
+}
 
 <script type="application/ld+json">
 @Html.Raw(Model.JsonLd)
@@ -17,7 +28,7 @@
         </nav>
 
         <header class="mp-article-header">
-            <span class="mp-guide-category">@Model.Article.Category</span>
+            <span class="mp-guide-category @(Model.Article.IsDataJournal ? "mp-guide-category-journal" : "")">@Model.Article.Category</span>
             <h1 class="mp-article-title">@Model.Article.Title</h1>
             <div class="mp-article-meta">
                 <span><i class="far fa-calendar-alt"></i> @Model.Article.PublishedDate</span>
@@ -32,14 +43,35 @@
 
         <!-- E-E-A-T Author Bio Card -->
         <div class="mp-author-bio-card">
-            <div class="mp-author-avatar">MP</div>
+            <div class="mp-author-avatar">@initials</div>
             <div class="mp-author-info">
                 <h4>@Model.Article.AuthorName</h4>
                 <p>
-                    @Model.Article.AuthorRole. MatchPredictor publishes peer-reviewed mathematical methodologies, Dixon-Coles goal distribution models, and nightly probability calibration research. We emphasize mathematical transparency and responsible data analysis.
+                    @Model.Article.AuthorRole. Designs and maintains MatchPredictor's Dixon-Coles goal models, Shin de-vigging pipeline, LightGBM challenger suite, and automated calibration ledger. Read our <a href="/about">editorial &amp; methodology standards</a>.
                 </p>
             </div>
         </div>
+
+        @if (Model.RelatedArticles.Count > 0)
+        {
+            <section class="mp-related-guides" aria-label="Related research articles">
+                <h2 class="mp-related-heading">Continue Reading</h2>
+                <div class="mp-guides-grid">
+                    @foreach (var related in Model.RelatedArticles)
+                    {
+                        <a href="/guides/@related.Slug" class="mp-guide-card">
+                            <span class="mp-guide-category">@related.Category</span>
+                            <h3>@related.Title</h3>
+                            <p>@related.Summary</p>
+                            <div class="mp-guide-meta">
+                                <span>@related.ReadingTime</span>
+                                <span class="mp-read-more">Read &rarr;</span>
+                            </div>
+                        </a>
+                    }
+                </div>
+            </section>
+        }
 
         <div style="margin-top: 2.5rem; text-align: center;">
             <a href="/guides" class="mp-hero-cta mp-hero-cta-secondary">&larr; Back to All Guides</a>

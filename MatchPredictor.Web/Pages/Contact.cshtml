@@ -2,7 +2,8 @@
 @model ContactModel
 @{
     ViewData["Title"] = "Contact";
-    ViewData["Description"] = "Contact MatchPredictor at hello@matchpredictor.dev for score corrections, privacy questions, press, or general feedback.";
+    ViewData["Description"] = "Contact MatchPredictor via our inquiry form or hello@matchpredictor.dev for score corrections, editorial feedback, privacy questions, or partnerships.";
+    ViewData["HideAds"] = true;
 }
 
 <div class="mp-container mp-legal">
@@ -16,30 +17,76 @@
     </div>
 
     <p class="mp-legal-meta">
-        Email: <a href="mailto:hello@matchpredictor.dev">hello@matchpredictor.dev</a>
+        Direct Email: <a href="mailto:hello@matchpredictor.dev">hello@matchpredictor.dev</a> · Operator: Nelson Okafor
     </p>
 
     <section class="mp-legal-section">
-        <h2>How to reach us</h2>
+        <h2>Send a Message</h2>
         <p>
-            There is no public registration form and we do not operate user accounts. The best way
-            to contact the site operator is by email:
+            Use the form below for score corrections, editorial feedback, methodology questions, privacy requests, or general inquiries. You can also email us directly at <a href="mailto:hello@matchpredictor.dev"><strong>hello@matchpredictor.dev</strong></a>.
         </p>
-        <p>
-            <a href="mailto:hello@matchpredictor.dev"><strong>hello@matchpredictor.dev</strong></a>
-        </p>
-        <p>
-            We read every message. Response times vary; please allow a few business days for a reply.
-        </p>
+
+        @if (Model.SubmittedSuccessfully && !string.IsNullOrWhiteSpace(Model.StatusMessage))
+        {
+            <div class="mp-contact-alert mp-contact-alert-success" role="status">
+                <strong>Message received:</strong> @Model.StatusMessage
+            </div>
+        }
+
+        <form method="post" class="mp-contact-form" novalidate>
+            @Html.AntiForgeryToken()
+
+            <div class="mp-hp-field" aria-hidden="true">
+                <label asp-for="Input.Website">Website</label>
+                <input asp-for="Input.Website" type="text" tabindex="-1" autocomplete="off" />
+            </div>
+
+            <div class="mp-contact-row">
+                <div class="mp-contact-field">
+                    <label asp-for="Input.Name">Your Name</label>
+                    <input asp-for="Input.Name" class="mp-contact-input" placeholder="e.g. Alex Mensah" required />
+                    <span asp-validation-for="Input.Name" class="mp-contact-error"></span>
+                </div>
+
+                <div class="mp-contact-field">
+                    <label asp-for="Input.Email">Email Address</label>
+                    <input asp-for="Input.Email" type="email" class="mp-contact-input" placeholder="you@example.com" required />
+                    <span asp-validation-for="Input.Email" class="mp-contact-error"></span>
+                </div>
+            </div>
+
+            <div class="mp-contact-field">
+                <label asp-for="Input.Topic">Topic</label>
+                <select asp-for="Input.Topic" class="mp-contact-input">
+                    <option value="Score or Settlement Correction">Score or Settlement Correction</option>
+                    <option value="Editorial or Methodology Question">Editorial or Methodology Question</option>
+                    <option value="Privacy or Data Request">Privacy or Data Request</option>
+                    <option value="Press or Partnership">Press or Partnership</option>
+                    <option value="General Feedback">General Feedback</option>
+                </select>
+                <span asp-validation-for="Input.Topic" class="mp-contact-error"></span>
+            </div>
+
+            <div class="mp-contact-field">
+                <label asp-for="Input.Message">Message</label>
+                <textarea asp-for="Input.Message" rows="5" class="mp-contact-input" placeholder="Include fixture names, date, or article link if reporting a correction..." required></textarea>
+                <span asp-validation-for="Input.Message" class="mp-contact-error"></span>
+            </div>
+
+            <div class="mp-contact-actions">
+                <button type="submit" class="mp-hero-cta">Send Inquiry</button>
+                <span class="mp-contact-note">We typically reply within 2 business days.</span>
+            </div>
+        </form>
     </section>
 
     <section class="mp-legal-section">
         <h2>What to include</h2>
         <ul>
             <li><strong>Score or settlement correction</strong> — fixture names, kickoff date, market, and what looks wrong.</li>
-            <li><strong>Privacy or data request</strong> — describe the request; see also the <a href="/Privacy">Privacy Policy</a>.</li>
-            <li><strong>Press or partnership</strong> — who you are and what you need.</li>
-            <li><strong>General feedback</strong> — product ideas, accessibility issues, or broken links.</li>
+            <li><strong>Editorial or methodology feedback</strong> — article title or URL and the statistical point you'd like clarified.</li>
+            <li><strong>Privacy or data request</strong> — describe the request; see also our <a href="/Privacy">Privacy Policy</a>.</li>
+            <li><strong>Press or partnership</strong> — who you are and how we can collaborate.</li>
         </ul>
     </section>
 
@@ -47,6 +94,7 @@
         <h2>Related pages</h2>
         <ul>
             <li><a href="/about">About MatchPredictor</a></li>
+            <li><a href="/guides">Guides &amp; Quantitative Research</a></li>
             <li><a href="/faq">Frequently asked questions</a></li>
             <li><a href="/methodology">Prediction methodology</a></li>
             <li><a href="/terms">Terms of Use</a></li>

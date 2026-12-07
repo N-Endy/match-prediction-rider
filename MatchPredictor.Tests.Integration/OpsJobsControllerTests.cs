@@ -29,6 +29,8 @@ public class OpsJobsControllerTests
     [InlineData("shadow-evaluation-settle", "EvaluateAndSettleShadowPredictionsAsync")]
     [InlineData("bookmaker-shrinkage", "RebuildProfilesAsync")]
     [InlineData("sportybet-warmup", "WarmUpTodayFixturesCacheAsync")]
+    [InlineData("editorial-weekly-recap", "GenerateWeeklyModelRecapAsync")]
+    [InlineData("editorial-weekend-briefing", "GenerateWeekendStatisticalBriefingAsync")]
     public void Trigger_EnqueuesNewSelfAwarenessOpsJobs(string jobName, string expectedMethodName)
     {
         var backgroundJobs = new RecordingBackgroundJobClient();

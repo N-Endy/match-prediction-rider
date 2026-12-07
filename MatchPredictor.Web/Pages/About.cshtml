@@ -2,7 +2,7 @@
 @model AboutModel
 @{
     ViewData["Title"] = "About MatchPredictor";
-    ViewData["Description"] = "MatchPredictor is an informational football statistics tool that publishes calibrated daily picks, selection lists, and an honest settled-results track record.";
+    ViewData["Description"] = "About MatchPredictor and founder Nelson Okafor: quantitative football statistics, transparent calibration auditing, editorial standards, and responsible 18+ informational use.";
 }
 
 <div class="mp-container mp-legal">
@@ -16,7 +16,7 @@
     </div>
 
     <p class="mp-legal-meta">
-        Contact: <a href="mailto:hello@matchpredictor.dev">hello@matchpredictor.dev</a>
+        Publisher: <strong>Nelson Okafor</strong> · Contact: <a href="mailto:hello@matchpredictor.dev">hello@matchpredictor.dev</a>
         · <a href="/contact">Contact page</a>
         · <a href="/methodology">How the model works</a>
     </p>
@@ -24,74 +24,64 @@
     <section class="mp-legal-section">
         <h2>What this site is</h2>
         <p>
-            MatchPredictor is an informational football (soccer) statistics site at
-            <strong>matchpredictor.dev</strong>. Each day we publish a curated card of picks across
-            Both Teams to Score, Over/Under 2.5 goals, Straight Win, and Draw markets, plus
-            auto-composed selection lists and a public settled-results record.
+            MatchPredictor is an independent quantitative football (soccer) analytics publication at
+            <strong>matchpredictor.dev</strong>. Each day we publish threshold-gated probability cards across
+            eight markets — Both Teams to Score, Straight Win, Over 1.5, Over 0.5 Half-Time, Over 2.5, Under 2.5,
+            Double Chance, and Draw — alongside curated selection lists, original statistical modeling guides,
+            and a transparent settled-results ledger.
         </p>
         <p>
             We are <strong>not</strong> a bookmaker. We do not accept stakes, hold deposits, or operate
             gambling services. Optional slip-export links open a third-party sportsbook governed by
-            its own terms and licensing. The site is intended for users aged <strong>18 and over</strong> only.
+            its own terms and licensing. The site is intended strictly for users aged <strong>18 and over</strong>.
         </p>
     </section>
 
     <section class="mp-legal-section">
-        <h2>What we publish</h2>
+        <h2>Founder &amp; Operator</h2>
+        <p>
+            MatchPredictor is built and operated by <strong>Nelson Okafor</strong>, a software engineer and
+            quantitative sports analytics developer focused on probabilistic forecasting, statistical calibration,
+            and transparent data pipelines. Every component of the platform — from bivariate Poisson and Dixon-Coles
+            scoreline modeling to Shin margin removal, chronological LightGBM holdout validation, and automated score
+            reconciliation — is engineered, monitored, and audited directly against live settled match outcomes.
+        </p>
+    </section>
+
+    <section class="mp-legal-section">
+        <h2>What we publish &amp; update cadence</h2>
         <ul>
-            <li><strong>Daily market cards</strong> — filterable lists of published picks with calibrated confidence, kickoff time, and settlement when the match finishes.</li>
-            <li><strong>Selection lists</strong> — curated multi-leg lists (Banker, Rollover, Ladder, and related variants) built from the day’s analysed card.</li>
-            <li><strong>Settled results</strong> — an honest recent track record of published picks that have finished, including losses. See <a href="/results">Results</a>.</li>
-            <li><strong>Methodology</strong> — a plain-language description of how signals are blended, calibrated, and gated before publish. See <a href="/methodology">Methodology</a>.</li>
+            <li><strong>Daily market cards (04:45 AM &amp; 1:00 PM WAT)</strong> — filterable match probability cards with calibrated confidence, kickoff timing, and automatic post-match settlement.</li>
+            <li><strong>Original Research Guides</strong> — in-depth evergreen primers explaining Dixon-Coles math, Brier calibration, Closing Line Value, league goal dynamics, and variance management in our <a href="/guides">Guides &amp; Quantitative Research</a> hub.</li>
+            <li><strong>Weekly Data-Grounded Journal (Mondays &amp; Fridays)</strong> — automated, SQL-grounded calibration reviews and weekend statistical briefings built strictly from MatchPredictor's proprietary settled and upcoming database metrics.</li>
+            <li><strong>Public Settled Ledger</strong> — an unedited recent track record of published forecasts after full-time settlement, including every miss. See <a href="/results">Settled Results</a>.</li>
         </ul>
     </section>
 
     <section class="mp-legal-section">
-        <h2>How we think about quality</h2>
+        <h2>Editorial Standards &amp; Data Journalism Policy</h2>
         <p>
-            A pick only appears on the public card when its calibrated probability clears a
-            market-specific publish threshold. After kickoff we settle scores against real results
-            and use that history to recalibrate and retune thresholds. Past hit rate is not a
-            guarantee of future results — it is a maintenance signal that the site is actively curated.
-        </p>
-        <p>
-            Predictions are statistical estimates. They can be wrong on any given day. Use the tools
-            for information and entertainment; never stake more than you can afford to lose.
-        </p>
-    </section>
-
-    <section class="mp-legal-section">
-        <h2>Editorial Team &amp; Research Authorship</h2>
-        <p>
-            MatchPredictor is maintained by a specialized group of quantitative analysts, data engineers, and football statisticians. Our team designs and validates statistical goal distributions, oversees daily data scraping pipelines, and implements machine learning calibration routines:
+            We hold all articles and data reports on matchpredictor.dev to clear editorial standards:
         </p>
         <ul>
-            <li><strong>Lead Quantitative Modeler:</strong> Oversees bivariate Poisson processes, Dixon-Coles parameter tuning, and Shin margin removal algorithms.</li>
-            <li><strong>Sports Analytics &amp; Football Data Specialist:</strong> Curates league fixtures, reviews team news anomalies, and monitors data pipeline integrity across European and domestic competitions.</li>
-            <li><strong>Machine Learning &amp; Calibration Engineer:</strong> Manages nightly Brier score evaluations, out-of-sample holdout validation, and isotonic regression calibration models.</li>
+            <li><strong>Zero guarantees or hype:</strong> Football is inherently probabilistic. We never advertise "guaranteed wins," "fixed matches," or "sure bankers."</li>
+            <li><strong>Proprietary data grounding:</strong> Weekly Model Ledger Reviews and Weekend Briefings embed deterministic tables calculated directly from our PostgreSQL database. AI narrative assistance is strictly constrained to interpreting those verified numbers and validated against policy checks before publication.</li>
+            <li><strong>Honest calibration over cherry-picking:</strong> Every published market forecast is scored via Brier score and hit rate once final scores settle. Losing streaks and cold-pocket markets are disclosed openly rather than hidden.</li>
+            <li><strong>Corrections policy:</strong> If you spot a settlement mismatch, fixture typo, or factual error in any guide or daily card, report it via our <a href="/contact">Contact page</a> or <a href="mailto:hello@matchpredictor.dev">hello@matchpredictor.dev</a>. Verified corrections are logged and updated promptly.</li>
         </ul>
-        <p>
-            Explore our educational publications and research papers in our <a href="/guides">Football Analytics Guides</a> hub.
-        </p>
     </section>
 
     <section class="mp-legal-section">
-        <h2>Who runs it</h2>
+        <h2>Privacy &amp; Independence</h2>
         <p>
-            MatchPredictor is operated as an independent analytical project focused on football probability
-            modelling and transparent daily publication. There are no user accounts and we do not
-            sell personal data. For privacy details see our <a href="/Privacy">Privacy Policy</a>;
-            for usage rules see our <a href="/terms">Terms of Use</a>.
-        </p>
-        <p>
-            Questions, corrections, or inquiries: <a href="mailto:hello@matchpredictor.dev">hello@matchpredictor.dev</a> · <a href="/contact">Contact Page</a>.
+            MatchPredictor operates as an independent analytical publication with no user registration walls and no sale of personal data. For data handling details, read our <a href="/Privacy">Privacy Policy</a>; for usage terms, see our <a href="/terms">Terms of Use</a>.
         </p>
     </section>
 
     <section class="mp-legal-section">
         <h2>Responsible use</h2>
         <p>
-            MatchPredictor is an informational statistics tool intended for users aged 18 and older. We are not a bookmaker and do not take bets. If sports entertainment is affecting you or someone you know, seek confidential, free help from a recognised support organisation:
+            MatchPredictor is an informational statistics tool intended for users aged 18 and older. Predictions are statistical estimates and can be wrong on any given day. If sports wagering is affecting you or someone you know, seek free, confidential help from a recognised support organisation:
         </p>
         <ul>
             <li><a href="https://www.begambleaware.org" target="_blank" rel="noopener nofollow">BeGambleAware.org</a> (UK National Gambling Helpline: 0808 8020 133)</li>
