@@ -51,6 +51,8 @@ public class AutonomousTipsterAgentService : IAutonomousTipsterAgentService
             return null;
         }
 
+        ct.ThrowIfCancellationRequested();
+
         try
         {
             TipsterEpisodicMemoryDto? episodicMemory = null;
@@ -59,6 +61,10 @@ public class AutonomousTipsterAgentService : IAutonomousTipsterAgentService
                 try
                 {
                     episodicMemory = await _episodicMemoryService.BuildEpisodicMemoryAsync(30, ct);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
                 }
                 catch (Exception memEx)
                 {
@@ -121,6 +127,7 @@ Instructions:
                 TimeoutSeconds = 14
             };
 
+            ct.ThrowIfCancellationRequested();
             var result = await _chatClient.CompleteAsync(request, ct);
 
             if (!result.Success || string.IsNullOrWhiteSpace(result.Content))
@@ -226,7 +233,7 @@ Instructions:
                 var allocation = Math.Clamp(rawTicket.AllocationPercent, 5.0m, 100.0m);
 
                 // Book ticket with SportyBet
-                var booking = await BookTicketAsync(legs);
+                var booking = await BookTicketAsync(legs, ct);
 
                 validatedTickets.Add(new OperationsPillarTicketDto
                 {
@@ -275,6 +282,10 @@ Instructions:
                 EngineBadgeColor = "#10b981",
                 Tickets = validatedTickets
             };
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -332,9 +343,11 @@ Instructions:
         _ => category
     };
 
-    private async Task<(string BookingCode, string BookingUrl)> BookTicketAsync(List<OperationsLegDto> legs)
+    private async Task<(string BookingCode, string BookingUrl)> BookTicketAsync(List<OperationsLegDto> legs, CancellationToken ct)
     {
         if (legs.Count == 0) return (string.Empty, string.Empty);
+
+        ct.ThrowIfCancellationRequested();
 
         try
         {
@@ -354,6 +367,10 @@ Instructions:
             {
                 return (result.BookingCode, result.BookingUrl);
             }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {

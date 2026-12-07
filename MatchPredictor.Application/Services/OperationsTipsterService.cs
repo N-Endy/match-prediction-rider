@@ -129,6 +129,10 @@ public class OperationsTipsterService : IOperationsTipsterService
             {
                 episodicMemory = await _episodicMemoryService.BuildEpisodicMemoryAsync(30, ct);
             }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
             catch (Exception memEx)
             {
                 _logger.LogWarning(memEx, "Failed to load episodic memory for Operations Dossier.");
@@ -155,11 +159,17 @@ public class OperationsTipsterService : IOperationsTipsterService
                     return autonomousDossier;
                 }
             }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "Autonomous AI Tipster Agent failed. Continuing with deterministic fallback engine.");
             }
         }
+
+        ct.ThrowIfCancellationRequested();
 
         // Assess Slate Grade (Deterministic Fallback)
         var (slateGrade, badgeColor, executiveSummary, watchouts) = AssessSlate(totalFixturesOnDate, candidates.Count, date);
@@ -281,7 +291,7 @@ public class OperationsTipsterService : IOperationsTipsterService
         decimal edge = Math.Round((modelProb - impliedProb) * 100m, 1);
 
         var legs = selected.Select(c => MapToLeg(c, "BANKER")).ToList();
-        var booking = await BookTicketAsync(legs);
+        var booking = await BookTicketAsync(legs, ct);
 
         return new OperationsPillarTicketDto
         {
@@ -364,7 +374,7 @@ public class OperationsTipsterService : IOperationsTipsterService
         decimal edge = Math.Round((modelProb - impliedProb) * 100m, 1);
 
         var legs = selected.Select(c => MapToLeg(c, "VALUE")).ToList();
-        var booking = await BookTicketAsync(legs);
+        var booking = await BookTicketAsync(legs, ct);
 
         return new OperationsPillarTicketDto
         {
@@ -444,7 +454,7 @@ public class OperationsTipsterService : IOperationsTipsterService
         decimal edge = Math.Round((modelProb - impliedProb) * 100m, 2);
 
         var legs = selected.Select(c => MapToLeg(c, "SNIPER")).ToList();
-        var booking = await BookTicketAsync(legs);
+        var booking = await BookTicketAsync(legs, ct);
 
         return new OperationsPillarTicketDto
         {
@@ -558,9 +568,11 @@ public class OperationsTipsterService : IOperationsTipsterService
         return derived.HasValue && derived.Value > 1.0 ? (decimal)Math.Round(derived.Value, 2) : 1.70m;
     }
 
-    private async Task<(string BookingCode, string BookingUrl)> BookTicketAsync(List<OperationsLegDto> legs)
+    private async Task<(string BookingCode, string BookingUrl)> BookTicketAsync(List<OperationsLegDto> legs, CancellationToken ct)
     {
         if (legs.Count == 0) return (string.Empty, string.Empty);
+
+        ct.ThrowIfCancellationRequested();
 
         try
         {
@@ -580,6 +592,10 @@ public class OperationsTipsterService : IOperationsTipsterService
             {
                 return (result.BookingCode, result.BookingUrl);
             }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {
@@ -610,6 +626,8 @@ public class OperationsTipsterService : IOperationsTipsterService
         {
             return;
         }
+
+        ct.ThrowIfCancellationRequested();
 
         try
         {
@@ -683,6 +701,10 @@ public class OperationsTipsterService : IOperationsTipsterService
             }
 
             await _dbContext.SaveChangesAsync(ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {

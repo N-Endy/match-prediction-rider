@@ -2,7 +2,7 @@
 
 > **Project Type:** `WEB` (ASP.NET Core / .NET 10, ML.NET LightGBM, EF Core + PostgreSQL, xUnit)  
 > **Plan Slug:** `ml-zero-cost-rich-features-plan.md`  
-> **Status:** Implemented & Verified Locally — Deploying to Production  
+> **Status:** Complete — Deployed & Verified Live (`18fdac8` / Railway `0e4fa3b6-f979-40d6-9a48-a5051e449347`)  
 
 ---
 
@@ -75,7 +75,7 @@ flowchart LR
 - [x] Training (`BuildMarketTrainingRowsAsync`) bulk-loads `MatchMarketContext` from `MatchDatas` in a single query (`AsNoTracking`), falling back to `FeatureContributionsJson.sourceSignals` for older rows (>90d) where `MatchDatas` has been pruned.
 - [x] Live inference (`TryPredict` & `TryPredictChallenger`) constructs `MatchMarketContext` directly from `MatchData` using the exact same normalization helper (`TryGetNormalizedOneX2`, `TryGetNormalizedOver25Pair`, `TryGetNormalizedBttsPair`, sanitized AH/O1.5/O3.5) — guaranteeing 100% train/serve parity.
 - [x] Zero database migrations required; existing `FeatureSchemaJson` check safely retires stale 19-feature profiles and trains fresh 35-feature models on the next `RebuildProfilesAsync` / `TrainChallengerProfilesAsync` run.
-- [ ] All unit & integration tests (including new parity, sanitization, and LightGBM end-to-end training tests) pass 100%, and live production deployment on Railway + `https://matchpredictor.dev` is verified healthy.
+- [x] All unit & integration tests (including new parity, sanitization, and LightGBM end-to-end training tests) pass 100%, and live production deployment on Railway (`0e4fa3b6-f979-40d6-9a48-a5051e449347`) + `https://matchpredictor.dev` is verified healthy.
 
 ---
 

@@ -385,4 +385,32 @@ public class OperationsTipsterServiceTests
         Assert.DoesNotContain(allLegs, l => l.PredictionId == 401);
         Assert.Contains(allLegs, l => l.PredictionId == 402);
     }
+
+    [Fact]
+    public async Task GetOperationsDossierAsync_AbortsWithoutBooking_WhenClientCancelsRequest()
+    {
+        await using var db = CreateInMemoryDb();
+        var bookingService = new CountingBookingService();
+        var service = new OperationsTipsterService(db, bookingService, NullLogger<OperationsTipsterService>.Instance);
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            service.GetOperationsDossierAsync(today, cts.Token));
+
+        Assert.Equal(0, bookingService.BookCalls);
+    }
+
+    private sealed class CountingBookingService : MatchPredictor.Domain.Interfaces.ISportyBetBookingService
+    {
+        public int BookCalls { get; private set; }
+
+        public Task<BookingResult> BookGamesAsync(List<BookingSelection> selections)
+        {
+            BookCalls++;
+            return Task.FromResult(new BookingResult { Success = true, BookingCode = "TEST12", BookedCount = selections.Count });
+        }
+    }
 }

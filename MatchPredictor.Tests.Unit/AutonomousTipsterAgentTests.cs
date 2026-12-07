@@ -16,11 +16,17 @@ public class AutonomousTipsterAgentTests
         public string Provider => "test";
         public string Model => "test-model";
         public ChatCompletionsResult ResultToReturn { get; set; } = new() { Success = true, Content = "{}" };
+        public Exception? ExceptionToThrow { get; set; }
         public ChatCompletionsRequest? LastRequest { get; private set; }
 
         public Task<ChatCompletionsResult> CompleteAsync(ChatCompletionsRequest request, CancellationToken ct = default)
         {
             LastRequest = request;
+            if (ExceptionToThrow is not null)
+            {
+                return Task.FromException<ChatCompletionsResult>(ExceptionToThrow);
+            }
+
             return Task.FromResult(ResultToReturn);
         }
 
@@ -32,8 +38,11 @@ public class AutonomousTipsterAgentTests
 
     private sealed class StubBookingService : ISportyBetBookingService
     {
+        public int BookCallCount { get; private set; }
+
         public Task<BookingResult> BookGamesAsync(List<BookingSelection> selections)
         {
+            BookCallCount++;
             return Task.FromResult(new BookingResult
             {
                 Success = true,
@@ -304,6 +313,85 @@ public class AutonomousTipsterAgentTests
         Assert.Contains("SELF_AWARENESS_MEMORY", userMsg);
         Assert.Contains("Over 2.5 in serie a", userMsg);
         Assert.Contains("OverconfidentVsBookmaker", userMsg);
+    }
+
+    [Fact]
+    public async Task ReasonAndComposeDossierAsync_RethrowsOperationCanceled_WhenCallerCancels()
+    {
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var predictions = new List<Prediction>
+        {
+            new()
+            {
+                Id = 30,
+                HomeTeam = "Arsenal",
+                AwayTeam = "Everton",
+                League = "Premier League",
+                PredictionCategory = "Over2.5Goals",
+                PredictedOutcome = "Over 2.5",
+                ConfidenceScore = 0.76m,
+                MatchLocalDate = today,
+                MatchDateTime = DateTime.UtcNow.AddHours(3)
+            }
+        };
+
+        var chatClient = new StubChatClient { IsConfigured = true };
+        var bookingService = new StubBookingService();
+        var agent = new AutonomousTipsterAgentService(chatClient, bookingService, NullLogger<AutonomousTipsterAgentService>.Instance);
+
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            agent.ReasonAndComposeDossierAsync(
+                today,
+                predictions,
+                new Dictionary<int, decimal> { [30] = 1.75m },
+                10,
+                cts.Token));
+
+        Assert.Null(chatClient.LastRequest);
+        Assert.Equal(0, bookingService.BookCallCount);
+    }
+
+    [Fact]
+    public async Task ReasonAndComposeDossierAsync_StillFallsBackToNull_OnInternalLlmTimeout()
+    {
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var predictions = new List<Prediction>
+        {
+            new()
+            {
+                Id = 31,
+                HomeTeam = "Arsenal",
+                AwayTeam = "Everton",
+                League = "Premier League",
+                PredictionCategory = "Over2.5Goals",
+                PredictedOutcome = "Over 2.5",
+                ConfidenceScore = 0.76m,
+                MatchLocalDate = today,
+                MatchDateTime = DateTime.UtcNow.AddHours(3)
+            }
+        };
+
+        // Internal HttpClient timeout throws TaskCanceledException while caller ct is NOT canceled
+        var chatClient = new StubChatClient
+        {
+            IsConfigured = true,
+            ExceptionToThrow = new TaskCanceledException("Internal 14s timeout elapsed.")
+        };
+        var bookingService = new StubBookingService();
+        var agent = new AutonomousTipsterAgentService(chatClient, bookingService, NullLogger<AutonomousTipsterAgentService>.Instance);
+
+        var result = await agent.ReasonAndComposeDossierAsync(
+            today,
+            predictions,
+            new Dictionary<int, decimal> { [31] = 1.75m },
+            10,
+            CancellationToken.None);
+
+        Assert.Null(result);
+        Assert.Equal(0, bookingService.BookCallCount);
     }
 
     private sealed class StubEpisodicMemoryService : ITipsterEpisodicMemoryService

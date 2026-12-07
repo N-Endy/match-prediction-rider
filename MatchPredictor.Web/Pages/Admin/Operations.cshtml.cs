@@ -42,6 +42,10 @@ public class OperationsModel : PageModel
             StatusAlertMessage = "AI Tipster slate re-analyzed and booking codes refreshed successfully!";
             StatusAlertSuccess = true;
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to refresh AI Tipster Operations portfolio.");

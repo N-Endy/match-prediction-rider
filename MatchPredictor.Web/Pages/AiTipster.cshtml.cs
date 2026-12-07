@@ -25,6 +25,11 @@ public class AiTipsterModel : PageModel
         {
             Dossier = await _tipsterService.GetOperationsDossierAsync(null, ct);
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            _logger.LogDebug("Public AI Tipster request canceled by client before dossier completed.");
+            Dossier = null;
+        }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to load public AI Tipster dossier.");
