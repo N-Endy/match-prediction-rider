@@ -193,12 +193,25 @@ public class EnsembleWeightTuningServiceTests
         Assert.True(topTierWeights.Bookmaker > topTierWeights.DixonColes);
         Assert.True(secondaryWeights.DixonColes > secondaryWeights.Bookmaker);
 
-        // Blank league resolves to Global / fallback without throwing.
-        var globalWeights = service.GetWeights(
+        // Blank league resolves to Global profile (if promoted) or ProductionDefault — never to TopTier/Secondary.
+        var globalProfile = await context.EnsembleWeightProfiles
+            .FirstOrDefaultAsync(p => p.Market == PredictionMarket.Over25Goals && p.LeagueTier == "Global");
+        var expectedFallback = globalProfile is not null
+            ? EnsembleWeights.ProductionDefault with
+            {
+                Bookmaker = globalProfile.BookmakerWeight,
+                Market = globalProfile.CalculatorWeight,
+                DixonColes = globalProfile.DixonColesWeight,
+                Ml = globalProfile.MlWeight
+            }
+            : EnsembleWeights.ProductionDefault;
+
+        var resolvedGlobal = service.GetWeights(
             PredictionMarket.Over25Goals,
             EnsembleWeights.ProductionDefault,
             league: null);
-        Assert.NotNull(globalWeights);
+        Assert.Equal(expectedFallback, resolvedGlobal);
+        Assert.NotEqual(topTierWeights, secondaryWeights);
     }
 
     private static ApplicationDbContext CreateContext()

@@ -12,6 +12,17 @@ public sealed record SubModelLeaderboardRow(
     double AverageBrierLoss,
     double HitRate);
 
+public sealed record PipelineLayerBrierRow(
+    string StageName,
+    int SampleCount,
+    double AverageBrier,
+    double? DeltaFromPrevious = null);
+
+public sealed record LeagueTierCoverageItem(
+    string TierName,
+    int SampleCount,
+    double SharePercent);
+
 public sealed record SelfAwarenessSummaryDto(
     int WindowDays,
     int TotalAttributedCount,
@@ -23,4 +34,6 @@ public sealed record SelfAwarenessSummaryDto(
     IReadOnlyList<BiasSliceReport> ConfidenceBands,
     IReadOnlyList<BiasSliceReport> DisagreementBuckets,
     IReadOnlyList<BiasSliceReport> RiskAuditorLevels,
-    BiasSliceReport? LineupEffectiveness = null);
+    BiasSliceReport? LineupEffectiveness = null,
+    IReadOnlyList<PipelineLayerBrierRow>? LayerProgression = null,
+    IReadOnlyList<LeagueTierCoverageItem>? LeagueTierCoverage = null);

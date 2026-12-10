@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 
 namespace MatchPredictor.Domain.Helpers;
@@ -146,11 +147,17 @@ public static class LeagueEfficiencyTierClassifier
 
     private static string Normalize(string input)
     {
-        var sb = new StringBuilder(input.Length);
+        var decomposed = input.Normalize(NormalizationForm.FormD);
+        var sb = new StringBuilder(decomposed.Length);
         var lastWasSpace = true;
 
-        foreach (var ch in input)
+        foreach (var ch in decomposed)
         {
+            if (CharUnicodeInfo.GetUnicodeCategory(ch) == UnicodeCategory.NonSpacingMark)
+            {
+                continue;
+            }
+
             if (char.IsLetterOrDigit(ch))
             {
                 sb.Append(char.ToLowerInvariant(ch));

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using MatchPredictor.Domain.Helpers;
 using MatchPredictor.Domain.Interfaces;
 using MatchPredictor.Domain.Models;
 using MatchPredictor.Infrastructure.Persistence;
@@ -13,9 +14,6 @@ public sealed class LineupAvailabilityService : ILineupAvailabilityService
     private const double MaxDefenseAdjustment = 0.25;
     private const double PerMissingStarPenalty = 0.08;
     private const double PerMissingStarterDefensePenalty = 0.06;
-    private const int MinThrottleEvaluationSamples = 20;
-    private const double MildDegradationBrierThreshold = -0.002;
-    private const double SevereDegradationBrierThreshold = -0.008;
 
     private readonly ApplicationDbContext _db;
     private readonly ILogger<LineupAvailabilityService> _logger;
@@ -135,6 +133,7 @@ public sealed class LineupAvailabilityService : ILineupAvailabilityService
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
 
         var throttleMultiplier = await ResolveLineupThrottleMultiplierAsync(ct);
+        var mutatedFixtureKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var observation in upcomingObservations)
         {
@@ -160,6 +159,25 @@ public sealed class LineupAvailabilityService : ILineupAvailabilityService
                     catch (JsonException) { }
                 }
 
+                // Idempotency guard: lineup-refresh-job runs every 15m over a 75m window.
+                // Skip if this exact lineup snapshot and throttle multiplier were already applied.
+                var previouslyAppliedSnapshotId = TryReadInt(contributions, "appliedLineupSnapshotId");
+                var previouslyAppliedMultiplier = TryReadDouble(contributions, "lineupThrottleMultiplier");
+                if (previouslyAppliedSnapshotId.HasValue &&
+                    previouslyAppliedSnapshotId.Value == lineup.Id &&
+                    previouslyAppliedMultiplier.HasValue &&
+                    Math.Abs(previouslyAppliedMultiplier.Value - throttleMultiplier) < 1e-6)
+                {
+                    continue;
+                }
+
+                // Anchor shifts to the original pre-lineup probabilities so repeated runs or
+                // updated lineup snapshots never compound shifts on top of prior shifts.
+                var baseCalibrated = TryReadDouble(contributions, "preLineupCalibratedProbability")
+                    ?? observation.CalibratedProbability;
+                var baseCorrected = TryReadDouble(contributions, "preLineupCorrectedProbability")
+                    ?? observation.CorrectedProbability;
+
                 var netHomeAdvantage = (lineup.HomeAttackAdjustment - lineup.AwayDefenseAdjustment)
                                      - (lineup.AwayAttackAdjustment - lineup.HomeDefenseAdjustment);
                 var netGoalShift = (lineup.HomeAttackAdjustment + lineup.AwayAttackAdjustment)
@@ -182,16 +200,17 @@ public sealed class LineupAvailabilityService : ILineupAvailabilityService
 
                 contributions["lineupConfirmed"] = true;
                 contributions["lineupAdjusted"] = !isThrottled;
+                contributions["appliedLineupSnapshotId"] = lineup.Id;
                 contributions["lineupThrottleMultiplier"] = throttleMultiplier;
                 contributions["lineupThrottled"] = isThrottled;
                 contributions["proposedLineupShift"] = Math.Round(rawProbShift, 6);
-                if (!contributions.ContainsKey("preLineupCalibratedProbability") && observation.CalibratedProbability > 0)
+                if (!contributions.ContainsKey("preLineupCalibratedProbability") && baseCalibrated > 0)
                 {
-                    contributions["preLineupCalibratedProbability"] = Math.Round(observation.CalibratedProbability, 6);
+                    contributions["preLineupCalibratedProbability"] = Math.Round(baseCalibrated, 6);
                 }
-                if (!contributions.ContainsKey("preLineupCorrectedProbability") && observation.CorrectedProbability > 0)
+                if (!contributions.ContainsKey("preLineupCorrectedProbability") && baseCorrected > 0)
                 {
-                    contributions["preLineupCorrectedProbability"] = Math.Round(observation.CorrectedProbability, 6);
+                    contributions["preLineupCorrectedProbability"] = Math.Round(baseCorrected, 6);
                 }
                 contributions["homeAttackAdjustment"] = Math.Round(lineup.HomeAttackAdjustment, 4);
                 contributions["homeDefenseAdjustment"] = Math.Round(lineup.HomeDefenseAdjustment, 4);
@@ -208,14 +227,28 @@ public sealed class LineupAvailabilityService : ILineupAvailabilityService
 
                 if (!isThrottled && Math.Abs(probShift) > 0.0001)
                 {
-                    if (observation.CorrectedProbability > 0)
+                    if (baseCorrected > 0)
                     {
-                        observation.CorrectedProbability = Math.Clamp(observation.CorrectedProbability + probShift, 0.02, 0.98);
+                        observation.CorrectedProbability = Math.Clamp(baseCorrected + probShift, 0.02, 0.98);
                     }
-                    if (observation.CalibratedProbability > 0)
+                    if (baseCalibrated > 0)
                     {
-                        observation.CalibratedProbability = Math.Clamp(observation.CalibratedProbability + probShift, 0.02, 0.98);
+                        observation.CalibratedProbability = Math.Clamp(baseCalibrated + probShift, 0.02, 0.98);
                     }
+                    mutatedFixtureKeys.Add(observation.FixtureKey);
+                }
+                else if (!isThrottled && previouslyAppliedSnapshotId.HasValue)
+                {
+                    // A newer lineup snapshot cleared the shift back to 0: restore baseline.
+                    if (baseCorrected > 0)
+                    {
+                        observation.CorrectedProbability = baseCorrected;
+                    }
+                    if (baseCalibrated > 0)
+                    {
+                        observation.CalibratedProbability = baseCalibrated;
+                    }
+                    mutatedFixtureKeys.Add(observation.FixtureKey);
                 }
             }
             catch (Exception ex)
@@ -225,18 +258,19 @@ public sealed class LineupAvailabilityService : ILineupAvailabilityService
             }
         }
 
-        if (throttleMultiplier > 0.0)
+        if (throttleMultiplier > 0.0 && mutatedFixtureKeys.Count > 0)
         {
-            NormalizeUpcomingObservations(upcomingObservations);
-        }
+            var mutatedObservations = upcomingObservations
+                .Where(o => mutatedFixtureKeys.Contains(o.FixtureKey))
+                .ToList();
 
-        var matchingPredictions = await _db.Predictions
-            .Where(p => fixtureKeys.Contains(p.FixtureKey) && p.IsCurrentRevision)
-            .ToListAsync(ct);
+            NormalizeUpcomingObservations(mutatedObservations);
 
-        if (throttleMultiplier > 0.0)
-        {
-            foreach (var observation in upcomingObservations)
+            var matchingPredictions = await _db.Predictions
+                .Where(p => mutatedFixtureKeys.Contains(p.FixtureKey) && p.IsCurrentRevision)
+                .ToListAsync(ct);
+
+            foreach (var observation in mutatedObservations)
             {
                 var matchingPred = matchingPredictions.FirstOrDefault(p =>
                     p.FixtureKey == observation.FixtureKey &&
@@ -261,24 +295,57 @@ public sealed class LineupAvailabilityService : ILineupAvailabilityService
 
     internal static double CalculateThrottleMultiplier(BiasSliceReport? lineupSlice)
     {
-        if (lineupSlice is null || lineupSlice.SampleCount < MinThrottleEvaluationSamples)
+        return LineupThrottlePolicy.Evaluate(lineupSlice).Multiplier;
+    }
+
+    private static int? TryReadInt(Dictionary<string, object> contributions, string key)
+    {
+        if (!contributions.TryGetValue(key, out var raw) || raw is null)
         {
-            return 1.0;
+            return null;
         }
 
-        // CalibrationBias on LineupEffectiveness stores (PreLineupBrier - PostLineupBrier).
-        // Negative values mean lineup shifts worsened Brier loss.
-        if (lineupSlice.CalibrationBias < SevereDegradationBrierThreshold)
+        if (raw is int i)
         {
-            return 0.0;
+            return i;
         }
 
-        if (lineupSlice.CalibrationBias < MildDegradationBrierThreshold)
+        if (raw is long l)
         {
-            return 0.5;
+            return (int)l;
         }
 
-        return 1.0;
+        if (raw is JsonElement elem && elem.ValueKind == JsonValueKind.Number && elem.TryGetInt32(out var parsed))
+        {
+            return parsed;
+        }
+
+        return null;
+    }
+
+    private static double? TryReadDouble(Dictionary<string, object> contributions, string key)
+    {
+        if (!contributions.TryGetValue(key, out var raw) || raw is null)
+        {
+            return null;
+        }
+
+        if (raw is double d)
+        {
+            return d;
+        }
+
+        if (raw is decimal m)
+        {
+            return (double)m;
+        }
+
+        if (raw is JsonElement elem && elem.ValueKind == JsonValueKind.Number && elem.TryGetDouble(out var parsed))
+        {
+            return parsed;
+        }
+
+        return null;
     }
 
     private async Task<double> ResolveLineupThrottleMultiplierAsync(CancellationToken ct)

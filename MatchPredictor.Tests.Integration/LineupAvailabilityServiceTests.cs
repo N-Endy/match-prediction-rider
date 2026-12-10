@@ -292,4 +292,90 @@ public class LineupAvailabilityServiceTests
         Assert.Equal((decimal)dc1X.CalibratedProbability, pred1X.ConfidenceScore);
         Assert.Equal((decimal)dcX2.CalibratedProbability, predX2.ConfidenceScore);
     }
+
+    [Fact]
+    public async Task ProcessUpcomingConfirmedLineupsAsync_IsIdempotentAcrossRepeatedRuns_AndRebasesOnNewerSnapshot()
+    {
+        await using var db = CreateContext();
+        var kickoff = DateTime.UtcNow.AddMinutes(45);
+        const string fixtureKey = "epl|arsenal|brighton|17:30";
+
+        db.MatchLineupSnapshots.Add(new MatchLineupSnapshot
+        {
+            Id = 101,
+            FixtureKey = fixtureKey,
+            IsConfirmed = true,
+            HomeAttackAdjustment = -0.20,
+            HomeDefenseAdjustment = 0.0,
+            AwayAttackAdjustment = 0.0,
+            AwayDefenseAdjustment = 0.0,
+            CapturedAtUtc = DateTime.UtcNow.AddMinutes(-10)
+        });
+
+        db.ForecastObservations.Add(new ForecastObservation
+        {
+            FixtureKey = fixtureKey,
+            Market = PredictionMarket.Over25Goals,
+            PredictedOutcome = "Over 2.5",
+            RawProbability = 0.65,
+            CorrectedProbability = 0.65,
+            CalibratedProbability = 0.65,
+            IsCurrentRevision = true,
+            IsPublished = true,
+            MatchDateTime = kickoff,
+            FeatureContributionsJson = "{}"
+        });
+
+        db.Predictions.Add(new Prediction
+        {
+            FixtureKey = fixtureKey,
+            HomeTeam = "Arsenal",
+            AwayTeam = "Brighton",
+            League = "Premier League",
+            Date = kickoff.ToString("dd-MM-yyyy"),
+            Time = "17:30",
+            PredictionCategory = "Over2.5Goals",
+            PredictedOutcome = "Over 2.5",
+            ConfidenceScore = 0.65m,
+            RawConfidenceScore = 0.65m,
+            IsCurrentRevision = true,
+            WasPublished = true
+        });
+
+        await db.SaveChangesAsync();
+
+        var service = new LineupAvailabilityService(db, NullLogger<LineupAvailabilityService>.Instance);
+
+        // Run 1: applies -0.02 shift -> 0.63
+        await service.ProcessUpcomingConfirmedLineupsAsync(75);
+        var afterRun1 = (await db.ForecastObservations.SingleAsync()).CalibratedProbability;
+        Assert.Equal(0.63, afterRun1, 4);
+
+        // Runs 2 & 3 with the same snapshot: must NOT stack shifts (would drop to 0.61 -> 0.59 without idempotency).
+        await service.ProcessUpcomingConfirmedLineupsAsync(75);
+        await service.ProcessUpcomingConfirmedLineupsAsync(75);
+        var afterRun3 = (await db.ForecastObservations.SingleAsync()).CalibratedProbability;
+        Assert.Equal(afterRun1, afterRun3, 6);
+
+        // Run 4 with a newer confirmed lineup snapshot (-0.10 attack -> -0.01 shift):
+        // must rebase from original 0.65 -> 0.64 (NOT 0.63 - 0.01 = 0.62).
+        db.MatchLineupSnapshots.Add(new MatchLineupSnapshot
+        {
+            Id = 102,
+            FixtureKey = fixtureKey,
+            IsConfirmed = true,
+            HomeAttackAdjustment = -0.10,
+            HomeDefenseAdjustment = 0.0,
+            AwayAttackAdjustment = 0.0,
+            AwayDefenseAdjustment = 0.0,
+            CapturedAtUtc = DateTime.UtcNow
+        });
+        await db.SaveChangesAsync();
+
+        await service.ProcessUpcomingConfirmedLineupsAsync(75);
+        var afterRun4 = (await db.ForecastObservations.SingleAsync()).CalibratedProbability;
+        var predAfterRun4 = await db.Predictions.SingleAsync();
+        Assert.Equal(0.64, afterRun4, 4);
+        Assert.Equal((decimal)afterRun4, predAfterRun4.ConfidenceScore);
+    }
 }

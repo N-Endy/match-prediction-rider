@@ -180,6 +180,9 @@ public sealed class ErrorAttributionService : IErrorAttributionService
             ? slices.Max(slice => slice.UpdatedAtUtc)
             : (attributions.Count > 0 ? attributions.Max(item => item.AttributedAtUtc) : (DateTime?)null);
 
+        var layerProgression = await BuildLayerProgressionAsync(startDate, lineupEffectiveness, ct);
+        var leagueTierCoverage = BuildLeagueTierCoverage(attributions);
+
         return new SelfAwarenessSummaryDto(
             WindowDays: lookbackDays,
             TotalAttributedCount: attributions.Count,
@@ -191,7 +194,82 @@ public sealed class ErrorAttributionService : IErrorAttributionService
             ConfidenceBands: confidenceBands,
             DisagreementBuckets: disagreementBuckets,
             RiskAuditorLevels: riskLevels,
-            LineupEffectiveness: lineupEffectiveness);
+            LineupEffectiveness: lineupEffectiveness,
+            LayerProgression: layerProgression,
+            LeagueTierCoverage: leagueTierCoverage);
+    }
+
+    private async Task<IReadOnlyList<PipelineLayerBrierRow>> BuildLayerProgressionAsync(
+        DateOnly startDate,
+        BiasSliceReport? lineupEffectiveness,
+        CancellationToken ct)
+    {
+        var aggregate = await _dbContext.ForecastObservations
+            .AsNoTracking()
+            .Where(f =>
+                f.IsCurrentRevision &&
+                f.IsSettled &&
+                f.OutcomeOccurred != null &&
+                f.MatchLocalDate >= startDate)
+            .GroupBy(_ => 1)
+            .Select(g => new
+            {
+                Count = g.Count(),
+                RawBrier = g.Average(f =>
+                    (f.RawProbability - (f.OutcomeOccurred == true ? 1.0 : 0.0)) *
+                    (f.RawProbability - (f.OutcomeOccurred == true ? 1.0 : 0.0))),
+                CorrectedBrier = g.Average(f =>
+                    ((f.CorrectedProbability > 0 ? f.CorrectedProbability : f.RawProbability) - (f.OutcomeOccurred == true ? 1.0 : 0.0)) *
+                    ((f.CorrectedProbability > 0 ? f.CorrectedProbability : f.RawProbability) - (f.OutcomeOccurred == true ? 1.0 : 0.0))),
+                CalibratedBrier = g.Average(f =>
+                    ((f.CalibratedProbability > 0 ? f.CalibratedProbability : f.RawProbability) - (f.OutcomeOccurred == true ? 1.0 : 0.0)) *
+                    ((f.CalibratedProbability > 0 ? f.CalibratedProbability : f.RawProbability) - (f.OutcomeOccurred == true ? 1.0 : 0.0)))
+            })
+            .FirstOrDefaultAsync(ct);
+
+        var rows = new List<PipelineLayerBrierRow>();
+        if (aggregate is not null && aggregate.Count > 0)
+        {
+            var raw = Math.Round(aggregate.RawBrier, 4);
+            var corrected = Math.Round(aggregate.CorrectedBrier, 4);
+            var calibrated = Math.Round(aggregate.CalibratedBrier, 4);
+
+            rows.Add(new PipelineLayerBrierRow("Raw Blend", aggregate.Count, raw, null));
+            rows.Add(new PipelineLayerBrierRow("Corrected", aggregate.Count, corrected, Math.Round(corrected - raw, 4)));
+            rows.Add(new PipelineLayerBrierRow("Calibrated", aggregate.Count, calibrated, Math.Round(calibrated - corrected, 4)));
+        }
+
+        if (lineupEffectiveness is not null && lineupEffectiveness.SampleCount > 0)
+        {
+            // ExpectedProbability stores Pre-Lineup Brier, BrierScore stores Post-Lineup Brier
+            var preLineup = Math.Round(lineupEffectiveness.ExpectedProbability, 4);
+            var postLineup = Math.Round(lineupEffectiveness.BrierScore, 4);
+            rows.Add(new PipelineLayerBrierRow(
+                "Post-Lineup (subset)",
+                lineupEffectiveness.SampleCount,
+                postLineup,
+                Math.Round(postLineup - preLineup, 4)));
+        }
+
+        return rows;
+    }
+
+    private static IReadOnlyList<LeagueTierCoverageItem> BuildLeagueTierCoverage(
+        IReadOnlyCollection<PredictionErrorAttribution> attributions)
+    {
+        if (attributions.Count == 0)
+        {
+            return [];
+        }
+
+        return attributions
+            .GroupBy(item => MatchPredictor.Domain.Helpers.LeagueEfficiencyTierClassifier.Classify(item.League))
+            .Select(group => new LeagueTierCoverageItem(
+                TierName: group.Key,
+                SampleCount: group.Count(),
+                SharePercent: Math.Round(group.Count() * 100.0 / attributions.Count, 1)))
+            .OrderByDescending(item => item.SampleCount)
+            .ToList();
     }
 
     private async Task<List<PredictionErrorAttribution>> BuildAttributionsAsync(

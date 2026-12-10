@@ -367,113 +367,125 @@ public class ThresholdTuningServiceTests
     [Fact]
     public async Task RebuildProfilesAsync_BlocksThresholdPromotion_WhenValidationRoiDegradesBeyondGuardrail()
     {
-        var options = new DbContextOptionsBuilder<ApplicationDbContext>()
-            .UseInMemoryDatabase(Guid.NewGuid().ToString("N"))
-            .Options;
-
-        await using var context = new ApplicationDbContext(options);
         var now = DateTime.UtcNow;
         var runId = Guid.NewGuid();
 
-        // Seed 60 training rows (oldest) + 36 validation rows (most recent) for BTTS.
-        // Validation has 18 high-prob wins (0.74, odds 1.10 -> ROI +10%) and 18 mid-prob rows (0.58: 12 wins at 2.80, 6 losses -> ROI +86%).
-        // Raising threshold from 0.55 -> 0.74 improves Brier/hit-rate but destroys flat-stake ROI (+48% -> +10%, drop > 3%).
-        var predId = 1;
-        void AddRow(DateTime kickoff, double prob, bool occurred, double publishOdds, double closeOdds, string tag)
+        static ApplicationDbContext BuildSeededContext(DateTime nowUtc, Guid predictionRunId, bool includeDegradingOdds)
         {
-            var fixtureKey = $"guard|{tag}|{predId}";
-            context.ForecastObservations.Add(new ForecastObservation
-            {
-                PredictionRunId = runId,
-                Date = kickoff.ToString("dd-MM-yyyy"),
-                Time = "18:00",
-                MatchLocalDate = DateOnly.FromDateTime(kickoff),
-                MatchLocalTime = new TimeOnly(18, 0),
-                MatchDateTime = kickoff,
-                FixtureKey = fixtureKey,
-                League = "Premier League",
-                HomeTeam = $"H{predId}",
-                AwayTeam = $"A{predId}",
-                Market = PredictionMarket.BothTeamsScore,
-                PredictedOutcome = "BTTS",
-                RawProbability = prob,
-                CalibratedProbability = prob,
-                OutcomeOccurred = occurred,
-                IsSettled = true,
-                CreatedAt = kickoff.AddHours(-2),
-                SettledAt = kickoff.AddHours(2)
-            });
+            var options = new DbContextOptionsBuilder<ApplicationDbContext>()
+                .UseInMemoryDatabase(Guid.NewGuid().ToString("N"))
+                .Options;
+            var context = new ApplicationDbContext(options);
 
-            var prediction = new Prediction
+            var predId = 1;
+            void AddRow(DateTime kickoff, double prob, bool occurred, double publishOdds, double closeOdds, string tag)
             {
-                Id = predId,
-                PredictionRunId = runId,
-                FixtureKey = fixtureKey,
-                HomeTeam = $"H{predId}",
-                AwayTeam = $"A{predId}",
-                League = "Premier League",
-                Date = kickoff.ToString("dd-MM-yyyy"),
-                Time = "18:00",
-                PredictionCategory = "BothTeamsScore",
-                PredictedOutcome = "BTTS",
-                ConfidenceScore = (decimal)prob,
-                WasPublished = true,
-                IsCurrentRevision = true
-            };
-            context.Predictions.Add(prediction);
-
-            context.PredictionOddsSnapshots.AddRange(
-                new PredictionOddsSnapshot
+                var fixtureKey = $"guard|{tag}|{predId}";
+                context.ForecastObservations.Add(new ForecastObservation
                 {
-                    PredictionId = predId,
-                    PredictionRunId = runId,
-                    Market = "BothTeamsScore",
-                    Outcome = "BTTS",
-                    DecimalOdds = publishOdds,
-                    ImpliedProbability = 1.0 / publishOdds,
-                    SnapshotKind = PredictionOddsSnapshotKind.Publish,
-                    CapturedAtUtc = kickoff.AddHours(-2)
-                },
-                new PredictionOddsSnapshot
-                {
-                    PredictionId = predId,
-                    PredictionRunId = runId,
-                    Market = "BothTeamsScore",
-                    Outcome = "BTTS",
-                    DecimalOdds = closeOdds,
-                    ImpliedProbability = 1.0 / closeOdds,
-                    SnapshotKind = PredictionOddsSnapshotKind.Close,
-                    CapturedAtUtc = kickoff.AddMinutes(-10)
+                    PredictionRunId = predictionRunId,
+                    Date = kickoff.ToString("dd-MM-yyyy"),
+                    Time = "18:00",
+                    MatchLocalDate = DateOnly.FromDateTime(kickoff),
+                    MatchLocalTime = new TimeOnly(18, 0),
+                    MatchDateTime = kickoff,
+                    FixtureKey = fixtureKey,
+                    League = "Premier League",
+                    HomeTeam = $"H{predId}",
+                    AwayTeam = $"A{predId}",
+                    Market = PredictionMarket.BothTeamsScore,
+                    PredictedOutcome = "BTTS",
+                    RawProbability = prob,
+                    CalibratedProbability = prob,
+                    OutcomeOccurred = occurred,
+                    IsSettled = true,
+                    CreatedAt = kickoff.AddHours(-2),
+                    SettledAt = kickoff.AddHours(2)
                 });
-            predId++;
+
+                if (includeDegradingOdds)
+                {
+                    context.Predictions.Add(new Prediction
+                    {
+                        Id = predId,
+                        PredictionRunId = predictionRunId,
+                        FixtureKey = fixtureKey,
+                        HomeTeam = $"H{predId}",
+                        AwayTeam = $"A{predId}",
+                        League = "Premier League",
+                        Date = kickoff.ToString("dd-MM-yyyy"),
+                        Time = "18:00",
+                        PredictionCategory = "BothTeamsScore",
+                        PredictedOutcome = "BTTS",
+                        ConfidenceScore = (decimal)prob,
+                        WasPublished = true,
+                        IsCurrentRevision = true
+                    });
+
+                    context.PredictionOddsSnapshots.AddRange(
+                        new PredictionOddsSnapshot
+                        {
+                            PredictionId = predId,
+                            PredictionRunId = predictionRunId,
+                            Market = "BothTeamsScore",
+                            Outcome = "BTTS",
+                            DecimalOdds = publishOdds,
+                            ImpliedProbability = 1.0 / publishOdds,
+                            SnapshotKind = PredictionOddsSnapshotKind.Publish,
+                            CapturedAtUtc = kickoff.AddHours(-2)
+                        },
+                        new PredictionOddsSnapshot
+                        {
+                            PredictionId = predId,
+                            PredictionRunId = predictionRunId,
+                            Market = "BothTeamsScore",
+                            Outcome = "BTTS",
+                            DecimalOdds = closeOdds,
+                            ImpliedProbability = 1.0 / closeOdds,
+                            SnapshotKind = PredictionOddsSnapshotKind.Close,
+                            CapturedAtUtc = kickoff.AddMinutes(-10)
+                        });
+                }
+
+                predId++;
+            }
+
+            // Training window (days -55..-25): high prob wins, mid/low prob lose -> training selects ~0.74
+            for (var i = 0; i < 30; i++)
+            {
+                var day = nowUtc.AddDays(-55 + (i * 0.8));
+                AddRow(day, 0.74, true, 1.80, 1.75, "trH");
+                AddRow(day.AddMinutes(10), 0.56, false, 1.90, 1.95, "trM");
+                AddRow(day.AddMinutes(20), 0.44, false, 2.20, 2.25, "trL");
+            }
+
+            // Validation window (days -18..-1):
+            // High prob (0.74) wins 17/18 (great Brier/hit rate) at poor odds 1.06 (ROI ~0%, negative CLV vs 1.20 close)
+            // Mid prob (0.58) wins 9/18 (worse Brier/hit rate, so Brier/bootstrap gate passes!) at huge odds 3.20 (ROI +60%, positive CLV)
+            for (var i = 0; i < 18; i++)
+            {
+                var day = nowUtc.AddDays(-18 + i);
+                AddRow(day, 0.74, i < 17, 1.06, 1.20, "vaH");
+                AddRow(day.AddMinutes(10), 0.58, i < 9, 3.20, 2.80, "vaM");
+            }
+
+            context.SaveChanges();
+            return context;
         }
 
-        // Training window (days -55..-25): high prob wins, mid prob loses -> training picks ~0.74
-        for (var i = 0; i < 30; i++)
-        {
-            var day = now.AddDays(-55 + (i * 0.8));
-            AddRow(day, 0.74, true, 1.80, 1.75, "trH");
-            AddRow(day.AddMinutes(10), 0.56, false, 1.90, 1.95, "trM");
-            AddRow(day.AddMinutes(20), 0.44, false, 2.20, 2.25, "trL");
-        }
+        // Paired control: identical forecasts WITHOUT degrading odds MUST promote (proves Brier + bootstrap gates pass).
+        await using var controlContext = BuildSeededContext(now, runId, includeDegradingOdds: false);
+        var controlService = CreateService(controlContext);
+        await controlService.RebuildProfilesAsync();
+        var controlProfile = await controlContext.ThresholdProfiles.SingleAsync(p => p.Market == PredictionMarket.BothTeamsScore);
+        Assert.True(controlProfile.IsPromoted);
 
-        // Validation window (days -18..-1):
-        // High prob (0.74) wins 16/18 at terrible odds 1.08 (ROI ~ -4%, negative CLV vs 1.20 close)
-        // Mid prob (0.58) wins 10/18 at huge odds 3.20 (ROI ~ +78%, positive CLV vs 2.80 close)
-        for (var i = 0; i < 18; i++)
-        {
-            var day = now.AddDays(-18 + i);
-            AddRow(day, 0.74, i < 16, 1.08, 1.20, "vaH");
-            AddRow(day.AddMinutes(10), 0.58, i < 10, 3.20, 2.80, "vaM");
-        }
-
-        await context.SaveChangesAsync();
-
-        var service = CreateService(context);
-        await service.RebuildProfilesAsync();
-
-        var profile = await context.ThresholdProfiles.SingleAsync(p => p.Market == PredictionMarket.BothTeamsScore);
-        Assert.False(profile.IsPromoted);
+        // Guarded run: identical forecasts WITH degrading odds MUST be blocked exclusively by the ROI/CLV guardrail.
+        await using var guardedContext = BuildSeededContext(now, runId, includeDegradingOdds: true);
+        var guardedService = CreateService(guardedContext);
+        await guardedService.RebuildProfilesAsync();
+        var guardedProfile = await guardedContext.ThresholdProfiles.SingleAsync(p => p.Market == PredictionMarket.BothTeamsScore);
+        Assert.False(guardedProfile.IsPromoted);
     }
 
     [Fact]

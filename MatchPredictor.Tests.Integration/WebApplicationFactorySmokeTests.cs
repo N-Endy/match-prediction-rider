@@ -305,6 +305,10 @@ public class WebApplicationFactorySmokeTests
         Assert.Contains("1X2-Derived", html);
         Assert.Contains("Threshold boost &#x2B;0.04, betslip penalty 15 (7d cooldown)", html);
         Assert.Contains("Dampened 0.5x", html);
+        Assert.Contains("Pipeline Layer Brier Progression (30d)", html);
+        Assert.Contains("Raw Blend: 0.2210", html);
+        Assert.Contains("League Efficiency Tier Coverage (30d)", html);
+        Assert.Contains("TopTier: 10 (40.0%)", html);
         Assert.Contains("xG Feature Schema Readiness", html);
         Assert.Contains("xG Gated (0.0%, 0/12)", html);
         Assert.Contains("/js/analytics.js", html);
@@ -545,7 +549,17 @@ public class WebApplicationFactorySmokeTests
                     ExpectedProbability = 0.201,
                     BrierScore = 0.205,
                     CalibrationBias = -0.004
-                });
+                },
+                LayerProgression:
+                [
+                    new PipelineLayerBrierRow("Raw Blend", 100, 0.2210, null),
+                    new PipelineLayerBrierRow("Calibrated", 100, 0.2140, -0.0070)
+                ],
+                LeagueTierCoverage:
+                [
+                    new LeagueTierCoverageItem("Secondary", 15, 60.0),
+                    new LeagueTierCoverageItem("TopTier", 10, 40.0)
+                ]);
 
             return Task.FromResult(new AnalyticsDataSnapshot
             {

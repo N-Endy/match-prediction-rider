@@ -307,28 +307,60 @@
                     {
                         var lineupSlice = awareness.LineupEffectiveness;
                         var improved = lineupSlice.CalibrationBias >= 0;
-                        var throttleLabel = lineupSlice.SampleCount >= 20 && lineupSlice.CalibrationBias < -0.008
-                            ? "Throttled 0.0x"
-                            : lineupSlice.SampleCount >= 20 && lineupSlice.CalibrationBias < -0.002
-                                ? "Dampened 0.5x"
-                                : "Active 1.0x";
-                        var throttleBadge = throttleLabel.StartsWith("Throttled")
-                            ? "mp-read-badge-avoid"
-                            : throttleLabel.StartsWith("Dampened")
-                                ? "mp-read-badge-caution"
-                                : "mp-read-badge-strong";
+                        var throttleDecision = MatchPredictor.Domain.Helpers.LineupThrottlePolicy.Evaluate(lineupSlice);
                         <div class="mp-category-row">
                             <div class="mp-cat-header">
                                 <span class="mp-cat-name">Confirmed Lineup Adjustment Impact</span>
                                 <span class="mp-cat-details">n=@lineupSlice.SampleCount lineup-adjusted picks</span>
                             </div>
                             <div class="mp-read-strip">
-                                <span class="mp-read-badge @throttleBadge">@throttleLabel</span>
+                                <span class="mp-read-badge @throttleDecision.BadgeCssClass">@throttleDecision.Label</span>
                                 <span class="mp-read-badge mp-read-badge-caution">Pre-Lineup Brier @lineupSlice.ExpectedProbability.ToString("0.000")</span>
                                 <span class="mp-read-badge mp-read-badge-caution">Post-Lineup Brier @lineupSlice.BrierScore.ToString("0.000")</span>
                                 <span class="mp-read-badge @(improved ? "mp-read-badge-strong" : "mp-read-badge-avoid")">
                                     Brier Improvement @lineupSlice.CalibrationBias.ToString("+0.000;-0.000;0.000")
                                 </span>
+                            </div>
+                        </div>
+                    }
+
+                    @if (awareness.LayerProgression is { Count: > 0 })
+                    {
+                        <div class="mp-category-row">
+                            <div class="mp-cat-header">
+                                <span class="mp-cat-name">Pipeline Layer Brier Progression (30d)</span>
+                                <span class="mp-cat-details">Lower Brier = sharper; negative delta = layer improved accuracy</span>
+                            </div>
+                            <div class="mp-read-strip">
+                                @foreach (var stage in awareness.LayerProgression)
+                                {
+                                    var stageBadge = !stage.DeltaFromPrevious.HasValue
+                                        ? "mp-read-badge-caution"
+                                        : stage.DeltaFromPrevious.Value <= 0
+                                            ? "mp-read-badge-strong"
+                                            : "mp-read-badge-avoid";
+                                    <span class="mp-read-badge @stageBadge">
+                                        @stage.StageName: @stage.AverageBrier.ToString("0.0000")@(stage.DeltaFromPrevious.HasValue ? $" ({stage.DeltaFromPrevious.Value:+0.0000;-0.0000;0.0000})" : "") (n=@stage.SampleCount)
+                                    </span>
+                                }
+                            </div>
+                        </div>
+                    }
+
+                    @if (awareness.LeagueTierCoverage is { Count: > 0 })
+                    {
+                        <div class="mp-category-row">
+                            <div class="mp-cat-header">
+                                <span class="mp-cat-name">League Efficiency Tier Coverage (30d)</span>
+                                <span class="mp-cat-details">Attributed published picks by ensemble/shrinkage tier</span>
+                            </div>
+                            <div class="mp-read-strip">
+                                @foreach (var tier in awareness.LeagueTierCoverage)
+                                {
+                                    <span class="mp-read-badge mp-read-badge-caution">
+                                        @tier.TierName: @tier.SampleCount (@tier.SharePercent.ToString("0.0")%)
+                                    </span>
+                                }
                             </div>
                         </div>
                     }

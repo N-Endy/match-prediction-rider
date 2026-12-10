@@ -86,4 +86,27 @@ public class LineupAdjustmentTests
         // Complementary coherence: Under2.5 = 1.0 - Over2.5
         Assert.Equal(1.0, adjusted.Over25 + adjusted.Under25, 4);
     }
+
+    [Theory]
+    [InlineData(19, -0.020, 1.0, "Active 1.0x")]
+    [InlineData(20, -0.001, 1.0, "Active 1.0x")]
+    [InlineData(20, -0.002, 1.0, "Active 1.0x")]
+    [InlineData(20, -0.0021, 0.5, "Dampened 0.5x")]
+    [InlineData(20, -0.008, 0.5, "Dampened 0.5x")]
+    [InlineData(20, -0.0081, 0.0, "Throttled 0.0x")]
+    public void LineupThrottlePolicy_EvaluatesThresholdsConsistently(
+        int sampleCount,
+        double calibrationBias,
+        double expectedMultiplier,
+        string expectedLabel)
+    {
+        var decision = MatchPredictor.Domain.Helpers.LineupThrottlePolicy.Evaluate(new BiasSliceReport
+        {
+            SampleCount = sampleCount,
+            CalibrationBias = calibrationBias
+        });
+
+        Assert.Equal(expectedMultiplier, decision.Multiplier, 6);
+        Assert.Equal(expectedLabel, decision.Label);
+    }
 }

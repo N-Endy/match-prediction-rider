@@ -236,4 +236,149 @@ public class PredictionRiskAuditorServiceTests
         Assert.Contains("hasSignificantFeatureDrift\":true", userPrompt);
         Assert.Contains("Max PSI 0.29 on HomeXgRolling5", userPrompt);
     }
+
+    [Fact]
+    public async Task AuditPublishedCandidatesAsync_DeterministicallyAutoUnblocks_WhenBlockedSliceWinsOver65Percent()
+    {
+        var candidates = new List<PredictionCandidate>
+        {
+            new()
+            {
+                HomeTeam = "Arsenal",
+                AwayTeam = "Chelsea",
+                League = "Premier League",
+                PredictionCategory = "BothTeamsScore",
+                PredictedOutcome = "BTTS",
+                CalibratedProbability = 0.65,
+                ThresholdUsed = 0.58,
+                ThresholdSource = "Tuned",
+                FeatureContributionsJson = "{}"
+            }
+        };
+
+        var chatClient = new StubChatClient
+        {
+            IsConfigured = true,
+            ResultToReturn = new ChatCompletionsResult
+            {
+                Success = true,
+                Content = JsonSerializer.Serialize(new
+                {
+                    audits = new[]
+                    {
+                        new
+                        {
+                            candidateId = 0,
+                            fixture = "Arsenal vs Chelsea",
+                            market = "BothTeamsScore",
+                            riskLevel = "high",
+                            flags = new[] { "signal_disagreement" },
+                            recommendPublish = false,
+                            reason = "LLM attempted to block despite over-aggressive history."
+                        }
+                    }
+                })
+            }
+        };
+
+        // Default StubErrorAttributionService has Blocked slice: n=25, HitRate=0.72 (> 0.65).
+        var auditor = new PredictionRiskAuditorService(
+            chatClient,
+            NullLogger<PredictionRiskAuditorService>.Instance,
+            new StubErrorAttributionService(),
+            new StubTipsterMemoryService());
+
+        await auditor.AuditPublishedCandidatesAsync(candidates);
+
+        Assert.True(candidates[0].RecommendPublish);
+        Assert.Equal("medium", candidates[0].RiskLevel);
+        Assert.Contains("auditor_auto_unblocked", candidates[0].RiskFlagsJson);
+        Assert.Contains("Auto-unblocked", candidates[0].RiskReason);
+    }
+
+    [Fact]
+    public async Task AuditPublishedCandidatesAsync_PreservesBlock_WhenBlockedSliceIsWellCalibrated()
+    {
+        var candidates = new List<PredictionCandidate>
+        {
+            new()
+            {
+                HomeTeam = "Arsenal",
+                AwayTeam = "Chelsea",
+                League = "Premier League",
+                PredictionCategory = "BothTeamsScore",
+                PredictedOutcome = "BTTS",
+                CalibratedProbability = 0.65,
+                ThresholdUsed = 0.58,
+                ThresholdSource = "Tuned",
+                FeatureContributionsJson = "{}"
+            }
+        };
+
+        var chatClient = new StubChatClient
+        {
+            IsConfigured = true,
+            ResultToReturn = new ChatCompletionsResult
+            {
+                Success = true,
+                Content = JsonSerializer.Serialize(new
+                {
+                    audits = new[]
+                    {
+                        new
+                        {
+                            candidateId = 0,
+                            fixture = "Arsenal vs Chelsea",
+                            market = "BothTeamsScore",
+                            riskLevel = "high",
+                            flags = new[] { "signal_disagreement" },
+                            recommendPublish = false,
+                            reason = "Genuine trap fixture."
+                        }
+                    }
+                })
+            }
+        };
+
+        var wellCalibratedAttribution = new StubErrorAttributionService
+        {
+            Summary = new SelfAwarenessSummaryDto(
+                WindowDays: 30,
+                TotalAttributedCount: 50,
+                TotalMissCount: 20,
+                LastUpdatedUtc: DateTime.UtcNow,
+                FailureTaxonomy: [],
+                SignalLeaderboard: [],
+                ColdPockets: [],
+                ConfidenceBands: [],
+                DisagreementBuckets: [],
+                RiskAuditorLevels:
+                [
+                    new BiasSliceReport
+                    {
+                        WindowDays = 30,
+                        SliceDimension = "RiskAuditor",
+                        SliceKey = "Blocked (RecommendPublish=false)",
+                        SampleCount = 25,
+                        HitRate = 0.44,
+                        ExpectedProbability = 0.62,
+                        CalibrationBias = -0.18,
+                        BrierScore = 0.30
+                    }
+                ],
+                LineupEffectiveness: null)
+        };
+
+        var auditor = new PredictionRiskAuditorService(
+            chatClient,
+            NullLogger<PredictionRiskAuditorService>.Instance,
+            wellCalibratedAttribution,
+            new StubTipsterMemoryService());
+
+        await auditor.AuditPublishedCandidatesAsync(candidates);
+
+        Assert.False(candidates[0].RecommendPublish);
+        Assert.Equal("high", candidates[0].RiskLevel);
+        Assert.DoesNotContain("auditor_auto_unblocked", candidates[0].RiskFlagsJson);
+    }
 }

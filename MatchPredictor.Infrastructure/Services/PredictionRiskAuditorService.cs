@@ -11,6 +11,8 @@ public sealed class PredictionRiskAuditorService : IPredictionRiskAuditorService
 {
     private const int MaxCandidatesPerBatch = 12;
     private const int MaxCandidatesPerRun = 48;
+    private const int MinBlockedSamplesForAutoUnblock = 20;
+    private const double OverAggressiveBlockedHitRateThreshold = 0.65;
 
     private readonly IChatCompletionsClient _chatClient;
     private readonly ILogger<PredictionRiskAuditorService> _logger;
@@ -57,7 +59,7 @@ public sealed class PredictionRiskAuditorService : IPredictionRiskAuditorService
             try
             {
                 var response = await CallRiskAuditAsync(payload, cancellationToken);
-                ApplyAndLogAuditResults(batch, response);
+                ApplyAndLogAuditResults(batch, response, awareness);
             }
             catch (Exception ex)
             {
@@ -202,7 +204,10 @@ public sealed class PredictionRiskAuditorService : IPredictionRiskAuditorService
         };
     }
 
-    private void ApplyAndLogAuditResults(PredictionCandidate[] batch, string rawResponse)
+    private void ApplyAndLogAuditResults(
+        PredictionCandidate[] batch,
+        string rawResponse,
+        SelfAwarenessSummaryDto? awareness)
     {
         if (!TryParseAuditResponse(rawResponse, out var audits))
         {
@@ -212,26 +217,56 @@ public sealed class PredictionRiskAuditorService : IPredictionRiskAuditorService
             return;
         }
 
+        var overAggressiveBlockedSlice = FindOverAggressiveBlockedSlice(awareness);
+
         foreach (var audit in audits)
         {
+            var effectiveRiskLevel = audit.RiskLevel;
+            var effectiveRecommendPublish = audit.RecommendPublish;
+            var effectiveFlags = audit.Flags.ToList();
+            var effectiveReason = audit.Reason;
+
+            if (!effectiveRecommendPublish && overAggressiveBlockedSlice is not null)
+            {
+                effectiveRecommendPublish = true;
+                if (string.Equals(effectiveRiskLevel, "high", StringComparison.OrdinalIgnoreCase))
+                {
+                    effectiveRiskLevel = "medium";
+                }
+                if (!effectiveFlags.Any(f => string.Equals(f, "auditor_auto_unblocked", StringComparison.OrdinalIgnoreCase)))
+                {
+                    effectiveFlags.Add("auditor_auto_unblocked");
+                }
+                effectiveReason =
+                    $"[Auto-unblocked: 30d Blocked hit rate {overAggressiveBlockedSlice.HitRate:P1} over n={overAggressiveBlockedSlice.SampleCount}] {effectiveReason}".Trim();
+            }
+
             var matched = MatchCandidate(batch, audit);
             if (matched is not null)
             {
-                matched.RiskLevel = audit.RiskLevel;
-                matched.RecommendPublish = audit.RecommendPublish;
-                matched.RiskFlagsJson = Truncate(JsonSerializer.Serialize(audit.Flags), 1024);
-                matched.RiskReason = Truncate(audit.Reason, 512);
+                matched.RiskLevel = effectiveRiskLevel;
+                matched.RecommendPublish = effectiveRecommendPublish;
+                matched.RiskFlagsJson = Truncate(JsonSerializer.Serialize(effectiveFlags), 1024);
+                matched.RiskReason = Truncate(effectiveReason, 512);
             }
 
             _logger.LogInformation(
                 "Prediction risk audit: fixture={Fixture} market={Market} risk={RiskLevel} recommendPublish={RecommendPublish} flags={Flags} reason={Reason}",
                 audit.Fixture,
                 audit.Market,
-                audit.RiskLevel,
-                audit.RecommendPublish,
-                string.Join(", ", audit.Flags),
-                audit.Reason);
+                effectiveRiskLevel,
+                effectiveRecommendPublish,
+                string.Join(", ", effectiveFlags),
+                effectiveReason);
         }
+    }
+
+    internal static BiasSliceReport? FindOverAggressiveBlockedSlice(SelfAwarenessSummaryDto? awareness)
+    {
+        return awareness?.RiskAuditorLevels.FirstOrDefault(level =>
+            level.SliceKey.Contains("Blocked", StringComparison.OrdinalIgnoreCase) &&
+            level.SampleCount >= MinBlockedSamplesForAutoUnblock &&
+            level.HitRate > OverAggressiveBlockedHitRateThreshold);
     }
 
     private static PredictionCandidate? MatchCandidate(PredictionCandidate[] batch, PredictionRiskAuditItem audit)
