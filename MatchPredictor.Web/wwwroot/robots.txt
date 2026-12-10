@@ -1,17 +1,14 @@
 User-agent: *
 Allow: /
+Allow: /css/
+Allow: /js/
+Allow: /img/
 Disallow: /Admin
 Disallow: /admin
 Disallow: /Analytics
 Disallow: /analytics
 Disallow: /hangfire
 Disallow: /health
-Disallow: /ScrapeStatus
-Disallow: /scrapestatus
-Disallow: /AiChat
-Disallow: /aichat
-Disallow: /AiTipster
-Disallow: /aitipster
-Disallow: /*?*
+Disallow: /api/
 
 Sitemap: https://matchpredictor.dev/sitemap.xml

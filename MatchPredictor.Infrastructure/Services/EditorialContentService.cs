@@ -17,6 +17,8 @@ public sealed class EditorialContentService : IEditorialContentService
 {
     public const int MinRequiredWords = 550;
     public const int MinRequiredH2Headings = 3;
+    public const int MinWeeklyRecapSettledCount = 15;
+    public const int MinWeekendBriefingSignals = 5;
     public const string DefaultAuthorName = "Nelson Okafor";
     public const string DefaultAuthorRole = "Founder & Quantitative Developer, MatchPredictor";
     public const string WeeklyJournalCategory = "Weekly Data Journal";
@@ -132,6 +134,16 @@ public sealed class EditorialContentService : IEditorialContentService
             .ToListAsync(ct);
 
         var totalSettled = settled.Count;
+        if (totalSettled < MinWeeklyRecapSettledCount)
+        {
+            _logger.LogInformation(
+                "Skipping Weekly Model Review {Slug}: only {SettledCount} settled forecasts in window (minimum required: {MinRequired}).",
+                slug,
+                totalSettled,
+                MinWeeklyRecapSettledCount);
+            return null;
+        }
+
         var totalHits = settled.Count(o => o.OutcomeOccurred == true);
         var overallHitRate = totalSettled > 0 ? Math.Round(totalHits * 100.0 / totalSettled, 1) : 0.0;
         var overallBrier = totalSettled > 0
@@ -212,7 +224,7 @@ public sealed class EditorialContentService : IEditorialContentService
             ? $"Auditing {totalSettled} settled football forecasts ({overallHitRate:0.0}% realized hit rate, {overallBrier:0.0000} Brier score) across {marketStats.Count} active markets and top domestic leagues."
             : $"Weekly quantitative calibration check covering MatchPredictor's probability pipeline, Brier score monitoring, and market gating across {dateRangeLabel}.";
 
-        string finalHtml = await TryGenerateGroundedNarrativeAsync(
+        string candidateHtml = await TryGenerateGroundedNarrativeAsync(
             articleKind: "WeeklyRecap",
             title: title,
             snapshotJson: snapshotJson,
@@ -232,7 +244,15 @@ public sealed class EditorialContentService : IEditorialContentService
                 marketTableHtml,
                 leagueTableHtml);
 
-        var wordCount = CountWords(finalHtml);
+        if (!ValidateEditorialHtml(candidateHtml, out var finalHtml, out var wordCount, out var validationError))
+        {
+            _logger.LogWarning(
+                "Skipping Weekly Model Review {Slug}: final HTML failed editorial validation ({Reason}).",
+                slug,
+                validationError);
+            return null;
+        }
+
         var readingMinutes = Math.Max(4, (int)Math.Ceiling(wordCount / 200.0));
 
         var article = new EditorialArticle
@@ -290,6 +310,16 @@ public sealed class EditorialContentService : IEditorialContentService
                 p.MatchLocalDate <= endDate)
             .OrderByDescending(p => p.ConfidenceScore)
             .ToListAsync(ct);
+
+        if (upcomingPredictions.Count < MinWeekendBriefingSignals)
+        {
+            _logger.LogInformation(
+                "Skipping Weekend Statistical Briefing {Slug}: only {SignalCount} published signals in window (minimum required: {MinRequired}).",
+                slug,
+                upcomingPredictions.Count,
+                MinWeekendBriefingSignals);
+            return null;
+        }
 
         var fixtureCount = upcomingPredictions
             .Select(p => string.IsNullOrWhiteSpace(p.FixtureKey) ? $"{p.HomeTeam}|{p.AwayTeam}|{p.MatchLocalDate}" : p.FixtureKey)
@@ -351,7 +381,7 @@ public sealed class EditorialContentService : IEditorialContentService
             ? $"Quantitative preview of {fixtureCount} upcoming fixtures ({upcomingPredictions.Count} threshold-gated model signals) highlighting league tempo, probability concentrations, and key statistical matchups."
             : $"Pre-slate quantitative football briefing outlining MatchPredictor's weekend fixture modeling workflow, league tempo dynamics, and calibration gates for {dateRangeLabel}.";
 
-        string finalHtml = await TryGenerateGroundedNarrativeAsync(
+        string candidateHtml = await TryGenerateGroundedNarrativeAsync(
             articleKind: "WeekendBriefing",
             title: title,
             snapshotJson: snapshotJson,
@@ -368,7 +398,15 @@ public sealed class EditorialContentService : IEditorialContentService
                 standoutTableHtml,
                 categoryTableHtml);
 
-        var wordCount = CountWords(finalHtml);
+        if (!ValidateEditorialHtml(candidateHtml, out var finalHtml, out var wordCount, out var validationError))
+        {
+            _logger.LogWarning(
+                "Skipping Weekend Statistical Briefing {Slug}: final HTML failed editorial validation ({Reason}).",
+                slug,
+                validationError);
+            return null;
+        }
+
         var readingMinutes = Math.Max(4, (int)Math.Ceiling(wordCount / 200.0));
 
         var article = new EditorialArticle
@@ -737,8 +775,12 @@ public sealed class EditorialContentService : IEditorialContentService
         sb.AppendLine("<h2>1. Executive Summary of the Seven-Day Settled Ledger</h2>");
         if (totalSettled > 0)
         {
+            var p = overallHitRate / 100.0;
+            var marginOfErrorPct = Math.Round(1.96 * Math.Sqrt(Math.Max(0.0, p * (1.0 - p)) / totalSettled) * 100.0, 1);
             sb.AppendLine(
-                $"<p>Between <strong>{WebUtility.HtmlEncode(dateRangeLabel)}</strong>, MatchPredictor reconciled <strong>{totalSettled}</strong> published football forecasts against official full-time match results. Across all active markets, the platform recorded <strong>{totalHits}</strong> realized hits (<strong>{overallHitRate:0.0}%</strong> overall hit rate) at a combined Brier score of <strong>{overallBrier:0.0000}</strong>.</p>");
+                $"<p>Between <strong>{WebUtility.HtmlEncode(dateRangeLabel)}</strong>, MatchPredictor reconciled <strong>{totalSettled}</strong> published football forecasts against official full-time match results. Across all active markets, the platform recorded <strong>{totalHits}</strong> realized hits (<strong>{overallHitRate:0.0}%</strong> overall hit rate, 95% binomial sampling interval &plusmn;{marginOfErrorPct:0.0} percentage points) at a combined Brier score of <strong>{overallBrier:0.0000}</strong>.</p>");
+            sb.AppendLine(
+                "<p>Understanding that sampling interval is essential whenever reviewing a single seven-day ledger. Even a perfectly calibrated forecasting engine experiences noticeable week-to-week fluctuation on samples under a few hundred fixtures. For that reason, we evaluate model health along three complementary axes: calibration reliability (how closely average forecast probabilities track realized hit rates), Brier resolution (how sharply the model separates high-probability matches from coin-flip fixtures), and long-horizon stability across domestic league tiers.</p>");
         }
         else
         {
@@ -802,6 +844,8 @@ public sealed class EditorialContentService : IEditorialContentService
         sb.AppendLine("<h2>4. Methodology Governance &amp; Focus for the Week Ahead</h2>");
         sb.AppendLine(
             "<p>Every night after matches settle, MatchPredictor executes three automated self-awareness pipelines: chronological LightGBM challenger retraining with strict zero-harm holdout gates, feature-drift monitoring against recent market quotes, and per-market error attribution. If a challenger model fails to reduce out-of-sample Brier error relative to our Dixon-Coles and Shin-devigged consensus baseline, its live blend weight stays strictly at zero.</p>");
+        sb.AppendLine(
+            "<p>This separation between live publication and offline challenger evaluation is deliberate. Short-term football results contain substantial binomial variance—a single red card, deflected shot, or penalty decision can swing any 90-minute match—so evaluating calibration strictly across rolling multi-week Brier scores and Closing Line Value prevents overreacting to noisy single-weekend streaks. When a genuine regime shift appears across a statistically valid sample, threshold updates and disagreement shrinkage profiles adapt automatically during the overnight cycle.</p>");
         sb.AppendLine(
             "<p>Readers interested in the underlying mathematics behind these weekly numbers can explore our evergreen primers on <a href=\"/guides/probability-calibration-and-brier-score-explained\">Probability Calibration &amp; Brier Scores</a> and <a href=\"/guides/cold-pockets-error-attribution-and-model-recalibration\">Error Attribution &amp; Cold Pockets</a>. As always, all probabilities published on MatchPredictor are statistical estimates subject to match-level variance and are provided strictly for 18+ informational and analytical research.</p>");
 
@@ -875,6 +919,8 @@ public sealed class EditorialContentService : IEditorialContentService
             "<div class=\"mp-article-callout\"><p><strong>Analytical reminder:</strong> High calibrated probability does not eliminate single-match variance. A 75% statistical expectation still misses one out of every four independent matches over the long run—which is why process calibration matters far more than any single fixture outcome.</p></div>");
 
         sb.AppendLine("<h2>4. Where to Follow Live Updates &amp; Post-Match Settlement</h2>");
+        sb.AppendLine(
+            "<p>As kickoff approaches across the weekend window, MatchPredictor refreshes odds snapshots every 30 minutes and captures closing-line benchmarks in the final 15 minutes before each match begins. Comparing our published early-morning probabilities against de-vigged kickoff consensus lets us audit Closing Line Value independently of single-match variance, ensuring that every market gate remains anchored to objective probabilistic skill rather than short-term luck.</p>");
         sb.AppendLine(
             "<p>You can filter today's live probabilities by league, kickoff window, and confidence band on our <a href=\"/predictions/btts\">BTTS</a>, <a href=\"/predictions/straightwin\">Straight Win</a>, <a href=\"/predictions/over15\">Over 1.5</a>, <a href=\"/predictions/over2\">Over 2.5</a>, <a href=\"/predictions/under2\">Under 2.5</a>, <a href=\"/predictions/doublechance\">Double Chance</a>, and <a href=\"/predictions/draw\">Draw</a> cards. Once final whistles blow across the weekend, every fixture automatically settles into our <a href=\"/results\">Results Ledger</a> and feeds Monday's Weekly Model Ledger &amp; Calibration Review.</p>");
 

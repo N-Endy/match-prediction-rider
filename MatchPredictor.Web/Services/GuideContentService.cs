@@ -376,8 +376,8 @@ public class GuideContentService : IGuideContentService
             Category = "Market Analytics",
             Summary = "A mathematical comparison of Over 1.5 and Over 2.5 goal thresholds, explaining non-linear inflection points, clean-sheet clustering, and sensitivity to total xG.",
             ReadingTime = "7 min read",
-            PublishedDate = "04 Oct 2026",
-            PublishedIsoDate = "2026-10-04",
+            PublishedDate = "07 Dec 2026",
+            PublishedIsoDate = "2026-12-07",
             ContentHtml = """
                 <h2>1. Why Totals Markets Are Non-Linear</h2>
                 <p>
@@ -431,8 +431,8 @@ public class GuideContentService : IGuideContentService
             Category = "Market Analytics",
             Summary = "Why naive 50% time-scaling overestimates first-half goals, how empirical 43/57 half splits work, and how shadow-mode validation protects half-time models.",
             ReadingTime = "7 min read",
-            PublishedDate = "12 Oct 2026",
-            PublishedIsoDate = "2026-10-12",
+            PublishedDate = "07 Dec 2026",
+            PublishedIsoDate = "2026-12-07",
             ContentHtml = """
                 <h2>1. The Time-Scaling Trap in Half-Time Forecasting</h2>
                 <p>
@@ -477,8 +477,8 @@ public class GuideContentService : IGuideContentService
             Category = "Market Analytics",
             Summary = "How Double Chance probabilities follow strictly from the 1X2 probability simplex, why draw-heavy fixtures elevate 1X/X2 hit rates, and where hidden pricing risk lives.",
             ReadingTime = "6 min read",
-            PublishedDate = "20 Oct 2026",
-            PublishedIsoDate = "2026-10-20",
+            PublishedDate = "07 Dec 2026",
+            PublishedIsoDate = "2026-12-07",
             ContentHtml = """
                 <h2>1. The 1X2 Probability Simplex</h2>
                 <p>
@@ -533,8 +533,8 @@ public class GuideContentService : IGuideContentService
             Category = "Market Analytics",
             Summary = "Why kickoff closing prices aggregate the sharpest global information in football, how to compute CLV from de-vigged odds, and why CLV converges faster than realized win rate.",
             ReadingTime = "7 min read",
-            PublishedDate = "28 Oct 2026",
-            PublishedIsoDate = "2026-10-28",
+            PublishedDate = "07 Dec 2026",
+            PublishedIsoDate = "2026-12-07",
             ContentHtml = """
                 <h2>1. The Wisdom of the Closing Line</h2>
                 <p>
@@ -576,8 +576,8 @@ public class GuideContentService : IGuideContentService
             Category = "Statistical Modeling",
             Summary = "Why short-term goal streaks regress sharply toward underlying chance creation, how to read overperformance gaps, and how multi-market odds curves proxy chance quality.",
             ReadingTime = "7 min read",
-            PublishedDate = "05 Nov 2026",
-            PublishedIsoDate = "2026-11-05",
+            PublishedDate = "07 Dec 2026",
+            PublishedIsoDate = "2026-12-07",
             ContentHtml = """
                 <h2>1. Why Goals Alone Are a Noisy Sample</h2>
                 <p>
@@ -624,8 +624,8 @@ public class GuideContentService : IGuideContentService
             Category = "Statistical Modeling",
             Summary = "How automated nightly error attribution classifies forecast misses by market, league, and confidence band, and how sample-gated cold-pocket suppression protects users.",
             ReadingTime = "7 min read",
-            PublishedDate = "12 Nov 2026",
-            PublishedIsoDate = "2026-11-12",
+            PublishedDate = "07 Dec 2026",
+            PublishedIsoDate = "2026-12-07",
             ContentHtml = """
                 <h2>1. Not All Forecasting Misses Are Equal</h2>
                 <p>
@@ -677,8 +677,8 @@ public class GuideContentService : IGuideContentService
             Category = "League Analytics",
             Summary = "A data-driven comparison of England's Premier League and Germany's Bundesliga—exploring why Bundesliga fixtures sustain higher average totals, distinct BTTS rates, and different draw frequencies.",
             ReadingTime = "7 min read",
-            PublishedDate = "19 Nov 2026",
-            PublishedIsoDate = "2026-11-19",
+            PublishedDate = "07 Dec 2026",
+            PublishedIsoDate = "2026-12-07",
             ContentHtml = """
                 <h2>1. Why Global League Averages Fail</h2>
                 <p>
@@ -724,8 +724,8 @@ public class GuideContentService : IGuideContentService
             Category = "League Analytics",
             Summary = "Examining why Spain's La Liga and Italy's Serie A historically exhibit lower scoring tails, higher draw clustering, and stronger defensive discipline than northern European leagues.",
             ReadingTime = "7 min read",
-            PublishedDate = "26 Nov 2026",
-            PublishedIsoDate = "2026-11-26",
+            PublishedDate = "07 Dec 2026",
+            PublishedIsoDate = "2026-12-07",
             ContentHtml = """
                 <h2>1. Tactical Compactness as a Quantifiable Signal</h2>
                 <p>
@@ -783,8 +783,8 @@ public class GuideContentService : IGuideContentService
             Category = "League Analytics",
             Summary = "Why home advantage has declined over the past three decades, how short-rest European turnarounds affect expected goals, and why static home-field bonuses misprice modern matches.",
             ReadingTime = "7 min read",
-            PublishedDate = "01 Dec 2026",
-            PublishedIsoDate = "2026-12-01",
+            PublishedDate = "07 Dec 2026",
+            PublishedIsoDate = "2026-12-07",
             ContentHtml = """
                 <h2>1. The Long-Term Decline of Home Advantage</h2>
                 <p>
@@ -839,8 +839,8 @@ public class GuideContentService : IGuideContentService
             Category = "Statistical Modeling",
             Summary = "Why diverse model families beat any single algorithm in sports prediction, how probability shrinkage prevents overfitting, and how out-of-sample holdout gates control ML weight.",
             ReadingTime = "8 min read",
-            PublishedDate = "05 Dec 2026",
-            PublishedIsoDate = "2026-12-05",
+            PublishedDate = "07 Dec 2026",
+            PublishedIsoDate = "2026-12-07",
             ContentHtml = """
                 <h2>1. Why Single-Model Football Forecasters Hit a Ceiling</h2>
                 <p>

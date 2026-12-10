@@ -132,4 +132,42 @@ public class FilteredPredictionPageModelTests
             Assert.True(m.PredictedOutcome?.Contains("no", StringComparison.OrdinalIgnoreCase) ?? false);
         });
     }
+
+    [Fact]
+    public async Task BTTSPage_WhenUnfilteredAndNonEmpty_DoesNotSetNoIndexOrHideAds()
+    {
+        var predictions = CreateSampleBttsPredictions();
+        var page = CreatePage(predictions, "all");
+
+        await page.OnGet();
+
+        Assert.False(page.HasActiveFilters);
+        Assert.Null(page.ViewData["Robots"]);
+        Assert.Null(page.ViewData["HideAds"]);
+    }
+
+    [Fact]
+    public async Task BTTSPage_WhenFilterActive_SetsNoIndexFollow()
+    {
+        var predictions = CreateSampleBttsPredictions();
+        var page = CreatePage(predictions, "all");
+        page.League = "Premier League";
+
+        await page.OnGet();
+
+        Assert.True(page.HasActiveFilters);
+        Assert.Equal("noindex, follow", page.ViewData["Robots"]);
+        Assert.Null(page.ViewData["HideAds"]);
+    }
+
+    [Fact]
+    public async Task BTTSPage_WhenEmpty_SetsNoIndexFollowAndHideAds()
+    {
+        var page = CreatePage([], "all");
+
+        await page.OnGet();
+
+        Assert.Equal("noindex, follow", page.ViewData["Robots"]);
+        Assert.Equal(true, page.ViewData["HideAds"]);
+    }
 }

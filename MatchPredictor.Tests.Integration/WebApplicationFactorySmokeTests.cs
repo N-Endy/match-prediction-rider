@@ -123,7 +123,15 @@ public class WebApplicationFactorySmokeTests
         Assert.Contains("https://matchpredictor.dev/about", sitemap);
         Assert.Contains("https://matchpredictor.dev/results", sitemap);
         Assert.Contains("https://matchpredictor.dev/methodology", sitemap);
+        Assert.Contains("https://matchpredictor.dev/guides/over-1-5-vs-over-2-5-goals-poisson-tail-probabilities", sitemap);
+        Assert.DoesNotContain("https://matchpredictor.dev/match/", sitemap);
+
         Assert.Contains("Sitemap: https://matchpredictor.dev/sitemap.xml", robots);
+        Assert.Contains("Allow: /css/", robots);
+        Assert.Contains("Disallow: /Admin", robots);
+        Assert.DoesNotContain("Disallow: /*?*", robots);
+        Assert.DoesNotContain("Disallow: /AiTipster", robots);
+        Assert.DoesNotContain("Disallow: /AiChat", robots);
     }
 
     [Fact]

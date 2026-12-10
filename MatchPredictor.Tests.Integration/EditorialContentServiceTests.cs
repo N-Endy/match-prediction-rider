@@ -52,12 +52,50 @@ public class EditorialContentServiceTests
     }
 
     [Fact]
+    public async Task GenerateWeeklyModelRecapAsync_SkipsWhenBelowMinimumSettledThreshold()
+    {
+        await using var db = CreateDbContext();
+        var yesterday = DateOnly.FromDateTime(DateTimeProvider.ConvertUtcToLocal(DateTime.UtcNow)).AddDays(-1);
+
+        for (var i = 0; i < 5; i++)
+        {
+            db.ForecastObservations.Add(new ForecastObservation
+            {
+                MatchLocalDate = yesterday,
+                FixtureKey = $"few-{i}",
+                League = "Premier League",
+                HomeTeam = $"Home {i}",
+                AwayTeam = $"Away {i}",
+                Market = PredictionMarket.BothTeamsScore,
+                PredictedOutcome = "Yes",
+                CalibratedProbability = 0.65,
+                OutcomeOccurred = true,
+                IsPublished = true,
+                IsSettled = true,
+                IsCurrentRevision = true
+            });
+        }
+
+        await db.SaveChangesAsync();
+
+        var service = new EditorialContentService(
+            db,
+            new StubChatCompletionsClient(isConfigured: false),
+            NullLogger<EditorialContentService>.Instance);
+
+        var result = await service.GenerateWeeklyModelRecapAsync();
+
+        Assert.Null(result);
+        Assert.Equal(0, await db.EditorialArticles.CountAsync());
+    }
+
+    [Fact]
     public async Task GenerateWeeklyModelRecapAsync_GroundsInSettledForecastsAndIsIdempotent()
     {
         await using var db = CreateDbContext();
         var yesterday = DateOnly.FromDateTime(DateTimeProvider.ConvertUtcToLocal(DateTime.UtcNow)).AddDays(-1);
 
-        for (var i = 0; i < 12; i++)
+        for (var i = 0; i < 18; i++)
         {
             db.ForecastObservations.Add(new ForecastObservation
             {
@@ -94,7 +132,7 @@ public class EditorialContentServiceTests
         Assert.Contains("Premier League", first.ContentHtml);
         Assert.Contains("Bundesliga", first.ContentHtml);
         Assert.Contains("<table class=\"mp-editorial-table\">", first.ContentHtml);
-        Assert.True(first.WordCount >= 400);
+        Assert.True(first.WordCount >= EditorialContentService.MinRequiredWords, $"Expected >= 550 words, got {first.WordCount}");
         Assert.False(EditorialContentService.ContainsBannedGamblingPhrases(first.ContentHtml, out _));
 
         // Second invocation within same ISO week must be idempotent.
@@ -110,11 +148,11 @@ public class EditorialContentServiceTests
         await using var db = CreateDbContext();
         var yesterday = DateOnly.FromDateTime(DateTimeProvider.ConvertUtcToLocal(DateTime.UtcNow)).AddDays(-1);
 
-        for (var i = 0; i < 5; i++)
+        for (var i = 0; i < 16; i++)
         {
             db.ForecastObservations.Add(new ForecastObservation
             {
-                MatchLocalDate = yesterday,
+                MatchLocalDate = yesterday.AddDays(-(i % 4)),
                 FixtureKey = $"policy-{i}",
                 League = "Serie A",
                 HomeTeam = $"Team A{i}",
@@ -122,7 +160,7 @@ public class EditorialContentServiceTests
                 Market = PredictionMarket.Over15Goals,
                 PredictedOutcome = "Over 1.5",
                 CalibratedProbability = 0.78,
-                OutcomeOccurred = true,
+                OutcomeOccurred = i % 5 != 0,
                 IsPublished = true,
                 IsSettled = true,
                 IsCurrentRevision = true
@@ -145,8 +183,43 @@ public class EditorialContentServiceTests
         var article = await service.GenerateWeeklyModelRecapAsync();
 
         Assert.NotNull(article);
+        Assert.True(article.WordCount >= EditorialContentService.MinRequiredWords);
         Assert.False(EditorialContentService.ContainsBannedGamblingPhrases(article.ContentHtml, out _));
         Assert.Contains("Executive Summary of the Seven-Day Settled Ledger", article.ContentHtml);
+    }
+
+    [Fact]
+    public async Task GenerateWeekendStatisticalBriefingAsync_SkipsWhenBelowMinimumSignalThreshold()
+    {
+        await using var db = CreateDbContext();
+        var today = DateOnly.FromDateTime(DateTimeProvider.ConvertUtcToLocal(DateTime.UtcNow));
+
+        db.Predictions.Add(new Prediction
+        {
+            Date = today.ToString("dd-MM-yyyy"),
+            Time = "15:00",
+            MatchLocalDate = today,
+            FixtureKey = "single-match",
+            League = "Premier League",
+            HomeTeam = "Arsenal",
+            AwayTeam = "Chelsea",
+            PredictionCategory = "BothTeamsScore",
+            PredictedOutcome = "Yes",
+            ConfidenceScore = 0.72m,
+            WasPublished = true,
+            IsCurrentRevision = true
+        });
+        await db.SaveChangesAsync();
+
+        var service = new EditorialContentService(
+            db,
+            new StubChatCompletionsClient(isConfigured: false),
+            NullLogger<EditorialContentService>.Instance);
+
+        var briefing = await service.GenerateWeekendStatisticalBriefingAsync();
+
+        Assert.Null(briefing);
+        Assert.Equal(0, await db.EditorialArticles.CountAsync());
     }
 
     [Fact]
@@ -155,37 +228,34 @@ public class EditorialContentServiceTests
         await using var db = CreateDbContext();
         var today = DateOnly.FromDateTime(DateTimeProvider.ConvertUtcToLocal(DateTime.UtcNow));
 
-        db.Predictions.AddRange(
-            new Prediction
+        var fixtures = new[]
+        {
+            ("Premier League", "Arsenal", "Chelsea", "BothTeamsScore", "Yes", 0.72m, 0),
+            ("Bundesliga", "Bayern Munich", "RB Leipzig", "Over25Goals", "Over 2.5", 0.79m, 1),
+            ("La Liga", "Real Madrid", "Sevilla", "Over15Goals", "Over 1.5", 0.84m, 1),
+            ("Serie A", "Inter Milan", "Napoli", "DoubleChance", "1X", 0.81m, 1),
+            ("Ligue 1", "PSG", "Lyon", "StraightWin", "Home Win", 0.76m, 2),
+            ("Eredivisie", "Ajax", "PSV", "BothTeamsScore", "Yes", 0.74m, 2)
+        };
+
+        foreach (var (league, home, away, cat, outcome, conf, dayOffset) in fixtures)
+        {
+            db.Predictions.Add(new Prediction
             {
-                Date = today.ToString("dd-MM-yyyy"),
+                Date = today.AddDays(dayOffset).ToString("dd-MM-yyyy"),
                 Time = "15:00",
-                MatchLocalDate = today,
-                FixtureKey = "arsenal-chelsea",
-                League = "Premier League",
-                HomeTeam = "Arsenal",
-                AwayTeam = "Chelsea",
-                PredictionCategory = "BothTeamsScore",
-                PredictedOutcome = "Yes",
-                ConfidenceScore = 0.72m,
-                WasPublished = true,
-                IsCurrentRevision = true
-            },
-            new Prediction
-            {
-                Date = today.AddDays(1).ToString("dd-MM-yyyy"),
-                Time = "17:30",
-                MatchLocalDate = today.AddDays(1),
-                FixtureKey = "bayern-leipzig",
-                League = "Bundesliga",
-                HomeTeam = "Bayern Munich",
-                AwayTeam = "RB Leipzig",
-                PredictionCategory = "Over25Goals",
-                PredictedOutcome = "Over 2.5",
-                ConfidenceScore = 0.79m,
+                MatchLocalDate = today.AddDays(dayOffset),
+                FixtureKey = $"{home}-{away}".ToLowerInvariant(),
+                League = league,
+                HomeTeam = home,
+                AwayTeam = away,
+                PredictionCategory = cat,
+                PredictedOutcome = outcome,
+                ConfidenceScore = conf,
                 WasPublished = true,
                 IsCurrentRevision = true
             });
+        }
 
         await db.SaveChangesAsync();
 
@@ -199,6 +269,7 @@ public class EditorialContentServiceTests
         Assert.NotNull(briefing);
         Assert.True(briefing.IsPublished);
         Assert.Equal("WeekendBriefing", briefing.ArticleKind);
+        Assert.True(briefing.WordCount >= EditorialContentService.MinRequiredWords, $"Expected >= 550 words, got {briefing.WordCount}");
         Assert.Contains("Arsenal vs Chelsea", briefing.ContentHtml);
         Assert.Contains("Bayern Munich vs RB Leipzig", briefing.ContentHtml);
 
@@ -208,9 +279,11 @@ public class EditorialContentServiceTests
     }
 
     [Fact]
-    public void ContactModel_OnPost_HoneypotDropsBotSilentlyAndValidInputSucceeds()
+    public async Task ContactModel_OnPostAsync_PersistsValidMessageAndDropsHoneypot()
     {
-        var model = new ContactModel(NullLogger<ContactModel>.Instance)
+        await using var db = CreateDbContext();
+
+        var model = new ContactModel(db, NullLogger<ContactModel>.Instance)
         {
             Input = new ContactInquiryInput
             {
@@ -222,23 +295,31 @@ public class EditorialContentServiceTests
             }
         };
 
-        model.OnPost();
+        await model.OnPostAsync(CancellationToken.None);
 
         Assert.True(model.SubmittedSuccessfully);
         Assert.Contains("Alex Mensah", model.StatusMessage);
 
-        var botModel = new ContactModel(NullLogger<ContactModel>.Instance)
+        var saved = await db.ContactMessages.SingleAsync();
+        Assert.Equal("Alex Mensah", saved.Name);
+        Assert.Equal("alex@example.com", saved.Email);
+        Assert.Equal("Score or Settlement Correction", saved.Topic);
+        Assert.Contains("Bundesliga", saved.Message);
+        Assert.False(saved.IsReviewed);
+
+        var botModel = new ContactModel(db, NullLogger<ContactModel>.Instance)
         {
             Input = new ContactInquiryInput
             {
                 Name = "Spam",
-                Email = "invalid",
-                Message = "short",
+                Email = "spam@example.com",
+                Message = "Buy spam links right now!",
                 Website = "https://spam.example"
             }
         };
 
-        botModel.OnPost();
+        await botModel.OnPostAsync(CancellationToken.None);
         Assert.True(botModel.SubmittedSuccessfully);
+        Assert.Equal(1, await db.ContactMessages.CountAsync());
     }
 }

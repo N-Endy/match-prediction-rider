@@ -56,6 +56,7 @@ public class ApplicationDbContext : DbContext, IDataProtectionKeyContext
     public DbSet<SportyBetCacheEntry> SportyBetCacheEntries => Set<SportyBetCacheEntry>();
     public DbSet<MarketPublishGateState> MarketPublishGateStates => Set<MarketPublishGateState>();
     public DbSet<EditorialArticle> EditorialArticles => Set<EditorialArticle>();
+    public DbSet<ContactMessage> ContactMessages => Set<ContactMessage>();
     // Required by IDataProtectionKeyContext
     public DbSet<DataProtectionKey> DataProtectionKeys { get; set; }
 
@@ -481,6 +482,16 @@ public class ApplicationDbContext : DbContext, IDataProtectionKeyContext
             entity.Property(e => e.DataSnapshotJson).HasColumnType("TEXT");
             entity.HasIndex(e => e.Slug).IsUnique();
             entity.HasIndex(e => new { e.IsPublished, e.PublishedAtUtc });
+        });
+
+        modelBuilder.Entity<ContactMessage>(entity =>
+        {
+            entity.Property(e => e.Name).HasMaxLength(100);
+            entity.Property(e => e.Email).HasMaxLength(160);
+            entity.Property(e => e.Topic).HasMaxLength(64);
+            entity.Property(e => e.Message).HasMaxLength(2000);
+            entity.HasIndex(e => e.CreatedAtUtc);
+            entity.HasIndex(e => new { e.IsReviewed, e.CreatedAtUtc });
         });
     }
 }

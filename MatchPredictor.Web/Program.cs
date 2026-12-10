@@ -481,6 +481,12 @@ app.UseStaticFiles(new StaticFileOptions
             return;
         }
 
+        if (string.Equals(ctx.File.Name, "robots.txt", StringComparison.OrdinalIgnoreCase))
+        {
+            ctx.Context.Response.Headers.CacheControl = "public, max-age=300";
+            return;
+        }
+
         // Cache versioned (?v=...) static assets aggressively at browser & Railway Edge CDN;
         // unversioned assets use 1-day cache with 7-day stale-while-revalidate.
         ctx.Context.Response.Headers.CacheControl = ctx.Context.Request.Query.ContainsKey("v")
@@ -533,24 +539,23 @@ app.MapGet("/sitemap.xml", async (
     HttpContext context) =>
 {
     var origin = "https://matchpredictor.dev";
-    var todayIso = DateTime.UtcNow.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
     var urls = new List<(string Loc, string ChangeFreq, string Priority, string? LastMod)>
     {
-        ($"{origin}/", "daily", "1.0", todayIso),
-        ($"{origin}/betslips", "daily", "0.9", todayIso),
-        ($"{origin}/results", "daily", "0.9", todayIso),
-        ($"{origin}/guides", "weekly", "0.9", todayIso),
-        ($"{origin}/predictions/btts", "daily", "0.8", todayIso),
-        ($"{origin}/predictions/straightwin", "daily", "0.8", todayIso),
-        ($"{origin}/predictions/over15", "daily", "0.8", todayIso),
-        ($"{origin}/predictions/over2", "daily", "0.8", todayIso),
-        ($"{origin}/predictions/under2", "daily", "0.8", todayIso),
-        ($"{origin}/predictions/doublechance", "daily", "0.8", todayIso),
-        ($"{origin}/predictions/draw", "daily", "0.8", todayIso),
+        ($"{origin}/", "daily", "1.0", null),
+        ($"{origin}/betslips", "daily", "0.9", null),
+        ($"{origin}/results", "daily", "0.9", null),
+        ($"{origin}/guides", "weekly", "0.9", "2026-12-07"),
+        ($"{origin}/predictions/btts", "daily", "0.8", null),
+        ($"{origin}/predictions/straightwin", "daily", "0.8", null),
+        ($"{origin}/predictions/over15", "daily", "0.8", null),
+        ($"{origin}/predictions/over2", "daily", "0.8", null),
+        ($"{origin}/predictions/under2", "daily", "0.8", null),
+        ($"{origin}/predictions/doublechance", "daily", "0.8", null),
+        ($"{origin}/predictions/draw", "daily", "0.8", null),
         ($"{origin}/about", "monthly", "0.7", "2026-12-07"),
         ($"{origin}/methodology", "monthly", "0.7", "2026-12-07"),
         ($"{origin}/faq", "monthly", "0.6", "2026-12-07"),
-        ($"{origin}/contact", "monthly", "0.5", "2026-12-07"),
+        ($"{origin}/contact", "monthly", "0.5", "2026-12-10"),
         ($"{origin}/terms", "yearly", "0.4", "2026-09-19"),
         ($"{origin}/Privacy", "yearly", "0.4", "2026-09-03")
     };
@@ -565,6 +570,14 @@ app.MapGet("/sitemap.xml", async (
             .OrderByDescending(a => a.PublishedAtUtc)
             .Select(a => new { a.Slug, a.UpdatedAtUtc, a.PublishedAtUtc })
             .ToListAsync();
+
+        if (publishedEditorial.Count > 0)
+        {
+            var latestEditorialDate = publishedEditorial
+                .Max(a => a.UpdatedAtUtc > a.PublishedAtUtc ? a.UpdatedAtUtc : a.PublishedAtUtc)
+                .ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+            urls[3] = ($"{origin}/guides", "weekly", "0.9", latestEditorialDate);
+        }
 
         foreach (var article in publishedEditorial)
         {

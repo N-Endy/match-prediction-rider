@@ -38,6 +38,14 @@
         </header>
 
         <div class="mp-article-content">
+            @if (Model.Article.IsDataJournal)
+            {
+                <div class="mp-article-callout">
+                    <p>
+                        <strong>Data Journalism Disclosure:</strong> All statistical tables and figures in this weekly report are computed directly from MatchPredictor's PostgreSQL database. Narrative commentary is AI-assisted and validated automatically against our quantitative editorial standards.
+                    </p>
+                </div>
+            }
             @Html.Raw(Model.Article.ContentHtml)
         </div>
 

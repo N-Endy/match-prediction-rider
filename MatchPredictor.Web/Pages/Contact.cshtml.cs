@@ -1,4 +1,6 @@
 using System.ComponentModel.DataAnnotations;
+using MatchPredictor.Domain.Models;
+using MatchPredictor.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 
@@ -6,10 +8,12 @@ namespace MatchPredictor.Web.Pages;
 
 public class ContactModel : PageModel
 {
+    private readonly ApplicationDbContext _dbContext;
     private readonly ILogger<ContactModel> _logger;
 
-    public ContactModel(ILogger<ContactModel> logger)
+    public ContactModel(ApplicationDbContext dbContext, ILogger<ContactModel> logger)
     {
+        _dbContext = dbContext;
         _logger = logger;
     }
 
@@ -23,7 +27,7 @@ public class ContactModel : PageModel
     {
     }
 
-    public IActionResult OnPost()
+    public async Task<IActionResult> OnPostAsync(CancellationToken ct)
     {
         // Silent honeypot check to drop automated form spam without tipping off bots.
         if (!string.IsNullOrWhiteSpace(Input.Website))
@@ -39,15 +43,31 @@ public class ContactModel : PageModel
         }
 
         var safeTopic = string.IsNullOrWhiteSpace(Input.Topic) ? "General Feedback" : Input.Topic.Trim();
+        var trimmedName = Input.Name.Trim();
+        var trimmedEmail = Input.Email.Trim();
+        var trimmedMessage = Input.Message.Trim();
+
+        var record = new ContactMessage
+        {
+            Name = trimmedName,
+            Email = trimmedEmail,
+            Topic = safeTopic,
+            Message = trimmedMessage,
+            IsReviewed = false,
+            CreatedAtUtc = DateTime.UtcNow
+        };
+
+        _dbContext.ContactMessages.Add(record);
+        await _dbContext.SaveChangesAsync(ct);
+
         _logger.LogInformation(
-            "Contact inquiry submitted. Topic={Topic}, SenderName={SenderName}, SenderEmail={SenderEmail}, MessageLength={MessageLength}",
+            "Contact inquiry stored. ContactMessageId={ContactMessageId}, Topic={Topic}, MessageLength={MessageLength}",
+            record.Id,
             safeTopic,
-            Input.Name.Trim(),
-            Input.Email.Trim(),
-            Input.Message.Trim().Length);
+            trimmedMessage.Length);
 
         SubmittedSuccessfully = true;
-        StatusMessage = $"Thank you, {Input.Name.Trim()}. Your {safeTopic.ToLowerInvariant()} inquiry has been recorded. We typically respond within 2 business days.";
+        StatusMessage = $"Thank you, {trimmedName}. Your {safeTopic.ToLowerInvariant()} inquiry has been recorded. We typically respond within 2 business days.";
         Input = new ContactInquiryInput();
         ModelState.Clear();
         return Page();
