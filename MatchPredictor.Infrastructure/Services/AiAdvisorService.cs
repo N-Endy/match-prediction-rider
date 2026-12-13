@@ -590,7 +590,9 @@ public class AiAdvisorService : IAiAdvisorService
             ct,
             jsonMode: true,
             temperature: 0.1,
-            maxTokens: 2500);
+            maxTokens: 2500,
+            timeoutSeconds: 20,
+            reasoningEffort: "none");
     }
 
     public async Task<IReadOnlyList<BetslipDrawPickSelection>> SelectBestDrawPicksAsync(
@@ -2261,7 +2263,14 @@ public class AiAdvisorService : IAiAdvisorService
     {
         using var scope = _serviceScopeFactory.CreateScope();
         var valueBetsService = scope.ServiceProvider.GetRequiredService<IValueBetsService>();
-        var report = await valueBetsService.GetValueBetReportAsync(5, ct);
+        var report = await valueBetsService.GetValueBetReportAsync(
+            5,
+            new ValueBetReportOptions
+            {
+                IncludePerformanceSummary = false,
+                IncludeAiJustifications = false
+            },
+            ct);
 
         if (report.Bets.Count == 0)
         {
@@ -4026,7 +4035,9 @@ public class AiAdvisorService : IAiAdvisorService
                prompt.Contains("best value bets", StringComparison.Ordinal) ||
                prompt.Contains("most mispriced", StringComparison.Ordinal) ||
                prompt.Contains("mispriced picks", StringComparison.Ordinal) ||
-               prompt.Contains("value-positive", StringComparison.Ordinal);
+               prompt.Contains("value-positive", StringComparison.Ordinal) ||
+               prompt.Contains("statistical edge", StringComparison.Ordinal) ||
+               prompt.Contains("highest edge", StringComparison.Ordinal);
     }
 
     private static bool ShouldShowBookAll(string userPrompt, int actionCount, bool modelRequestedBookAll)
@@ -4467,7 +4478,8 @@ public class AiAdvisorService : IAiAdvisorService
         double temperature = 0.5,
         int maxTokens = 4096,
         bool useWebSearch = false,
-        int? timeoutSeconds = null)
+        int? timeoutSeconds = null,
+        string? reasoningEffort = null)
     {
         var messages = new List<ChatCompletionsMessage>
         {
@@ -4496,7 +4508,8 @@ public class AiAdvisorService : IAiAdvisorService
                 Temperature = temperature,
                 MaxTokens = maxTokens,
                 UseWebSearch = useWebSearch,
-                TimeoutSeconds = timeoutSeconds
+                TimeoutSeconds = timeoutSeconds,
+                ReasoningEffort = reasoningEffort
             },
             ct);
 

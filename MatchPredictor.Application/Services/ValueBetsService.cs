@@ -48,8 +48,17 @@ public class ValueBetsService : IValueBetsService
         return report.Bets;
     }
 
-    public async Task<ValueBetReportDto> GetValueBetReportAsync(int limit = 60, CancellationToken ct = default)
+    public Task<ValueBetReportDto> GetValueBetReportAsync(int limit = 60, CancellationToken ct = default)
     {
+        return GetValueBetReportAsync(limit, options: null, ct);
+    }
+
+    public async Task<ValueBetReportDto> GetValueBetReportAsync(
+        int limit,
+        ValueBetReportOptions? options,
+        CancellationToken ct = default)
+    {
+        var effectiveOptions = options ?? new ValueBetReportOptions();
         var now = DateTimeProvider.GetLocalTime();
         var todayLocalDate = DateOnly.FromDateTime(now);
         var nowUtc = DateTime.UtcNow;
@@ -59,7 +68,10 @@ public class ValueBetsService : IValueBetsService
         {
             GeneratedAtLocal = now
         };
-        report.PerformanceSummary = await BuildPerformanceSummaryAsync(ct);
+        if (effectiveOptions.IncludePerformanceSummary)
+        {
+            report.PerformanceSummary = await BuildPerformanceSummaryAsync(ct);
+        }
 
         var upcomingMatches = await _dbContext.MatchDatas
             .AsNoTracking()
@@ -125,11 +137,76 @@ public class ValueBetsService : IValueBetsService
 
         var bookmakerSignals = BookmakerSignalSetBuilder.Build(upcomingMatches, sourceMarketFixtures);
 
+        Dictionary<string, List<PredictionCandidate>>? batchedByLeagueAndTeams = null;
+        Dictionary<string, List<PredictionCandidate>>? batchedByTeams = null;
+        HashSet<string>? uniqueTeamPairKeys = null;
+        if (upcomingMatches.Count > 1)
+        {
+            try
+            {
+                var batchedCandidates = _dataAnalyzerService.BuildForecastCandidates(upcomingMatches, bookmakerSignals);
+                batchedByLeagueAndTeams = new Dictionary<string, List<PredictionCandidate>>(StringComparer.OrdinalIgnoreCase);
+                batchedByTeams = new Dictionary<string, List<PredictionCandidate>>(StringComparer.OrdinalIgnoreCase);
+                foreach (var candidate in batchedCandidates)
+                {
+                    var fullKey = BuildMatchCandidateLookupKey(candidate.League, candidate.HomeTeam, candidate.AwayTeam);
+                    if (!batchedByLeagueAndTeams.TryGetValue(fullKey, out var fullList))
+                    {
+                        fullList = [];
+                        batchedByLeagueAndTeams[fullKey] = fullList;
+                    }
+                    fullList.Add(candidate);
+
+                    var teamsKey = BuildTeamPairLookupKey(candidate.HomeTeam, candidate.AwayTeam);
+                    if (!batchedByTeams.TryGetValue(teamsKey, out var teamsList))
+                    {
+                        teamsList = [];
+                        batchedByTeams[teamsKey] = teamsList;
+                    }
+                    teamsList.Add(candidate);
+                }
+
+                uniqueTeamPairKeys = upcomingMatches
+                    .GroupBy(m => BuildTeamPairLookupKey(m.HomeTeam, m.AwayTeam), StringComparer.OrdinalIgnoreCase)
+                    .Where(g => g.Count() == 1)
+                    .Select(g => g.Key)
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(
+                    ex,
+                    "Batched Value Bets forecast generation failed for {MatchCount} fixture(s). Falling back to per-fixture isolation.",
+                    upcomingMatches.Count);
+            }
+        }
+
         foreach (var match in upcomingMatches)
         {
             try
             {
-                var forecastCandidates = _dataAnalyzerService.BuildForecastCandidates([match], bookmakerSignals);
+                IReadOnlyList<PredictionCandidate> forecastCandidates;
+                if (batchedByLeagueAndTeams is not null && batchedByTeams is not null && uniqueTeamPairKeys is not null)
+                {
+                    var fullKey = BuildMatchCandidateLookupKey(match.League, match.HomeTeam, match.AwayTeam);
+                    var teamsKey = BuildTeamPairLookupKey(match.HomeTeam, match.AwayTeam);
+                    if (batchedByLeagueAndTeams.TryGetValue(fullKey, out var exactList))
+                    {
+                        forecastCandidates = exactList;
+                    }
+                    else if (uniqueTeamPairKeys.Contains(teamsKey) && batchedByTeams.TryGetValue(teamsKey, out var fallbackList))
+                    {
+                        forecastCandidates = fallbackList;
+                    }
+                    else
+                    {
+                        forecastCandidates = [];
+                    }
+                }
+                else
+                {
+                    forecastCandidates = _dataAnalyzerService.BuildForecastCandidates([match], bookmakerSignals);
+                }
                 report.ConsideredCandidateCount += forecastCandidates.Count;
                 var pricedCandidates = new List<ValueBetCandidate>();
                 var matchFixtureKey = FixtureIdentityFactory.FromMatchData(match).FixtureKey;
@@ -258,7 +335,9 @@ public class ValueBetsService : IValueBetsService
 
         await PopulateSettledOutcomeSignalsAsync(topCandidates, ct);
 
-        var candidatesForAi = topCandidates.Take(MaxAiExplanationCount).ToList();
+        var candidatesForAi = effectiveOptions.IncludeAiJustifications
+            ? topCandidates.Take(MaxAiExplanationCount).ToList()
+            : [];
         if (candidatesForAi.Count > 0)
         {
             var payloadToAnalyze = JsonSerializer.Serialize(new
@@ -508,6 +587,23 @@ public class ValueBetsService : IValueBetsService
     private static string NormalizeKeyPart(string? value)
     {
         return value?.Trim().ToLowerInvariant() ?? string.Empty;
+    }
+
+    private static string BuildMatchCandidateLookupKey(string? league, string? homeTeam, string? awayTeam)
+    {
+        return string.Join(
+            "|",
+            NormalizeKeyPart(league),
+            NormalizeKeyPart(homeTeam),
+            NormalizeKeyPart(awayTeam));
+    }
+
+    private static string BuildTeamPairLookupKey(string? homeTeam, string? awayTeam)
+    {
+        return string.Join(
+            "|",
+            NormalizeKeyPart(homeTeam),
+            NormalizeKeyPart(awayTeam));
     }
 
     private static Dictionary<string, int> CreateExclusionCountMap()

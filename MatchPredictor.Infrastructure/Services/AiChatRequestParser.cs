@@ -701,7 +701,9 @@ public partial class AiChatRequestParser
                promptLower.Contains("strong value picks", StringComparison.Ordinal) ||
                promptLower.Contains("most mispriced", StringComparison.Ordinal) ||
                promptLower.Contains("mispriced picks", StringComparison.Ordinal) ||
-               promptLower.Contains("value-positive", StringComparison.Ordinal);
+               promptLower.Contains("value-positive", StringComparison.Ordinal) ||
+               promptLower.Contains("statistical edge", StringComparison.Ordinal) ||
+               promptLower.Contains("highest edge", StringComparison.Ordinal);
     }
 
     private static bool IsLiveInPlayPrompt(string promptLower)

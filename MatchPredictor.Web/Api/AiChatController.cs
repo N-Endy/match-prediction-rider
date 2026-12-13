@@ -111,9 +111,36 @@ public class AiChatController : ControllerBase
 
         try
         {
-            await foreach (var chunk in _aiService.StreamAdviceAsync(request.Message, sessionId, ct))
+            await using var enumerator = _aiService.StreamAdviceAsync(request.Message, sessionId, ct).GetAsyncEnumerator(ct);
+            var keepAliveInterval = TimeSpan.FromSeconds(10);
+            while (true)
             {
-                var json = System.Text.Json.JsonSerializer.Serialize(chunk);
+                var moveNextTask = enumerator.MoveNextAsync().AsTask();
+                while (!moveNextTask.IsCompleted)
+                {
+                    using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    var delayTask = Task.Delay(keepAliveInterval, delayCts.Token);
+                    var completed = await Task.WhenAny(moveNextTask, delayTask);
+                    if (completed == moveNextTask)
+                    {
+                        await delayCts.CancelAsync();
+                        break;
+                    }
+
+                    await delayTask;
+                    if (!moveNextTask.IsCompleted)
+                    {
+                        await Response.WriteAsync(": keepalive\n\n", ct);
+                        await Response.Body.FlushAsync(ct);
+                    }
+                }
+
+                if (!await moveNextTask)
+                {
+                    break;
+                }
+
+                var json = System.Text.Json.JsonSerializer.Serialize(enumerator.Current);
                 await Response.WriteAsync($"data: {json}\n\n", ct);
                 await Response.Body.FlushAsync(ct);
             }

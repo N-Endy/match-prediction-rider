@@ -845,6 +845,94 @@ public class ValueBetsServiceTests
         Assert.DoesNotContain(report.Bets, p => p.PredictionCategory == "Over1.5Goals");
     }
 
+    [Fact]
+    public async Task GetValueBetReportAsync_BatchesForecastGenerationIntoSingleCall_ForMultipleFixtures()
+    {
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString("N"))
+            .Options;
+
+        await using var context = new ApplicationDbContext(options);
+        var kickoff = GetUpcomingKickoffForToday(2);
+        var date = DateTimeProvider.GetLocalDate().ToString("dd-MM-yyyy");
+        var time = kickoff.ToString("HH:mm");
+
+        context.MatchDatas.AddRange(
+            new MatchData
+            {
+                Date = date,
+                Time = time,
+                MatchLocalDate = DateTimeProvider.GetLocalDate(),
+                MatchLocalTime = TimeOnly.FromDateTime(kickoff),
+                MatchDateTime = DateTimeProvider.ConvertLocalToUtc(kickoff),
+                FixtureKey = "test-league|alpha|beta",
+                League = "Test League",
+                HomeTeam = "Alpha",
+                AwayTeam = "Beta",
+                HomeWin = 0.60,
+                Draw = 0.25,
+                AwayWin = 0.15
+            },
+            new MatchData
+            {
+                Date = date,
+                Time = time,
+                MatchLocalDate = DateTimeProvider.GetLocalDate(),
+                MatchLocalTime = TimeOnly.FromDateTime(kickoff),
+                MatchDateTime = DateTimeProvider.ConvertLocalToUtc(kickoff),
+                FixtureKey = "test-league|gamma|delta",
+                League = "Test League",
+                HomeTeam = "Gamma",
+                AwayTeam = "Delta",
+                HomeWin = 0.58,
+                Draw = 0.24,
+                AwayWin = 0.18
+            });
+
+        await context.SaveChangesAsync();
+
+        var analyzer = new FakeDataAnalyzerService();
+        analyzer.Seed("Alpha", "Beta", [CreateCandidate(PredictionMarket.HomeWin, "StraightWin", "Home Win", 0.60, 0.70, homeTeam: "Alpha", awayTeam: "Beta")]);
+        analyzer.Seed("Gamma", "Delta", [CreateCandidate(PredictionMarket.HomeWin, "StraightWin", "Home Win", 0.58, 0.69, homeTeam: "Gamma", awayTeam: "Delta")]);
+
+        var aiCalled = false;
+        var service = new ValueBetsService(
+            context,
+            analyzer,
+            new FakeThresholdTuningService
+            {
+                Decisions =
+                {
+                    [PredictionMarket.HomeWin] = new ThresholdDecision { Threshold = 0.65, ThresholdSource = "Configured" }
+                }
+            },
+            new FakeAiAdvisorService(_ =>
+            {
+                aiCalled = true;
+                return "{\"picks\":[]}";
+            }),
+            new FakeSourceMarketPricingService(),
+            Options.Create(new PredictionSettings
+            {
+                HomeWinStrong = 0.65,
+                ValueBetMinimumEdge = 0.03
+            }),
+            NullLogger<ValueBetsService>.Instance);
+
+        var report = await service.GetValueBetReportAsync(
+            limit: 5,
+            options: new ValueBetReportOptions
+            {
+                IncludePerformanceSummary = false,
+                IncludeAiJustifications = false
+            });
+
+        Assert.Equal(1, analyzer.CallCount);
+        Assert.False(aiCalled);
+        Assert.Equal(2, report.Bets.Count);
+        Assert.All(report.Bets, bet => Assert.False(string.IsNullOrWhiteSpace(bet.AiJustification)));
+    }
+
     private static PredictionCandidate CreateCandidate(
         PredictionMarket market,
         string category,
@@ -890,6 +978,8 @@ public class ValueBetsServiceTests
         private readonly Dictionary<string, IReadOnlyList<PredictionCandidate>> _candidates = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, Exception> _exceptions = new(StringComparer.OrdinalIgnoreCase);
 
+        public int CallCount { get; private set; }
+
         public void Seed(string homeTeam, string awayTeam, IReadOnlyList<PredictionCandidate> candidates)
         {
             _candidates[BuildKey(homeTeam, awayTeam)] = candidates;
@@ -902,13 +992,20 @@ public class ValueBetsServiceTests
 
         public IReadOnlyList<PredictionCandidate> BuildForecastCandidates(IEnumerable<MatchData> matches)
         {
-            var match = Assert.Single(matches);
-            if (_exceptions.TryGetValue(BuildKey(match.HomeTeam ?? string.Empty, match.AwayTeam ?? string.Empty), out var exception))
+            CallCount++;
+            var results = new List<PredictionCandidate>();
+            foreach (var match in matches)
             {
-                throw exception;
+                var key = BuildKey(match.HomeTeam ?? string.Empty, match.AwayTeam ?? string.Empty);
+                if (_exceptions.TryGetValue(key, out var exception))
+                {
+                    throw exception;
+                }
+
+                results.AddRange(_candidates[key]);
             }
 
-            return _candidates[BuildKey(match.HomeTeam ?? string.Empty, match.AwayTeam ?? string.Empty)];
+            return results;
         }
 
         public IReadOnlyList<PredictionCandidate> SelectPublishedPredictions(IEnumerable<PredictionCandidate> forecastCandidates) =>

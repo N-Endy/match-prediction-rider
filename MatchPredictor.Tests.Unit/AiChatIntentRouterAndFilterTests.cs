@@ -228,6 +228,18 @@ public class AiChatIntentRouterAndFilterTests
     }
 
     [Fact]
+    public void ParseDeterministic_StatisticalEdgePrompt_RoutesToValueBetRequest()
+    {
+        var parsed = AiChatRequestParser.ParseDeterministic(
+            "Which matches offer the highest statistical edge today?",
+            sessionState: null,
+            hasWorkingSlip: false,
+            hasContextCandidates: false);
+
+        Assert.Equal(AiChatIntent.ValueBetRequest, parsed.Request.Intent);
+    }
+
+    [Fact]
     public void BuildSelection_ScarcityFirstUniqueAllocation_PreventsStarvingOver25AndDelivers40UniqueFixtures()
     {
         var nowUtc = new DateTime(2026, 12, 6, 10, 0, 0, DateTimeKind.Utc);

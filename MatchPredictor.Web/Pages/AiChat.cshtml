@@ -1005,9 +1005,18 @@
 
         showTypingIndicator();
 
+        let activeStreamDiv = null;
+        let idleTimeoutId = null;
+        let overallTimeoutId = null;
+
         try {
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 90000);
+            const resetIdleTimeout = () => {
+                if (idleTimeoutId) clearTimeout(idleTimeoutId);
+                idleTimeoutId = setTimeout(() => controller.abort(), 45000);
+            };
+            overallTimeoutId = setTimeout(() => controller.abort(), 150000);
+            resetIdleTimeout();
 
             const response = await fetch('/api/ai/chat/stream', {
                 method: 'POST',
@@ -1016,14 +1025,16 @@
                 signal: controller.signal
             });
 
-            clearTimeout(timeoutId);
+            resetIdleTimeout();
             removeTypingIndicator();
 
             if (!response.ok || !response.body) {
+                if (idleTimeoutId) clearTimeout(idleTimeoutId);
                 const fallbackRes = await fetch('/api/ai/chat', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ message })
+                    body: JSON.stringify({ message }),
+                    signal: controller.signal
                 });
                 if (fallbackRes.ok) {
                     const data = await fallbackRes.json();
@@ -1060,15 +1071,18 @@
             messageDiv.appendChild(avatar);
             messageDiv.appendChild(bubble);
             chatMessages.appendChild(messageDiv);
+            activeStreamDiv = messageDiv;
 
             let accumulatedText = '';
             const accumulatedCards = [];
             const accumulatedActions = [];
+            let receivedDone = false;
 
             while (true) {
                 const { done, value } = await reader.read();
                 if (done) break;
 
+                resetIdleTimeout();
                 buffer += decoder.decode(value, { stream: true });
                 const lines = buffer.split('\n');
                 buffer = lines.pop();
@@ -1093,6 +1107,8 @@
                             accumulatedCards.push(chunk.Card || chunk.card);
                         } else if (eventType === 'action' && (chunk.Action || chunk.action)) {
                             accumulatedActions.push(normalizeAction(chunk.Action || chunk.action));
+                        } else if (eventType === 'done') {
+                            receivedDone = true;
                         } else if (eventType === 'metadata') {
                             const slipSummary = chunk.WorkingSlipSummary || chunk.workingSlipSummary;
                             if (slipSummary) {
@@ -1157,16 +1173,27 @@
             }
 
             thinkingDiv.remove();
+            if (!accumulatedText.trim() && accumulatedCards.length === 0 && accumulatedActions.length === 0 && !receivedDone) {
+                accumulatedText = '⚠️ The response stream ended before completing. Please try again.';
+                textDiv.innerHTML = formatMessageHtml(accumulatedText);
+            }
             attachMessageToolbar(bubble, accumulatedText);
+            activeStreamDiv = null;
 
         } catch (err) {
             removeTypingIndicator();
+            if (activeStreamDiv) {
+                activeStreamDiv.remove();
+                activeStreamDiv = null;
+            }
             if (err.name === 'AbortError') {
                 appendAiResponse({ message: '⏳ Request timed out. The AI service may be busy — please try again in a moment.', actions: [], showBookAll: false, warnings: [] });
             } else {
                 appendAiResponse({ message: '❌ Network error. Please check your connection and try again.', actions: [], showBookAll: false, warnings: [] });
             }
         } finally {
+            if (idleTimeoutId) clearTimeout(idleTimeoutId);
+            if (overallTimeoutId) clearTimeout(overallTimeoutId);
             chatSendBtn.disabled = false;
             chatInput.focus();
         }

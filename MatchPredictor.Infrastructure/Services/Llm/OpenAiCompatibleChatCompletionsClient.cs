@@ -247,7 +247,7 @@ public sealed class OpenAiCompatibleChatCompletionsClient : IChatCompletionsClie
             }
 
             using var httpClient = _httpClientFactory.CreateClient(HttpClientName);
-            if (request.TimeoutSeconds.HasValue || httpClient.Timeout == Timeout.InfiniteTimeSpan || httpClient.Timeout.TotalSeconds < timeoutSeconds)
+            if (timeoutSeconds > 0)
             {
                 httpClient.Timeout = TimeSpan.FromSeconds(timeoutSeconds);
             }
@@ -428,7 +428,7 @@ public sealed class OpenAiCompatibleChatCompletionsClient : IChatCompletionsClie
         }
 
         var reasoningEffort = request.ReasoningEffort;
-        if (string.IsNullOrWhiteSpace(reasoningEffort) && isGemini && request.JsonMode)
+        if (string.IsNullOrWhiteSpace(reasoningEffort) && (isGemini || isOpenAi) && request.JsonMode)
         {
             // Prefer low-latency JSON for structured MatchPredictor calls.
             reasoningEffort = "none";

@@ -23,7 +23,12 @@ public sealed class StatisticalSignalProvider : IStatisticalSignalProvider
     private const double LeagueSharePriorStrength = 30.0;
     private const double FirstHalfDixonColesRhoFallback = -0.08;
     private static readonly object CacheLock = new();
+    private static readonly object RebuildLock = new();
+    private static readonly TimeSpan HalfLifeTuningTtl = TimeSpan.FromHours(24);
     private static CachedStatisticalCore? _cachedCore;
+    private static double? _tunedHalfLifeDays;
+    private static DateTime _halfLifeTunedAtUtc;
+    private static int _halfLifeTuningInProgress;
     private readonly ApplicationDbContext _db;
     private readonly DixonColesOptions _dixonColesOptions;
     private readonly EloOptions _eloOptions;
@@ -34,6 +39,8 @@ public sealed class StatisticalSignalProvider : IStatisticalSignalProvider
         lock (CacheLock)
         {
             _cachedCore = null;
+            _tunedHalfLifeDays = null;
+            _halfLifeTunedAtUtc = default;
         }
     }
 
@@ -127,61 +134,95 @@ public sealed class StatisticalSignalProvider : IStatisticalSignalProvider
 
         if (dixonColes == null || elo == null || aliasLookup == null || leagueFirstHalfShares == null)
         {
-            var scores = _db.MatchScores
-                .AsNoTracking()
-                .Where(score => !score.IsLive &&
-                                score.MatchTime >= historyStartUtc &&
-                                score.MatchTime < cutoffUtc)
-                .ToList();
-
-            aliasLookup = LoadTeamAliasLookup();
-            var results = new List<MatchResult>(scores.Count);
-            foreach (var score in scores)
+            lock (RebuildLock)
             {
-                if (TryParseScore(score.Score, out var homeGoals, out var awayGoals))
+                lock (CacheLock)
                 {
-                    results.Add(new MatchResult(
-                        ResolveCanonicalTeamKey(score.HomeTeam, score.League, aliasLookup),
-                        ResolveCanonicalTeamKey(score.AwayTeam, score.League, aliasLookup),
-                        homeGoals,
-                        awayGoals,
-                        score.MatchTime,
-                        score.League));
+                    if (_cachedCore != null &&
+                        _cachedCore.LatestScoreId == latestScoreInfo.Id &&
+                        _cachedCore.LatestScoreTime == latestScoreInfo.MatchTime &&
+                        Math.Abs((cutoffUtc - _cachedCore.CutoffUtc).TotalMinutes) < 60 &&
+                        (nowUtc - _cachedCore.CachedAtUtc) < TimeSpan.FromHours(1))
+                    {
+                        dixonColes = _cachedCore.DixonColes;
+                        dixonColesHalfTime = _cachedCore.DixonColesHalfTime;
+                        leagueFirstHalfShares = _cachedCore.LeagueFirstHalfShares;
+                        elo = _cachedCore.Elo;
+                        aliasLookup = _cachedCore.AliasLookup;
+                    }
                 }
-            }
 
-            if (results.Count == 0)
-            {
-                return EmptySignalSet.Instance;
-            }
-
-            var halfLifeTuning = DixonColesModel.TuneHalfLife(results, cutoffUtc, _dixonColesOptions);
-            var effectiveDixonColesOptions = halfLifeTuning.Promoted
-                ? _dixonColesOptions with { HalfLifeDays = halfLifeTuning.SelectedHalfLifeDays }
-                : _dixonColesOptions;
-            dixonColes = DixonColesModel.Fit(results, cutoffUtc, effectiveDixonColesOptions);
-            elo = new EloRatingModel(_eloOptions).Train(results);
-
-            (dixonColesHalfTime, leagueFirstHalfShares) = BuildHalfTimeStatisticalCore(
-                historyStartUtc,
-                cutoffUtc,
-                aliasLookup,
-                effectiveDixonColesOptions);
-
-            lock (CacheLock)
-            {
-                _cachedCore = new CachedStatisticalCore
+                if (dixonColes == null || elo == null || aliasLookup == null || leagueFirstHalfShares == null)
                 {
-                    CachedAtUtc = nowUtc,
-                    LatestScoreId = latestScoreInfo.Id,
-                    LatestScoreTime = latestScoreInfo.MatchTime,
-                    CutoffUtc = cutoffUtc,
-                    DixonColes = dixonColes,
-                    DixonColesHalfTime = dixonColesHalfTime,
-                    LeagueFirstHalfShares = leagueFirstHalfShares,
-                    Elo = elo,
-                    AliasLookup = aliasLookup
-                };
+                    var scores = _db.MatchScores
+                        .AsNoTracking()
+                        .Where(score => !score.IsLive &&
+                                        score.MatchTime >= historyStartUtc &&
+                                        score.MatchTime < cutoffUtc)
+                        .ToList();
+
+                    aliasLookup = LoadTeamAliasLookup();
+                    var results = new List<MatchResult>(scores.Count);
+                    foreach (var score in scores)
+                    {
+                        if (TryParseScore(score.Score, out var homeGoals, out var awayGoals))
+                        {
+                            results.Add(new MatchResult(
+                                ResolveCanonicalTeamKey(score.HomeTeam, score.League, aliasLookup),
+                                ResolveCanonicalTeamKey(score.AwayTeam, score.League, aliasLookup),
+                                homeGoals,
+                                awayGoals,
+                                score.MatchTime,
+                                score.League));
+                        }
+                    }
+
+                    if (results.Count == 0)
+                    {
+                        return EmptySignalSet.Instance;
+                    }
+
+                    double effectiveHalfLifeDays;
+                    bool shouldScheduleHalfLifeTuning;
+                    lock (CacheLock)
+                    {
+                        effectiveHalfLifeDays = _tunedHalfLifeDays ?? _dixonColesOptions.HalfLifeDays;
+                        shouldScheduleHalfLifeTuning =
+                            results.Count >= Math.Max(40, _dixonColesOptions.MinMatchesPerTeam * 8) &&
+                            (nowUtc - _halfLifeTunedAtUtc) >= HalfLifeTuningTtl;
+                    }
+
+                    var effectiveDixonColesOptions = _dixonColesOptions with { HalfLifeDays = effectiveHalfLifeDays };
+                    dixonColes = DixonColesModel.Fit(results, cutoffUtc, effectiveDixonColesOptions);
+                    elo = new EloRatingModel(_eloOptions).Train(results);
+
+                    (dixonColesHalfTime, leagueFirstHalfShares) = BuildHalfTimeStatisticalCore(
+                        historyStartUtc,
+                        cutoffUtc,
+                        aliasLookup,
+                        effectiveDixonColesOptions);
+
+                    lock (CacheLock)
+                    {
+                        _cachedCore = new CachedStatisticalCore
+                        {
+                            CachedAtUtc = nowUtc,
+                            LatestScoreId = latestScoreInfo.Id,
+                            LatestScoreTime = latestScoreInfo.MatchTime,
+                            CutoffUtc = cutoffUtc,
+                            DixonColes = dixonColes,
+                            DixonColesHalfTime = dixonColesHalfTime,
+                            LeagueFirstHalfShares = leagueFirstHalfShares,
+                            Elo = elo,
+                            AliasLookup = aliasLookup
+                        };
+                    }
+
+                    if (shouldScheduleHalfLifeTuning)
+                    {
+                        ScheduleBackgroundHalfLifeTuning(results, cutoffUtc, _dixonColesOptions);
+                    }
+                }
             }
         }
 
@@ -415,6 +456,40 @@ public sealed class StatisticalSignalProvider : IStatisticalSignalProvider
         return !string.IsNullOrWhiteSpace(normalized) && aliasLookup.TryGetValue(normalized, out var globalTeamId)
             ? globalTeamId
             : teamName.Trim();
+    }
+
+    private static void ScheduleBackgroundHalfLifeTuning(
+        List<MatchResult> results,
+        DateTime cutoffUtc,
+        DixonColesOptions options)
+    {
+        if (Interlocked.CompareExchange(ref _halfLifeTuningInProgress, 1, 0) != 0)
+        {
+            return;
+        }
+
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var tuning = DixonColesModel.TuneHalfLife(results, cutoffUtc, options);
+                lock (CacheLock)
+                {
+                    _tunedHalfLifeDays = tuning.Promoted
+                        ? tuning.SelectedHalfLifeDays
+                        : options.HalfLifeDays;
+                    _halfLifeTunedAtUtc = DateTime.UtcNow;
+                }
+            }
+            catch
+            {
+                // Keep incumbent half-life on background tuning failure.
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _halfLifeTuningInProgress, 0);
+            }
+        });
     }
 
     private static bool TryParseScore(string? score, out int home, out int away)

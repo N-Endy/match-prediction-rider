@@ -398,6 +398,49 @@ public class OpenAiCompatibleChatCompletionsClientTests
     }
 
     [Fact]
+    public async Task CompleteAsync_OpenAiJsonMode_DefaultsReasoningEffortToNone_AndAppliesConfiguredTimeout()
+    {
+        string? requestBody = null;
+        HttpClient? createdClient = null;
+
+        var handler = new CapturingHandler((request, _) =>
+        {
+            requestBody = request.Content?.ReadAsStringAsync().GetAwaiter().GetResult();
+            return Task.FromResult(CreateOpenAiResponse("{\"ok\":true}"));
+        });
+
+        var factory = new TrackingTimeoutHttpClientFactory(handler, initialTimeoutSeconds: 120, client => createdClient = client);
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["AiLlm:Provider"] = "openai",
+                ["AiLlm:ApiKey"] = "sk-test",
+                ["AiLlm:Model"] = "gpt-6-luna",
+                ["AiLlm:TimeoutSeconds"] = "25"
+            })
+            .Build();
+
+        var client = new OpenAiCompatibleChatCompletionsClient(
+            factory,
+            new AiLlmSettingsResolver(configuration),
+            NullLogger<OpenAiCompatibleChatCompletionsClient>.Instance);
+
+        var result = await client.CompleteAsync(new ChatCompletionsRequest
+        {
+            JsonMode = true,
+            MaxTokens = 100,
+            Messages = [new ChatCompletionsMessage { Role = "user", Content = "hi" }]
+        });
+
+        Assert.True(result.Success);
+        Assert.NotNull(createdClient);
+        Assert.Equal(TimeSpan.FromSeconds(25), createdClient!.Timeout);
+
+        using var doc = JsonDocument.Parse(requestBody!);
+        Assert.Equal("none", doc.RootElement.GetProperty("reasoning_effort").GetString());
+    }
+
+    [Fact]
     public async Task CompleteAsync_OpenAi_UseWebSearch_PostsResponsesWithWebSearchTool()
     {
         string? requestBody = null;
@@ -800,6 +843,22 @@ public class OpenAiCompatibleChatCompletionsClientTests
     private sealed class StubHttpClientFactory(HttpMessageHandler handler) : IHttpClientFactory
     {
         public HttpClient CreateClient(string name) => new(handler, disposeHandler: false);
+    }
+
+    private sealed class TrackingTimeoutHttpClientFactory(
+        HttpMessageHandler handler,
+        int initialTimeoutSeconds,
+        Action<HttpClient> onCreated) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name)
+        {
+            var client = new HttpClient(handler, disposeHandler: false)
+            {
+                Timeout = TimeSpan.FromSeconds(initialTimeoutSeconds)
+            };
+            onCreated(client);
+            return client;
+        }
     }
 
     private sealed class CapturingHandler(
