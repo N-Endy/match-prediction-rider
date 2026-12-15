@@ -284,7 +284,7 @@ public class MarketPredictionModelServiceIntegrationTests
             CancellationToken.None);
 
         Assert.Equal(10, rows.Count);
-        Assert.Equal(35, MarketPredictionModelService.BaseFeatureColumns.Length);
+        Assert.Equal(43, MarketPredictionModelService.BaseFeatureColumns.Length);
 
         var first = rows[0];
         Assert.Equal(0.84f, first.Over15CurveProb, 4);
@@ -293,13 +293,85 @@ public class MarketPredictionModelServiceIntegrationTests
         Assert.Equal(0.35f, first.AhHomeBlowoutProb, 4);
         Assert.Equal(2f, first.LeagueEfficiencyTierCode);
 
-        // Verify ML.NET transforms all 35 base columns cleanly into the Features vector
+        // Verify ML.NET transforms all 43 base columns (including 6 HT form features + 2 derived HT signals) cleanly
         var mlContext = new Microsoft.ML.MLContext(seed: 42);
         var dataView = mlContext.Data.LoadFromEnumerable(rows);
         var pipeline = mlContext.Transforms.Concatenate("Features", MarketPredictionModelService.BaseFeatureColumns);
         var transformed = pipeline.Fit(dataView).Transform(dataView);
         var featuresColumn = transformed.Schema["Features"];
         var vectorType = Assert.IsType<Microsoft.ML.Data.VectorDataViewType>(featuresColumn.Type);
-        Assert.Equal(35, vectorType.Size);
+        Assert.Equal(43, vectorType.Size);
+    }
+
+    [Fact]
+    public async Task LoadFeatureSnapshotLookupAsync_ProjectsAllSixHalfTimeFormFeaturesIntoTrainingRows()
+    {
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString("N"))
+            .Options;
+
+        await using var context = new ApplicationDbContext(options);
+        var now = DateTime.UtcNow;
+
+        context.FixtureFeatureSnapshots.Add(new FixtureFeatureSnapshot
+        {
+            FixtureKey = "2026-12-15|premier-league|liverpool|brighton",
+            CapturedAtUtc = now.AddHours(-2),
+            HomeHtGoalsForPerMatch = 0.90,
+            AwayHtGoalsForPerMatch = 0.50,
+            HomeHtGoalsAgainstPerMatch = 0.30,
+            AwayHtGoalsAgainstPerMatch = 0.70,
+            HomeOver05HtRate = 0.80,
+            AwayOver05HtRate = 0.60
+        });
+
+        context.ForecastObservations.Add(new ForecastObservation
+        {
+            FixtureKey = "2026-12-15|premier-league|liverpool|brighton",
+            League = "England - Premier League",
+            HomeTeam = "Liverpool",
+            AwayTeam = "Brighton",
+            Market = PredictionMarket.Over05HalfTime,
+            PredictedOutcome = "Over 0.5 HT",
+            RawProbability = 0.76,
+            CorrectedProbability = 0.76,
+            CalibratedProbability = 0.76,
+            IsSettled = true,
+            OutcomeOccurred = true,
+            IsCurrentRevision = true,
+            CreatedAt = now.AddHours(-1),
+            MatchDateTime = now.AddHours(1),
+            SettledAt = now.AddHours(3),
+            FeatureContributionsJson = JsonSerializer.Serialize(new
+            {
+                market = "Over05HalfTime",
+                calculatorSignal = new { over05Ht = 0.75 },
+                bookmakerSignal = new { over05Ht = 0.77 },
+                statisticalSignal = new { over05Ht = 0.74 }
+            })
+        });
+
+        await context.SaveChangesAsync();
+
+        var service = new MarketPredictionModelService(context, NullLogger<MarketPredictionModelService>.Instance);
+        var cutoff = now.AddDays(-7);
+        var snapshots = await service.LoadFeatureSnapshotLookupAsync(cutoff, CancellationToken.None);
+        var rows = await service.BuildMarketTrainingRowsAsync(
+            PredictionMarket.Over05HalfTime,
+            cutoff,
+            snapshots,
+            matchContextsByFixture: null,
+            CancellationToken.None);
+
+        var row = Assert.Single(rows);
+        Assert.Equal(0.90f, row.HomeHtGoalsForPerMatch, 4);
+        Assert.Equal(0.50f, row.AwayHtGoalsForPerMatch, 4);
+        Assert.Equal(0.30f, row.HomeHtGoalsAgainstPerMatch, 4);
+        Assert.Equal(0.70f, row.AwayHtGoalsAgainstPerMatch, 4);
+        Assert.Equal(0.80f, row.HomeOver05HtRate, 4);
+        Assert.Equal(0.60f, row.AwayOver05HtRate, 4);
+        // 0.5*(0.90+0.70) + 0.5*(0.50+0.30) = 0.80 + 0.40 = 1.20
+        Assert.Equal(1.20f, row.ExpectedFirstHalfGoalsProxy, 4);
+        Assert.Equal(1f, row.HasHalfTimeForm);
     }
 }

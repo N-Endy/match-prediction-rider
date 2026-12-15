@@ -64,6 +64,42 @@ public class MarketPredictionModelServiceTests
         Assert.Equal(0f, input.HasStatistical);
         Assert.Equal(0f, input.HasBookmaker);
         Assert.Equal(0f, input.HasRestDays);
+        Assert.True(float.IsNaN(input.HomeHtGoalsForPerMatch));
+        Assert.True(float.IsNaN(input.AwayHtGoalsForPerMatch));
+        Assert.True(float.IsNaN(input.HomeOver05HtRate));
+        Assert.True(float.IsNaN(input.ExpectedFirstHalfGoalsProxy));
+        Assert.Equal(0f, input.HasHalfTimeForm);
+    }
+
+    [Fact]
+    public void MapFeatures_PopulatesSixHalfTimeFormFeaturesAndExpectedFirstHalfGoalsProxy()
+    {
+        var snapshot = new FixtureFeatureSnapshot
+        {
+            FixtureKey = "fx-ht",
+            HomeHtGoalsForPerMatch = 0.80,
+            AwayHtGoalsForPerMatch = 0.60,
+            HomeHtGoalsAgainstPerMatch = 0.40,
+            AwayHtGoalsAgainstPerMatch = 0.70,
+            HomeOver05HtRate = 0.75,
+            AwayOver05HtRate = 0.65
+        };
+
+        var input = MarketPredictionModelService.MapFeatures(
+            calculatorProbability: 0.74,
+            statisticalProbability: 0.71,
+            bookmakerProbability: 0.73,
+            featureSnapshot: snapshot);
+
+        Assert.Equal(0.80f, input.HomeHtGoalsForPerMatch, 4);
+        Assert.Equal(0.60f, input.AwayHtGoalsForPerMatch, 4);
+        Assert.Equal(0.40f, input.HomeHtGoalsAgainstPerMatch, 4);
+        Assert.Equal(0.70f, input.AwayHtGoalsAgainstPerMatch, 4);
+        Assert.Equal(0.75f, input.HomeOver05HtRate, 4);
+        Assert.Equal(0.65f, input.AwayOver05HtRate, 4);
+        // 0.5*(0.80+0.70) + 0.5*(0.60+0.40) = 0.75 + 0.50 = 1.25
+        Assert.Equal(1.25f, input.ExpectedFirstHalfGoalsProxy, 4);
+        Assert.Equal(1f, input.HasHalfTimeForm);
     }
 
     [Fact]

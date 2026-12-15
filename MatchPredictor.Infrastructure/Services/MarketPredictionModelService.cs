@@ -66,7 +66,15 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
         nameof(MarketModelInput.ExpectedTotalGoalsProxy),
         nameof(MarketModelInput.GoalSupremacyProxy),
         nameof(MarketModelInput.MinTeamScoringProxy),
-        nameof(MarketModelInput.LeagueEfficiencyTierCode)
+        nameof(MarketModelInput.LeagueEfficiencyTierCode),
+        nameof(MarketModelInput.HomeHtGoalsForPerMatch),
+        nameof(MarketModelInput.AwayHtGoalsForPerMatch),
+        nameof(MarketModelInput.HomeHtGoalsAgainstPerMatch),
+        nameof(MarketModelInput.AwayHtGoalsAgainstPerMatch),
+        nameof(MarketModelInput.HomeOver05HtRate),
+        nameof(MarketModelInput.AwayOver05HtRate),
+        nameof(MarketModelInput.ExpectedFirstHalfGoalsProxy),
+        nameof(MarketModelInput.HasHalfTimeForm)
     ];
 
     private static readonly string[] XgFeatureColumns =
@@ -659,7 +667,7 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
                 g => g.FirstOrDefault(p => p.LeagueTier == MatchPredictor.Domain.Helpers.LeagueEfficiencyTierClassifier.Global) ?? g.First());
     }
 
-    private async Task<Dictionary<string, List<FixtureFeatureSnapshot>>> LoadFeatureSnapshotLookupAsync(
+    internal async Task<Dictionary<string, List<FixtureFeatureSnapshot>>> LoadFeatureSnapshotLookupAsync(
         DateTime snapshotCutoffUtc,
         CancellationToken cancellationToken)
     {
@@ -682,7 +690,13 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
                 HeadToHeadDraws = snapshot.HeadToHeadDraws,
                 HeadToHeadAwayWins = snapshot.HeadToHeadAwayWins,
                 HomeExpectedGoalsFor = snapshot.HomeExpectedGoalsFor,
-                AwayExpectedGoalsFor = snapshot.AwayExpectedGoalsFor
+                AwayExpectedGoalsFor = snapshot.AwayExpectedGoalsFor,
+                HomeHtGoalsForPerMatch = snapshot.HomeHtGoalsForPerMatch,
+                AwayHtGoalsForPerMatch = snapshot.AwayHtGoalsForPerMatch,
+                HomeHtGoalsAgainstPerMatch = snapshot.HomeHtGoalsAgainstPerMatch,
+                AwayHtGoalsAgainstPerMatch = snapshot.AwayHtGoalsAgainstPerMatch,
+                HomeOver05HtRate = snapshot.HomeOver05HtRate,
+                AwayOver05HtRate = snapshot.AwayOver05HtRate
             })
             .ToListAsync(cancellationToken);
 
@@ -954,6 +968,25 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
 
         var tierCode = EncodeLeagueTier(marketContext?.League);
 
+        double? homeExpectedHtGoals = featureSnapshot?.HomeHtGoalsForPerMatch is double hhtgf &&
+                                      featureSnapshot.AwayHtGoalsAgainstPerMatch is double ahtga
+            ? 0.5 * (hhtgf + ahtga)
+            : null;
+        double? awayExpectedHtGoals = featureSnapshot?.AwayHtGoalsForPerMatch is double ahtgf &&
+                                      featureSnapshot.HomeHtGoalsAgainstPerMatch is double hhtga
+            ? 0.5 * (ahtgf + hhtga)
+            : null;
+        var expectedFirstHalfGoalsProxy = homeExpectedHtGoals.HasValue && awayExpectedHtGoals.HasValue
+            ? (float)(homeExpectedHtGoals.Value + awayExpectedHtGoals.Value)
+            : float.NaN;
+        var hasHalfTimeForm = featureSnapshot is not null &&
+                              (featureSnapshot.HomeHtGoalsForPerMatch.HasValue ||
+                               featureSnapshot.AwayHtGoalsForPerMatch.HasValue ||
+                               featureSnapshot.HomeHtGoalsAgainstPerMatch.HasValue ||
+                               featureSnapshot.AwayHtGoalsAgainstPerMatch.HasValue ||
+                               featureSnapshot.HomeOver05HtRate.HasValue ||
+                               featureSnapshot.AwayOver05HtRate.HasValue);
+
         return new MarketModelInput
         {
             Label = label,
@@ -993,6 +1026,14 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
             GoalSupremacyProxy = goalSupremacyProxy,
             MinTeamScoringProxy = minTeamScoringProxy,
             LeagueEfficiencyTierCode = tierCode,
+            HomeHtGoalsForPerMatch = ToFeature(featureSnapshot?.HomeHtGoalsForPerMatch),
+            AwayHtGoalsForPerMatch = ToFeature(featureSnapshot?.AwayHtGoalsForPerMatch),
+            HomeHtGoalsAgainstPerMatch = ToFeature(featureSnapshot?.HomeHtGoalsAgainstPerMatch),
+            AwayHtGoalsAgainstPerMatch = ToFeature(featureSnapshot?.AwayHtGoalsAgainstPerMatch),
+            HomeOver05HtRate = ToFeature(featureSnapshot?.HomeOver05HtRate),
+            AwayOver05HtRate = ToFeature(featureSnapshot?.AwayOver05HtRate),
+            ExpectedFirstHalfGoalsProxy = expectedFirstHalfGoalsProxy,
+            HasHalfTimeForm = hasHalfTimeForm ? 1f : 0f,
             HomeExpectedGoalsFor = ToFeature(featureSnapshot?.HomeExpectedGoalsFor),
             AwayExpectedGoalsFor = ToFeature(featureSnapshot?.AwayExpectedGoalsFor),
             HasExpectedGoals = featureSnapshot?.HomeExpectedGoalsFor is not null &&
@@ -1252,6 +1293,14 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
         public float GoalSupremacyProxy { get; set; }
         public float MinTeamScoringProxy { get; set; }
         public float LeagueEfficiencyTierCode { get; set; }
+        public float HomeHtGoalsForPerMatch { get; set; }
+        public float AwayHtGoalsForPerMatch { get; set; }
+        public float HomeHtGoalsAgainstPerMatch { get; set; }
+        public float AwayHtGoalsAgainstPerMatch { get; set; }
+        public float HomeOver05HtRate { get; set; }
+        public float AwayOver05HtRate { get; set; }
+        public float ExpectedFirstHalfGoalsProxy { get; set; }
+        public float HasHalfTimeForm { get; set; }
         public float HomeExpectedGoalsFor { get; set; }
         public float AwayExpectedGoalsFor { get; set; }
         public float HasExpectedGoals { get; set; }
