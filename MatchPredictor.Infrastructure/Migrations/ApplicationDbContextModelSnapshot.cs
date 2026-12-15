@@ -974,6 +974,8 @@ namespace MatchPredictor.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("IsSettled", "CreatedAt");
+
                     b.HasIndex("IsSettled", "SettledAt");
 
                     b.HasIndex("PredictionRunId", "Market");
@@ -1688,10 +1690,12 @@ namespace MatchPredictor.Infrastructure.Migrations
 
                     b.HasIndex("HomeTeamKey", "IsLive", "MatchTime");
 
-                    b.HasIndex("MatchLocalDate", "HomeTeamKey", "AwayTeamKey", "LeagueKey")
+                    b.HasIndex(new[] { "MatchLocalDate", "HomeTeamKey", "AwayTeamKey", "LeagueKey" }, "IX_MatchScores_FinishedFixture_Unique")
                         .IsUnique()
                         .HasDatabaseName("IX_MatchScores_FinishedFixture_Unique")
                         .HasFilter("\"IsLive\" = false AND \"HomeTeamKey\" <> '' AND \"AwayTeamKey\" <> '' AND \"LeagueKey\" <> ''");
+
+                    b.HasIndex(new[] { "MatchLocalDate", "HomeTeamKey", "AwayTeamKey", "LeagueKey" }, "IX_MatchScores_MatchLocalDate_HomeTeamKey_AwayTeamKey_LeagueKey");
 
                     b.ToTable("MatchScores");
                 });
@@ -2148,6 +2152,8 @@ namespace MatchPredictor.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("CreatedAt");
+
                     b.HasIndex("FixtureKey", "IsCurrentRevision");
 
                     b.HasIndex("PredictionRunId", "PredictionCategory");
@@ -2155,6 +2161,8 @@ namespace MatchPredictor.Infrastructure.Migrations
                     b.HasIndex("SettledSourceName", "SettledSourceEventId");
 
                     b.HasIndex("IsCurrentRevision", "WasPublished", "MatchDateTime");
+
+                    b.HasIndex("IsCurrentRevision", "WasPublished", "MatchLocalDate");
 
                     b.HasIndex("MatchLocalDate", "IsCurrentRevision", "League");
 

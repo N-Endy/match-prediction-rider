@@ -219,6 +219,7 @@ public sealed class OpenAiCompatibleChatCompletionsClient : IChatCompletionsClie
         }
         else
         {
+            response?.Dispose();
             var completeResult = await CompleteAsync(request, ct);
             if (completeResult.Success && !string.IsNullOrWhiteSpace(completeResult.Content))
             {

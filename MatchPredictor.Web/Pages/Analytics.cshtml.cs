@@ -220,7 +220,7 @@ public class AnalyticsModel : PageModel
         BettingPerformanceStats bettingPerformance)
     {
         var markets = Enum.GetValues<PredictionMarket>()
-            .Where(market => market is not (PredictionMarket.Draw or PredictionMarket.StraightWin))
+            .Where(market => market != PredictionMarket.StraightWin)
             .OrderBy(market => market)
             .Select(market =>
             {

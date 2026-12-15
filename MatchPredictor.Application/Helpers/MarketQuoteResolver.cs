@@ -203,6 +203,7 @@ public static class MarketQuoteResolver
             "StraightWin" when prediction.PredictedOutcome.Equals("Away Win", StringComparison.OrdinalIgnoreCase) => PredictionMarket.AwayWin,
             "Over1.5Goals" => PredictionMarket.Over15Goals,
             "DoubleChance" => PredictionMarket.DoubleChance,
+            "Over0.5HT" => PredictionMarket.Over05HalfTime,
             _ => default
         };
 
@@ -215,6 +216,7 @@ public static class MarketQuoteResolver
             "StraightWin" => market is PredictionMarket.HomeWin or PredictionMarket.AwayWin,
             "Over1.5Goals" => true,
             "DoubleChance" => true,
+            "Over0.5HT" => true,
             _ => false
         };
     }

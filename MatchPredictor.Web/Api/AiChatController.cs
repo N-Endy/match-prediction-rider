@@ -105,6 +105,17 @@ public class AiChatController : ControllerBase
             return;
         }
 
+        await _userTrackingService.TrackEventAsync(
+            HttpContext,
+            "ai_chat_request",
+            "/api/ai/chat/stream",
+            new Dictionary<string, string?>
+            {
+                ["stream"] = "true",
+                ["messageLength"] = request.Message.Length.ToString()
+            },
+            ct);
+
         Response.ContentType = "text/event-stream";
         Response.Headers["Cache-Control"] = "no-cache";
         Response.Headers["X-Accel-Buffering"] = "no";
@@ -152,10 +163,13 @@ public class AiChatController : ControllerBase
         catch (Exception ex)
         {
             _logger.LogError(ex, "AI Chat streaming request failed.");
-            var errorChunk = new AiChatStreamChunk { EventType = "text", Content = " [AI stream temporarily interrupted. Please refresh or try again.]" };
-            await Response.WriteAsync($"data: {System.Text.Json.JsonSerializer.Serialize(errorChunk)}\n\n", ct);
-            await Response.WriteAsync("data: {\"EventType\":\"done\"}\n\n", ct);
-            await Response.Body.FlushAsync(ct);
+            if (!ct.IsCancellationRequested)
+            {
+                var errorChunk = new AiChatStreamChunk { EventType = "text", Content = " [AI stream temporarily interrupted. Please refresh or try again.]" };
+                await Response.WriteAsync($"data: {System.Text.Json.JsonSerializer.Serialize(errorChunk)}\n\n", ct);
+                await Response.WriteAsync("data: {\"EventType\":\"done\"}\n\n", ct);
+                await Response.Body.FlushAsync(ct);
+            }
         }
     }
 }

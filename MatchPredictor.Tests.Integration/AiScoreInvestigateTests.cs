@@ -62,17 +62,17 @@ namespace MatchPredictor.Tests.Integration
             _output.WriteLine("Saved page source to /tmp/aiscore_source_csharp.html");
 
             // Look for __NUXT__ or NEXT_DATA__
-            var isNuxt = (bool)js.ExecuteScript("return !!window.__NUXT__;");
-            var isNext = (bool)js.ExecuteScript("return !!window.__NEXT_DATA__;");
+            var isNuxt = js.ExecuteScript("return !!window.__NUXT__;") as bool? ?? false;
+            var isNext = js.ExecuteScript("return !!window.__NEXT_DATA__;") as bool? ?? false;
             
             _output.WriteLine($"Is Nuxt: {isNuxt}");
             _output.WriteLine($"Is Next: {isNext}");
             
             // Get all window keys that look like initialState or data
-            var keys = (string)js.ExecuteScript("return Object.keys(window).filter(k => k.startsWith('__')).join(', ');");
+            var keys = js.ExecuteScript("return Object.keys(window).filter(k => k.startsWith('__')).join(', ');") as string ?? string.Empty;
             _output.WriteLine($"Window '__' keys: {keys}");
             
-            var nextData = (string)js.ExecuteScript("return window.__NEXT_DATA__ ? JSON.stringify(window.__NEXT_DATA__).substring(0, 500) : 'none';");
+            var nextData = js.ExecuteScript("return window.__NEXT_DATA__ ? JSON.stringify(window.__NEXT_DATA__).substring(0, 500) : 'none';") as string ?? "none";
             _output.WriteLine($"Next Data preview: {nextData}");
 
             Assert.True(true);

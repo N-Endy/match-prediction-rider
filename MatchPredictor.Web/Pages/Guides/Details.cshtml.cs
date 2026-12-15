@@ -62,7 +62,7 @@ public class DetailsModel : PageModel
         var origin = $"{Request.Scheme}://{Request.Host.Value}";
         CanonicalUrl = $"{origin}/guides/{article.Slug}";
 
-        ViewData["Title"] = $"{article.Title} – MatchPredictor";
+        ViewData["Title"] = article.Title;
         ViewData["Description"] = article.Summary;
 
         var isoDate = string.IsNullOrWhiteSpace(article.PublishedIsoDate)

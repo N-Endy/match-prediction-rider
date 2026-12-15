@@ -64,7 +64,7 @@ public class IndexModel : PageModel
         var fixtureKey = prediction.FixtureKey;
         var relatedQuery = _dbContext.Predictions
             .AsNoTracking()
-            .Where(p => p.WasPublished);
+            .Where(p => p.WasPublished && p.IsCurrentRevision);
 
         if (!string.IsNullOrEmpty(fixtureKey))
         {

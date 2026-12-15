@@ -342,13 +342,16 @@ public partial class AnalyzerService
             "BothTeamsScore" => PredictionMarket.BothTeamsScore,
             "Over2.5Goals" => PredictionMarket.Over25Goals,
             "Under2.5Goals" => PredictionMarket.Under25Goals,
+            "Over1.5Goals" => PredictionMarket.Over15Goals,
+            "DoubleChance" => PredictionMarket.DoubleChance,
+            "Over0.5HT" => PredictionMarket.Over05HalfTime,
             "Draw" => PredictionMarket.Draw,
             "StraightWin" when prediction.PredictedOutcome == "Home Win" => PredictionMarket.HomeWin,
             "StraightWin" when prediction.PredictedOutcome == "Away Win" => PredictionMarket.AwayWin,
             _ => default
         };
 
-        return prediction.PredictionCategory is "BothTeamsScore" or "Over2.5Goals" or "Under2.5Goals" or "Draw" ||
+        return prediction.PredictionCategory is "BothTeamsScore" or "Over2.5Goals" or "Under2.5Goals" or "Over1.5Goals" or "DoubleChance" or "Over0.5HT" or "Draw" ||
                (prediction.PredictionCategory == "StraightWin" && prediction.PredictedOutcome is "Home Win" or "Away Win");
     }
 

@@ -1,7 +1,9 @@
 @page "/Admin/Operations"
 @model MatchPredictor.Web.Pages.Admin.OperationsModel
 @using MatchPredictor.Domain.Models
+@using MatchPredictor.Infrastructure.Configuration
 @using System.Globalization
+@inject IConfiguration Configuration
 @{
     ViewData["Title"] = "AI Tipster Operations · Owner Cockpit";
     ViewData["Robots"] = "noindex, nofollow";
@@ -284,11 +286,12 @@
                         </div>
 
                         <!-- SportyBet Fast Booking Box -->
-                        @if (!string.IsNullOrWhiteSpace(ticket.BookingCode))
+                        @if (Configuration.IsBookingEnabled() &&
+                             !string.IsNullOrWhiteSpace(ticket.BookingCode) &&
+                             !ticket.BookingCode.StartsWith("OP-", StringComparison.OrdinalIgnoreCase) &&
+                             !string.IsNullOrWhiteSpace(ticket.BookingUrl))
                         {
-                            var resolvedBookingUrl = !string.IsNullOrWhiteSpace(ticket.BookingUrl)
-                                ? ticket.BookingUrl
-                                : $"https://www.sportybet.com/ng/?shareCode={ticket.BookingCode}";
+                            var resolvedBookingUrl = ticket.BookingUrl;
 
                             <div class="mp-op-booking-box">
                                 <div class="mp-code-label-row">

@@ -12,8 +12,9 @@
     var isBanker = slip.SlipNumber == BetslipGenerationService.BankerSlipNumber
                    || slip.TierLabel.StartsWith("Banker", StringComparison.OrdinalIgnoreCase);
     var isDrawSlip = string.Equals(slip.TierLabel, "AI Draws (5)", StringComparison.Ordinal);
+    var isSgm = MatchPredictor.Domain.Helpers.BetslipKinds.IsBetBuilderSlip(slip);
     var isMega = slip.TierLabel.StartsWith("Mega", StringComparison.OrdinalIgnoreCase);
-    var isPayoutBand = !isBanker && !isRollover && !isDrawSlip && slip.CombinedDecimalOdds is > 1;
+    var isPayoutBand = !isBanker && !isRollover && !isDrawSlip && !isSgm && slip.CombinedDecimalOdds is > 1;
     var referenceStake = ViewData["ReferenceStakeNaira"] as decimal? ?? 100m;
     var estimatedReturn = isPayoutBand
         ? referenceStake * (decimal)slip.CombinedDecimalOdds!.Value
@@ -26,6 +27,7 @@
     {
         BetslipBookingStatuses.Booked => "mp-betslip-status-booked",
         BetslipBookingStatuses.Partial => "mp-betslip-status-partial",
+        BetslipBookingStatuses.Guide => "mp-betslip-status-booked",
         _ => "mp-betslip-status-failed"
     };
     var bookedCount = slip.Selections.Count(s => s.WasBooked);

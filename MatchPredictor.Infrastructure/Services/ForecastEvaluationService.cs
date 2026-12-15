@@ -504,7 +504,7 @@ public class ForecastEvaluationService : IForecastEvaluationService
             "Over1.5Goals" => forecast.Market == PredictionMarket.Over15Goals,
             "Over0.5HT" => forecast.Market == PredictionMarket.Over05HalfTime,
             "DoubleChance" => forecast.Market == PredictionMarket.DoubleChance,
-            "StraightWin" => forecast.Market == PredictionMarket.StraightWin,
+            "StraightWin" => forecast.Market is PredictionMarket.StraightWin or PredictionMarket.HomeWin or PredictionMarket.AwayWin,
             "Draw" => forecast.Market == PredictionMarket.Draw,
             _ => string.Equals(forecast.Market.ToString(), category, StringComparison.OrdinalIgnoreCase)
         };

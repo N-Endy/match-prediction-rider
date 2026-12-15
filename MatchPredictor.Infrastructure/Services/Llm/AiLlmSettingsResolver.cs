@@ -209,11 +209,16 @@ public sealed class AiLlmSettingsResolver : IAiLlmSettingsResolver
             configuredBaseUrl = CoalesceKey(endpointSection["BaseUrl"], _configuration["AiLlm:BaseUrl"]);
         }
 
-        // Sanitize cross-provider BaseUrl contamination:
-        // If configuredBaseUrl is explicitly pointing to another provider's endpoint, reject it and use presetBaseUrl.
+        // Sanitize cross-provider BaseUrl and Model contamination:
+        // If configuredBaseUrl or configuredModel belongs to a different provider, reject it and use the active provider's preset.
         if (!string.IsNullOrWhiteSpace(configuredBaseUrl) && IsCrossProviderBaseUrl(provider, configuredBaseUrl))
         {
             configuredBaseUrl = null;
+        }
+
+        if (!string.IsNullOrWhiteSpace(configuredModel) && IsCrossProviderModel(provider, configuredModel))
+        {
+            configuredModel = null;
         }
 
         var rawModel = configuredModel
@@ -282,6 +287,45 @@ public sealed class AiLlmSettingsResolver : IAiLlmSettingsResolver
         if (string.Equals(provider, GroqProvider, StringComparison.Ordinal))
         {
             return lower.Contains("googleapis.com") || lower.Contains("api.openai.com");
+        }
+
+        return false;
+    }
+
+    public static bool IsCrossProviderModel(string provider, string model)
+    {
+        if (string.IsNullOrWhiteSpace(model))
+        {
+            return false;
+        }
+
+        var lower = model.Trim().ToLowerInvariant();
+        if (string.Equals(provider, GeminiProvider, StringComparison.Ordinal))
+        {
+            return lower.StartsWith("gpt-", StringComparison.Ordinal) ||
+                   lower.StartsWith("o1-", StringComparison.Ordinal) ||
+                   lower.StartsWith("o3-", StringComparison.Ordinal) ||
+                   lower.StartsWith("o4-", StringComparison.Ordinal) ||
+                   lower.StartsWith("openai/", StringComparison.Ordinal) ||
+                   lower.StartsWith("llama-", StringComparison.Ordinal) ||
+                   lower.StartsWith("mixtral-", StringComparison.Ordinal);
+        }
+
+        if (string.Equals(provider, OpenAiProvider, StringComparison.Ordinal))
+        {
+            return lower.StartsWith("gemini-", StringComparison.Ordinal) ||
+                   lower.StartsWith("openai/", StringComparison.Ordinal) ||
+                   lower.StartsWith("llama-", StringComparison.Ordinal) ||
+                   lower.StartsWith("mixtral-", StringComparison.Ordinal);
+        }
+
+        if (string.Equals(provider, GroqProvider, StringComparison.Ordinal))
+        {
+            return lower.StartsWith("gemini-", StringComparison.Ordinal) ||
+                   lower.StartsWith("gpt-", StringComparison.Ordinal) ||
+                   lower.StartsWith("o1-", StringComparison.Ordinal) ||
+                   lower.StartsWith("o3-", StringComparison.Ordinal) ||
+                   lower.StartsWith("o4-", StringComparison.Ordinal);
         }
 
         return false;

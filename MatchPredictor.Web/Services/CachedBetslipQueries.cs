@@ -19,6 +19,19 @@ public class CachedBetslipQueries : IBetslipQueries
         _cache = cache;
     }
 
+    public static void InvalidateToday(IMemoryCache cache)
+    {
+        var today = DateTimeProvider.GetLocalDate();
+        cache.Remove(CurrentCacheKey);
+        cache.Remove($"betslips:today-sets:{today:yyyy-MM-dd}");
+        foreach (var section in Enum.GetValues<BetslipRecordSection>())
+        {
+            cache.Remove($"betslips:latest:{section}");
+            cache.Remove($"betslips:dates:{section}:{today.Year:D4}-{today.Month:D2}");
+            cache.Remove($"betslips:history:{section}:{today:yyyy-MM-dd}");
+        }
+    }
+
     public async Task<BetslipSet?> GetCurrentSetAsync(CancellationToken ct = default)
     {
         if (_cache.TryGetValue(CurrentCacheKey, out BetslipSet? cached))

@@ -183,14 +183,17 @@ public sealed class LineupAvailabilityService : ILineupAvailabilityService
                 var netGoalShift = (lineup.HomeAttackAdjustment + lineup.AwayAttackAdjustment)
                                  + (lineup.HomeDefenseAdjustment + lineup.AwayDefenseAdjustment);
 
+                var isNoBtts = observation.Market == PredictionMarket.BothTeamsScore &&
+                               string.Equals(observation.PredictedOutcome?.Trim(), "No BTTS", StringComparison.OrdinalIgnoreCase);
                 var rawProbShift = observation.Market switch
                 {
                     PredictionMarket.HomeWin => netHomeAdvantage * 0.15,
                     PredictionMarket.AwayWin => -netHomeAdvantage * 0.15,
                     PredictionMarket.Over25Goals => netGoalShift * 0.10,
                     PredictionMarket.Under25Goals => -netGoalShift * 0.10,
+                    PredictionMarket.Over15Goals => netGoalShift * 0.08,
                     PredictionMarket.Over05HalfTime => netGoalShift * 0.06,
-                    PredictionMarket.BothTeamsScore => Math.Min(lineup.HomeAttackAdjustment, lineup.AwayAttackAdjustment) * 0.10,
+                    PredictionMarket.BothTeamsScore => (isNoBtts ? -1.0 : 1.0) * Math.Min(lineup.HomeAttackAdjustment, lineup.AwayAttackAdjustment) * 0.10,
                     PredictionMarket.Draw => -Math.Abs(netHomeAdvantage) * 0.08,
                     _ => 0.0
                 };
@@ -274,23 +277,49 @@ public sealed class LineupAvailabilityService : ILineupAvailabilityService
             {
                 var matchingPred = matchingPredictions.FirstOrDefault(p =>
                     p.FixtureKey == observation.FixtureKey &&
-                    PredictionMarketExtensions.TryFromCategory(p.PredictionCategory, out var m) &&
-                    m == observation.Market &&
-                    (observation.Market is not (PredictionMarket.DoubleChance or PredictionMarket.BothTeamsScore) ||
-                     string.Equals(p.PredictedOutcome, observation.PredictedOutcome, StringComparison.OrdinalIgnoreCase)));
+                    MatchesPredictionMarket(p, observation));
 
                 if (matchingPred != null && observation.CalibratedProbability > 0)
                 {
                     matchingPred.ConfidenceScore = (decimal)observation.CalibratedProbability;
-                    if (observation.CorrectedProbability > 0)
+                    if (observation.RawProbability > 0)
                     {
-                        matchingPred.RawConfidenceScore = (decimal)observation.CorrectedProbability;
+                        matchingPred.RawConfidenceScore = (decimal)observation.RawProbability;
                     }
                 }
             }
         }
 
         await _db.SaveChangesAsync(ct);
+    }
+
+    private static bool MatchesPredictionMarket(Prediction prediction, ForecastObservation observation)
+    {
+        if (!PredictionMarketExtensions.TryFromCategory(prediction.PredictionCategory, out var categoryMarket))
+        {
+            return false;
+        }
+
+        if (categoryMarket == PredictionMarket.StraightWin)
+        {
+            if (observation.Market == PredictionMarket.HomeWin)
+            {
+                return string.Equals(prediction.PredictedOutcome, "Home Win", StringComparison.OrdinalIgnoreCase);
+            }
+
+            if (observation.Market == PredictionMarket.AwayWin)
+            {
+                return string.Equals(prediction.PredictedOutcome, "Away Win", StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        if (categoryMarket != observation.Market)
+        {
+            return false;
+        }
+
+        return observation.Market is not (PredictionMarket.DoubleChance or PredictionMarket.BothTeamsScore) ||
+               string.Equals(prediction.PredictedOutcome, observation.PredictedOutcome, StringComparison.OrdinalIgnoreCase);
     }
 
     internal static double CalculateThrottleMultiplier(BiasSliceReport? lineupSlice)

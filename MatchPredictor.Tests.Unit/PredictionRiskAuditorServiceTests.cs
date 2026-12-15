@@ -24,9 +24,12 @@ public class PredictionRiskAuditorServiceTests
             return Task.FromResult(ResultToReturn);
         }
 
-        public async IAsyncEnumerable<string> StreamAsync(ChatCompletionsRequest request, CancellationToken ct = default)
+        public async IAsyncEnumerable<string> StreamAsync(
+            ChatCompletionsRequest request,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
         {
             LastRequest = request;
+            await Task.CompletedTask;
             yield return ResultToReturn.Content;
         }
     }

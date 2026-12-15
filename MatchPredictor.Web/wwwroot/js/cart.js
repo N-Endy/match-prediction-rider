@@ -155,12 +155,12 @@ function renderCartItems() {
         div.innerHTML = `
             <div class="mp-cart-item-info">
                 <div class="mp-cart-item-teams">
-                    ${item.homeTeam} vs ${item.awayTeam}
+                    ${escapeHtml(item.homeTeam || '')} vs ${escapeHtml(item.awayTeam || '')}
                     ${isEnded ? '<span class="mp-cart-ended-pill">Ended</span>' : ''}
                 </div>
                 <div class="mp-cart-item-meta">
-                    <span class="mp-cart-item-league">${item.league}</span>
-                    <span class="mp-cart-item-prediction">${item.prediction}</span>
+                    <span class="mp-cart-item-league">${escapeHtml(item.league || '')}</span>
+                    <span class="mp-cart-item-prediction">${escapeHtml(item.prediction || '')}</span>
                 </div>
             </div>
             <button class="mp-cart-item-remove" onclick="removeFromCart(${index})" title="Remove">✕</button>
@@ -194,7 +194,7 @@ async function bookGames() {
     }
 
     if (!isBookingEnabled()) {
-        const textSummary = activeCart.map(item => `${item.home || ''} vs ${item.away || ''} — ${item.prediction || ''} (${item.market || ''})`).join('\n');
+        const textSummary = activeCart.map(item => `${item.homeTeam || item.home || ''} vs ${item.awayTeam || item.away || ''} — ${item.prediction || ''} (${item.market || ''})`).join('\n');
         try {
             await navigator.clipboard.writeText(textSummary);
             showToast('Selections copied to clipboard!');
@@ -440,7 +440,7 @@ function renderBookingResultHtml(result) {
                 <div class="mp-booking-code-label">${isReviewSafePublicUi() ? 'Slip code' : 'Booking Code'}</div>
                 <div class="mp-booking-code">${escapeHtml(result.bookingCode || '')}</div>
                 <div class="mp-booking-actions">
-                    <button class="mp-copy-code-btn" onclick="copyBookingCode('${result.bookingCode}')">📋 Copy</button>
+                    <button class="mp-copy-code-btn" data-code="${escapeHtml(result.bookingCode || '')}" onclick="copyBookingCode(this.getAttribute('data-code') || '')">📋 Copy</button>
                     ${urlHtml}
                 </div>
                 ${summaryHtml}

@@ -827,7 +827,9 @@ public partial class WebScraperService : IWebScraperService
     private async Task<List<AiScoreMatchScore>> FetchFromApiFootballAsync()
     {
         var apiKey = _configuration["ApiFootball:ApiKey"];
-        if (string.IsNullOrEmpty(apiKey))
+        if (string.IsNullOrWhiteSpace(apiKey) ||
+            apiKey.Trim().StartsWith("(set via", StringComparison.OrdinalIgnoreCase) ||
+            apiKey.Trim().StartsWith("(stored in", StringComparison.OrdinalIgnoreCase))
         {
             _logger.LogWarning("API-Football API key not configured. Skipping fallback.");
             return new List<AiScoreMatchScore>();
@@ -1937,7 +1939,8 @@ public partial class WebScraperService : IWebScraperService
 
     private static bool ResolveBrowserScrapingEnabled(IConfiguration configuration)
     {
-        var rawValue = configuration["ENABLE_BROWSER_SCRAPING"];
+        var rawValue = configuration["ENABLE_BROWSER_SCRAPING"]
+                       ?? configuration["BROWSER_SCRAPING_ENABLED"];
         if (TryParseBoolean(rawValue, out var explicitValue))
         {
             return explicitValue;

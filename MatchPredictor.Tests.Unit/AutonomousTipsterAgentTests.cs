@@ -30,8 +30,11 @@ public class AutonomousTipsterAgentTests
             return Task.FromResult(ResultToReturn);
         }
 
-        public async IAsyncEnumerable<string> StreamAsync(ChatCompletionsRequest request, CancellationToken ct = default)
+        public async IAsyncEnumerable<string> StreamAsync(
+            ChatCompletionsRequest request,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
         {
+            await Task.CompletedTask;
             yield return ResultToReturn.Content;
         }
     }

@@ -3,9 +3,12 @@ using MatchPredictor.Domain.Models;
 using MatchPredictor.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.AspNetCore.RateLimiting;
+using MatchPredictor.Web.Services;
 
 namespace MatchPredictor.Web.Pages;
 
+[EnableRateLimiting(RateLimitPolicies.Contact)]
 public class ContactModel : PageModel
 {
     private readonly ApplicationDbContext _dbContext;

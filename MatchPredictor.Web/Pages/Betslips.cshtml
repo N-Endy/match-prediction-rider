@@ -14,7 +14,7 @@
                 <h1>Today’s selection lists</h1>
             </div>
             <p class="mp-page-subtext">
-                Curated pick lists from today’s analysed Straight Win, BTTS, Over 2.5, and Under 2.5 markets.
+                Curated pick lists from today’s analysed Straight Win, Double Chance, BTTS, Over 1.5, Over 2.5, Under 2.5, Draw, and Over 0.5 HT markets.
             </p>
         </div>
         @if (Model.CurrentSet is not null)
@@ -25,7 +25,7 @@
 
     <partial name="_QuickSlipBar" />
 
-    @if (Model.CurrentSet is null || Model.CurrentSet.Slips.Count == 0)
+    @if (Model.CurrentSet is null || Model.CurrentSet.SlipCount == 0)
     {
         <div class="mp-empty-state">
             <div class="mp-empty-state-icon">🎫</div>

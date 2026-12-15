@@ -1,50 +1,92 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using MatchPredictor.Application.Helpers;
 using MatchPredictor.Domain.Interfaces;
 using MatchPredictor.Domain.Models;
 using MatchPredictor.Infrastructure.Persistence;
+using MatchPredictor.Infrastructure.Utils;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 
 namespace MatchPredictor.Application.Services;
 
 public class OperationsTipsterService : IOperationsTipsterService
 {
+    private static readonly TimeSpan DossierCacheDuration = TimeSpan.FromMinutes(20);
+    private static readonly ConcurrentDictionary<DateOnly, SemaphoreSlim> DateLocks = new();
+
     private readonly ApplicationDbContext _dbContext;
     private readonly ISportyBetBookingService _bookingService;
     private readonly ILogger<OperationsTipsterService> _logger;
     private readonly IAutonomousTipsterAgentService? _agentService;
     private readonly ITipsterEpisodicMemoryService? _episodicMemoryService;
+    private readonly IMemoryCache? _memoryCache;
 
     public OperationsTipsterService(
         ApplicationDbContext dbContext,
         ISportyBetBookingService bookingService,
         ILogger<OperationsTipsterService> logger,
         IAutonomousTipsterAgentService? agentService = null,
-        ITipsterEpisodicMemoryService? episodicMemoryService = null)
+        ITipsterEpisodicMemoryService? episodicMemoryService = null,
+        IMemoryCache? memoryCache = null)
     {
         _dbContext = dbContext;
         _bookingService = bookingService;
         _logger = logger;
         _agentService = agentService;
         _episodicMemoryService = episodicMemoryService;
+        _memoryCache = memoryCache;
     }
 
     public async Task<OperationsDossierDto> GetOperationsDossierAsync(DateOnly? targetDate = null, CancellationToken ct = default)
     {
-        return await BuildDossierAsync(targetDate, ct);
+        var date = targetDate ?? DateTimeProvider.GetLocalDate();
+        if (_memoryCache is null)
+        {
+            return await BuildDossierAsync(date, ct);
+        }
+
+        var cacheKey = BuildCacheKey(date);
+        if (_memoryCache.TryGetValue(cacheKey, out OperationsDossierDto? cached) && cached is not null)
+        {
+            return cached;
+        }
+
+        var dateLock = DateLocks.GetOrAdd(date, _ => new SemaphoreSlim(1, 1));
+        await dateLock.WaitAsync(ct);
+        try
+        {
+            if (_memoryCache.TryGetValue(cacheKey, out cached) && cached is not null)
+            {
+                return cached;
+            }
+
+            var dossier = await BuildDossierAsync(date, ct);
+            _memoryCache.Set(cacheKey, dossier, DossierCacheDuration);
+            return dossier;
+        }
+        finally
+        {
+            dateLock.Release();
+        }
     }
 
     public async Task<OperationsDossierDto> RefreshOperationsDossierAsync(DateOnly? targetDate = null, CancellationToken ct = default)
     {
-        _logger.LogInformation("Refreshing AI Tipster Operations Dossier on demand.");
-        return await BuildDossierAsync(targetDate, ct);
+        var date = targetDate ?? DateTimeProvider.GetLocalDate();
+        _logger.LogInformation("Refreshing AI Tipster Operations Dossier on demand for {SlateDate}.", date);
+        var dossier = await BuildDossierAsync(date, ct);
+        _memoryCache?.Set(BuildCacheKey(date), dossier, DossierCacheDuration);
+        return dossier;
     }
+
+    private static string BuildCacheKey(DateOnly date) => $"ops-tipster:dossier:{date:yyyy-MM-dd}";
 
     private async Task<OperationsDossierDto> BuildDossierAsync(DateOnly? requestedDate, CancellationToken ct)
     {
         var nowUtc = DateTime.UtcNow;
-        var date = requestedDate ?? DateOnly.FromDateTime(nowUtc);
+        var date = requestedDate ?? DateTimeProvider.GetLocalDate();
 
         var predictions = await _dbContext.Predictions
             .AsNoTracking()
@@ -519,6 +561,7 @@ public class OperationsTipsterService : IOperationsTipsterService
         "Over2.5Goals" => "Over 2.5",
         "Under2.5Goals" => "Under 2.5",
         "Over1.5Goals" => "Over 1.5",
+        "Over0.5HT" => "Over 0.5 HT",
         "DoubleChance" => "Double Chance",
         "StraightWin" => "1X2",
         "Draw" => "Draw",

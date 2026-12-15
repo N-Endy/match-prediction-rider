@@ -8,7 +8,7 @@ namespace MatchPredictor.Web.Api;
 
 [ApiController]
 [Route("api/slip")]
-[EnableRateLimiting(RateLimitPolicies.AiChat)]
+[EnableRateLimiting(RateLimitPolicies.QuickSlip)]
 public sealed class QuickSlipController : ControllerBase
 {
     private readonly IQuickSlipService _quickSlipService;
@@ -61,7 +61,7 @@ public sealed class QuickSlipController : ControllerBase
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to parse quick slip input: {Input}", request.Input);
+            _logger.LogError(ex, "Failed to parse quick slip input (length={InputLength}).", request.Input.Length);
             return StatusCode(500, new QuickSlipParseResultDto
             {
                 Success = false,

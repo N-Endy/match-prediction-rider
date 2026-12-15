@@ -45,7 +45,8 @@ public class HangfireBasicAuthFilter : IDashboardAuthorizationFilter
     {
         var httpContext = context.GetHttpContext();
 
-        if (string.IsNullOrWhiteSpace(_username) || string.IsNullOrWhiteSpace(_password))
+        if (AdminUsageBasicAuthMiddleware.IsPlaceholderOrEmpty(_username) ||
+            AdminUsageBasicAuthMiddleware.IsPlaceholderOrEmpty(_password))
         {
             httpContext.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
             return false;
@@ -53,7 +54,7 @@ public class HangfireBasicAuthFilter : IDashboardAuthorizationFilter
 
         var authHeader = httpContext.Request.Headers["Authorization"].FirstOrDefault();
 
-        if (string.IsNullOrEmpty(authHeader) || !authHeader.StartsWith("Basic "))
+        if (string.IsNullOrEmpty(authHeader) || !authHeader.StartsWith("Basic ", StringComparison.OrdinalIgnoreCase))
         {
             SetChallengeResponse(httpContext);
             return false;
@@ -66,8 +67,8 @@ public class HangfireBasicAuthFilter : IDashboardAuthorizationFilter
             var credentials = Encoding.UTF8.GetString(decodedBytes).Split(':', 2);
 
             if (credentials.Length == 2 &&
-                AdminUsageBasicAuthMiddleware.FixedTimeEquals(credentials[0], _username) &&
-                AdminUsageBasicAuthMiddleware.FixedTimeEquals(credentials[1], _password))
+                AdminUsageBasicAuthMiddleware.FixedTimeEquals(credentials[0], _username!) &&
+                AdminUsageBasicAuthMiddleware.FixedTimeEquals(credentials[1], _password!))
             {
                 return true;
             }

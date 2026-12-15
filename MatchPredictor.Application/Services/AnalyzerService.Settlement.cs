@@ -1094,7 +1094,12 @@ public partial class AnalyzerService
                 AiScoreMatchScore aiScore => aiScore.RegularTimeScore,
                 _ => null
             };
-            var halfTimeScore = resolved is AiScoreMatchScore aiScoreWithHt ? aiScoreWithHt.HalfTimeScore : null;
+            var halfTimeScore = resolved switch
+            {
+                AiScoreMatchScore aiScoreWithHt => aiScoreWithHt.HalfTimeScore,
+                MatchScore flashScoreWithHt => flashScoreWithHt.HalfTimeScore,
+                _ => null
+            };
 
             ApplyFixtureSettlement(fixture, score, bttsLabel, false, sourceName, sourceEventId, regularTimeScore, halfTimeScore);
         }
@@ -1752,10 +1757,16 @@ public partial class AnalyzerService
         switch (market)
         {
             case PredictionMarket.BothTeamsScore:
-                if (TryParseScore(score, out var homeGoals, out var awayGoals))
-                    return homeGoals > 0 && awayGoals > 0;
-
-                return bttsLabel;
+            {
+                var bttsYes = TryParseScore(score, out var homeGoals, out var awayGoals)
+                    ? homeGoals > 0 && awayGoals > 0
+                    : bttsLabel;
+                var normalized = (predictedOutcome ?? string.Empty).Trim();
+                var isNoBtts = normalized.Equals("No BTTS", StringComparison.OrdinalIgnoreCase) ||
+                               normalized.Equals("BTTS No", StringComparison.OrdinalIgnoreCase) ||
+                               normalized.Equals("No", StringComparison.OrdinalIgnoreCase);
+                return isNoBtts ? !bttsYes : bttsYes;
+            }
 
             case PredictionMarket.Over25Goals:
                 return TryParseScore(score, out var homeOver, out var awayOver)

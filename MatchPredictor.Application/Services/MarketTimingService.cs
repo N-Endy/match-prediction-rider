@@ -270,15 +270,26 @@ public sealed class MarketTimingService : IMarketTimingService
 
     private static double? ResolveOddsForPrediction(SourceMarketFixture fixture, string category, string outcome)
     {
+        var normalizedOutcome = (outcome ?? string.Empty).Trim();
         return category switch
         {
-            "StraightWin" when outcome.Contains("Home", StringComparison.OrdinalIgnoreCase) => fixture.HomeWinOdds,
-            "StraightWin" when outcome.Contains("Away", StringComparison.OrdinalIgnoreCase) => fixture.AwayWinOdds,
+            "StraightWin" when normalizedOutcome.Contains("Home", StringComparison.OrdinalIgnoreCase) => fixture.HomeWinOdds,
+            "StraightWin" when normalizedOutcome.Contains("Away", StringComparison.OrdinalIgnoreCase) => fixture.AwayWinOdds,
             "Draw" => fixture.DrawOdds,
-            "Over25Goals" or "Over2" => fixture.Over25Odds,
-            "Under25Goals" or "Under2" => fixture.Under25Odds,
-            "BTTS" when outcome.Contains("Yes", StringComparison.OrdinalIgnoreCase) => fixture.BttsYesOdds,
-            "BTTS" when outcome.Contains("No", StringComparison.OrdinalIgnoreCase) => fixture.BttsNoOdds,
+            "Over2.5Goals" or "Over25Goals" or "Over2" => fixture.Over25Odds,
+            "Under2.5Goals" or "Under25Goals" or "Under2" => fixture.Under25Odds,
+            "Over1.5Goals" or "Over15Goals" or "Over15" => fixture.Over15Odds,
+            "Over0.5HT" or "Over05HalfTime" => fixture.Over05HtOdds,
+            "BothTeamsScore" or "BTTS" => normalizedOutcome.Contains("No", StringComparison.OrdinalIgnoreCase)
+                ? fixture.BttsNoOdds
+                : fixture.BttsYesOdds,
+            "DoubleChance" => normalizedOutcome.ToUpperInvariant() switch
+            {
+                "1X" or "1/X" or "HOME OR DRAW" or "HOME/DRAW" => fixture.DoubleChance1XOdds,
+                "X2" or "X/2" or "DRAW OR AWAY" or "DRAW/AWAY" => fixture.DoubleChanceX2Odds,
+                "12" or "1/2" or "HOME OR AWAY" or "HOME/AWAY" => fixture.DoubleChance12Odds,
+                _ => null
+            },
             _ => null
         };
     }

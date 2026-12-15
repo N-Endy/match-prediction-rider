@@ -134,7 +134,8 @@
         credentials: 'same-origin',
         headers: {
           'Content-Type': 'application/json',
-          'Accept': 'application/json'
+          'Accept': 'application/json',
+          'X-Requested-With': 'MatchPredictorAdmin'
         },
         body: JSON.stringify({
           predictionId: pendingPayload.predictionId,
@@ -205,7 +206,10 @@
       score.className = 'mp-score ' + scoreClass + ' mp-score-value';
       score.setAttribute('data-prediction-id', id);
       if (isLive) {
-        score.innerHTML = '<span class="mp-live-indicator"></span>' + actualScore;
+        var liveDot = document.createElement('span');
+        liveDot.className = 'mp-live-indicator';
+        score.appendChild(liveDot);
+        score.appendChild(document.createTextNode(actualScore));
       } else {
         score.textContent = actualScore;
       }

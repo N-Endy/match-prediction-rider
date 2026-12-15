@@ -199,6 +199,31 @@ a:hover {
   font-size: 1.5rem;
 }
 
+@media (max-width: 1120px) and (min-width: 769px) {
+  .mp-navbar-inner {
+    gap: 0.5rem;
+    padding: 0 1rem;
+  }
+
+  .mp-logo-text {
+    font-size: 0.9rem;
+  }
+
+  .mp-nav-links {
+    gap: 2px;
+  }
+
+  .mp-nav-link {
+    padding: 6px 9px;
+    font-size: 0.82rem;
+  }
+
+  .mp-nav-tip-btn {
+    padding: 6px 10px;
+    font-size: 0.78rem;
+  }
+}
+
 @media (max-width: 768px) {
   .mp-menu-toggle {
     display: block;

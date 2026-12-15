@@ -7,6 +7,7 @@ const PRECACHE_URLS = [
   '/css/site.css',
   '/js/site.js',
   '/js/cart.js',
+  '/js/quick-slip.js',
   '/js/score-confirm.js',
   '/js/livestream.js',
   '/favicon.svg',
@@ -19,7 +20,7 @@ const PRECACHE_URLS = [
 ];
 
 function shouldBypass(url) {
-  const pathname = url.pathname;
+  const pathname = url.pathname.toLowerCase();
   return pathname.startsWith('/api/')
     || pathname.startsWith('/admin/')
     || pathname.startsWith('/hangfire')

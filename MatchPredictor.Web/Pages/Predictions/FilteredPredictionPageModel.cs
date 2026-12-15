@@ -50,6 +50,9 @@ public abstract class FilteredPredictionPageModel : PageModel
 
     public int TotalMatchCount => Matches.Count;
     public int VisibleMatchCount => FilteredMatches.Count;
+    public virtual decimal WatchConfidenceThreshold => 0.60m;
+    public virtual decimal StrongConfidenceThreshold => 0.70m;
+    public virtual decimal EliteConfidenceThreshold => 0.80m;
     public bool HasActiveFilters =>
         !string.IsNullOrWhiteSpace(Search) ||
         !string.IsNullOrWhiteSpace(League) ||
@@ -249,7 +252,7 @@ public abstract class FilteredPredictionPageModel : PageModel
         };
     }
 
-    private static bool MatchesConfidence(Prediction prediction, string confidenceBand)
+    private bool MatchesConfidence(Prediction prediction, string confidenceBand)
     {
         if (string.IsNullOrWhiteSpace(confidenceBand) || confidenceBand == "all")
         {
@@ -259,9 +262,9 @@ public abstract class FilteredPredictionPageModel : PageModel
         var confidence = PredictionDisplayHelper.GetConfidenceValue(prediction);
         return confidenceBand switch
         {
-            "elite" => confidence >= 0.80m,
-            "strong" => confidence >= 0.70m,
-            "watch" => confidence >= 0.60m,
+            "elite" => confidence >= EliteConfidenceThreshold,
+            "strong" => confidence >= StrongConfidenceThreshold,
+            "watch" => confidence >= WatchConfidenceThreshold,
             _ => true
         };
     }

@@ -3,8 +3,10 @@ using MatchPredictor.Domain.Interfaces;
 using MatchPredictor.Domain.Models;
 using MatchPredictor.Infrastructure.Utils;
 using MatchPredictor.Web.Filters;
+using MatchPredictor.Web.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
 
 namespace MatchPredictor.Web.Pages.Admin;
@@ -16,17 +18,20 @@ public class SelectionsModel : PageModel
     private readonly IBetslipGenerationService _betslipGenerationService;
     private readonly BetslipSettings _settings;
     private readonly ILogger<SelectionsModel> _logger;
+    private readonly IMemoryCache? _memoryCache;
 
     public SelectionsModel(
         IBetslipQueries betslipQueries,
         IBetslipGenerationService betslipGenerationService,
         IOptions<BetslipSettings> betslipOptions,
-        ILogger<SelectionsModel> logger)
+        ILogger<SelectionsModel> logger,
+        IMemoryCache? memoryCache = null)
     {
         _betslipQueries = betslipQueries;
         _betslipGenerationService = betslipGenerationService;
         _settings = betslipOptions.Value;
         _logger = logger;
+        _memoryCache = memoryCache;
     }
 
     public BetslipSet? CurrentSet { get; private set; }
@@ -54,6 +59,10 @@ public class SelectionsModel : PageModel
         {
             _logger.LogInformation("Admin requested on-demand regeneration of synergy betslips.");
             await _betslipGenerationService.GenerateDailyBetslipsAsync();
+            if (_memoryCache is not null)
+            {
+                CachedBetslipQueries.InvalidateToday(_memoryCache);
+            }
             StatusAlertMessage = "Betslips recalculated and updated successfully!";
             StatusAlertSuccess = true;
         }

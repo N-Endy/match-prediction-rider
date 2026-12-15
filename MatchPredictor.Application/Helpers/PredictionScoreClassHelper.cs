@@ -102,12 +102,22 @@ public static partial class PredictionScoreClassHelper
 
         return prediction.PredictionCategory switch
         {
-            "BothTeamsScore" => DoesBttsPredictionMatch(prediction.PredictedOutcome, homeGoals, awayGoals),
+            // "No BTTS" cannot be settled as Won while a match is still live; only "BTTS" (Yes)
+            // is irreversibly decided as soon as both teams have scored.
+            "BothTeamsScore" => !IsNoBttsOutcome(prediction.PredictedOutcome) && homeGoals > 0 && awayGoals > 0,
             "Over2.5Goals" => DoesOverPredictionMatch(prediction.PredictedOutcome, homeGoals, awayGoals),
             "Under2.5Goals" => false,
             "Over1.5Goals" => DoesOver15PredictionMatch(prediction.PredictedOutcome, homeGoals, awayGoals),
             _ => false
         };
+    }
+
+    private static bool IsNoBttsOutcome(string? outcome)
+    {
+        var normalized = (outcome ?? string.Empty).Trim();
+        return normalized.Equals("No BTTS", StringComparison.OrdinalIgnoreCase) ||
+               normalized.Equals("BTTS No", StringComparison.OrdinalIgnoreCase) ||
+               normalized.Equals("No", StringComparison.OrdinalIgnoreCase);
     }
 
     public static bool HasLiveOptionDecided(Prediction prediction)

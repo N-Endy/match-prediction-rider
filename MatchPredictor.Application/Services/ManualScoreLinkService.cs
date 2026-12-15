@@ -199,6 +199,9 @@ public sealed class ManualScoreLinkService : IManualScoreLinkService
             HintReviewMinSideScore,
             HintReviewSimilarityFloor);
         var appliedScore = orientation.IsFlipped ? ReverseScore(scraped.Score) : scraped.Score;
+        var appliedHalfTimeScore = string.IsNullOrWhiteSpace(scraped.HalfTimeScore)
+            ? null
+            : (orientation.IsFlipped ? ReverseScore(scraped.HalfTimeScore) : scraped.HalfTimeScore);
         var aliasScrapedHome = orientation.IsFlipped ? scraped.AwayTeam : scraped.HomeTeam;
         var aliasScrapedAway = orientation.IsFlipped ? scraped.HomeTeam : scraped.AwayTeam;
 
@@ -234,12 +237,12 @@ public sealed class ManualScoreLinkService : IManualScoreLinkService
 
         foreach (var prediction in fixturePredictions)
         {
-            ApplyPredictionSettlement(prediction, appliedScore, scraped.BttsLabel, scraped.IsLive, scraped.SourceName, scraped.SourceEventId);
+            ApplyPredictionSettlement(prediction, appliedScore, appliedHalfTimeScore, scraped.BttsLabel, scraped.IsLive, scraped.SourceName, scraped.SourceEventId);
         }
 
         foreach (var forecast in fixtureForecasts)
         {
-            ApplyForecastSettlement(forecast, appliedScore, scraped.BttsLabel, scraped.IsLive, scraped.SourceName, scraped.SourceEventId);
+            ApplyForecastSettlement(forecast, appliedScore, appliedHalfTimeScore, scraped.BttsLabel, scraped.IsLive, scraped.SourceName, scraped.SourceEventId);
         }
 
         await _teamResolutionService.EnsureManualConfirmAliasesAsync(
@@ -553,7 +556,7 @@ public sealed class ManualScoreLinkService : IManualScoreLinkService
             var row = await _dbContext.MatchScores.FirstOrDefaultAsync(score => score.Id == sourceRowId, cancellationToken);
             return row is null
                 ? null
-                : new ScrapedScoreRow("FlashScore", row.HomeTeam, row.AwayTeam, row.League, row.Score, row.BTTSLabel, row.IsLive, null);
+                : new ScrapedScoreRow("FlashScore", row.HomeTeam, row.AwayTeam, row.League, row.Score, row.HalfTimeScore, row.BTTSLabel, row.IsLive, null);
         }
 
         if (string.Equals(sourceName, "AiScore", StringComparison.OrdinalIgnoreCase))
@@ -561,7 +564,7 @@ public sealed class ManualScoreLinkService : IManualScoreLinkService
             var row = await _dbContext.AiScoreMatchScores.FirstOrDefaultAsync(score => score.Id == sourceRowId, cancellationToken);
             return row is null
                 ? null
-                : new ScrapedScoreRow("AiScore", row.HomeTeam, row.AwayTeam, row.League, row.Score, row.BTTSLabel, row.IsLive, row.SourceEventId);
+                : new ScrapedScoreRow("AiScore", row.HomeTeam, row.AwayTeam, row.League, row.Score, row.HalfTimeScore, row.BTTSLabel, row.IsLive, row.SourceEventId);
         }
 
         if (string.Equals(sourceName, "SofaScore", StringComparison.OrdinalIgnoreCase))
@@ -579,6 +582,7 @@ public sealed class ManualScoreLinkService : IManualScoreLinkService
                 row.AwayTeam,
                 row.League,
                 score,
+                row.HalfTimeScore,
                 row.BTTSLabel,
                 row.IsLive,
                 row.EventId?.ToString());
@@ -624,6 +628,7 @@ public sealed class ManualScoreLinkService : IManualScoreLinkService
     private static void ApplyPredictionSettlement(
         Prediction prediction,
         string score,
+        string? halfTimeScore,
         bool bttsLabel,
         bool isLive,
         string sourceName,
@@ -631,17 +636,26 @@ public sealed class ManualScoreLinkService : IManualScoreLinkService
     {
         var effectiveIsLive = DetermineEffectivePredictionIsLive(prediction, score, bttsLabel, isLive);
         prediction.ActualScore = score;
+        if (!string.IsNullOrWhiteSpace(halfTimeScore))
+        {
+            prediction.HalfTimeScore = halfTimeScore;
+        }
+        else if (!effectiveIsLive && TryParseScore(score, out var ftH, out var ftA) && ftH == 0 && ftA == 0)
+        {
+            prediction.HalfTimeScore = "0:0";
+        }
         prediction.IsLive = effectiveIsLive;
         prediction.SettledSourceName = sourceName;
         prediction.SettledSourceEventId = sourceEventId;
         prediction.ActualOutcome = effectiveIsLive
             ? null
-            : DeterminePredictionActualOutcome(prediction.PredictionCategory, score, bttsLabel);
+            : DeterminePredictionActualOutcome(prediction.PredictionCategory, score, prediction.HalfTimeScore, bttsLabel);
     }
 
     private static void ApplyForecastSettlement(
         ForecastObservation forecast,
         string score,
+        string? halfTimeScore,
         bool bttsLabel,
         bool isLive,
         string sourceName,
@@ -649,6 +663,14 @@ public sealed class ManualScoreLinkService : IManualScoreLinkService
     {
         var effectiveIsLive = DetermineEffectiveForecastIsLive(forecast, score, bttsLabel, isLive);
         forecast.ActualScore = score;
+        if (!string.IsNullOrWhiteSpace(halfTimeScore))
+        {
+            forecast.HalfTimeScore = halfTimeScore;
+        }
+        else if (!effectiveIsLive && TryParseScore(score, out var ftH, out var ftA) && ftH == 0 && ftA == 0)
+        {
+            forecast.HalfTimeScore = "0:0";
+        }
         forecast.IsLive = effectiveIsLive;
         forecast.SettledSourceName = sourceName;
         forecast.SettledSourceEventId = sourceEventId;
@@ -662,10 +684,27 @@ public sealed class ManualScoreLinkService : IManualScoreLinkService
             return;
         }
 
+        var outcomeOccurred = DetermineForecastOutcomeOccurred(
+            forecast.Market,
+            score,
+            forecast.HalfTimeScore,
+            bttsLabel,
+            forecast.PredictedOutcome);
+
+        if (forecast.Market == PredictionMarket.Over05HalfTime && !outcomeOccurred.HasValue)
+        {
+            // Never mark Over 0.5 HT settled when only a non-0:0 FT score is available.
+            forecast.IsSettled = false;
+            forecast.SettledAt = null;
+            forecast.OutcomeOccurred = null;
+            forecast.ActualOutcome = null;
+            return;
+        }
+
         forecast.IsSettled = true;
         forecast.SettledAt = DateTime.UtcNow;
-        forecast.OutcomeOccurred = DetermineForecastOutcomeOccurred(forecast.Market, score, bttsLabel, forecast.PredictedOutcome);
-        forecast.ActualOutcome = DetermineForecastActualOutcome(forecast.Market, score, bttsLabel, forecast.PredictedOutcome);
+        forecast.OutcomeOccurred = outcomeOccurred;
+        forecast.ActualOutcome = DetermineForecastActualOutcome(forecast.Market, score, forecast.HalfTimeScore, bttsLabel, forecast.PredictedOutcome);
     }
 
     private static bool DetermineEffectivePredictionIsLive(
@@ -728,7 +767,7 @@ public sealed class ManualScoreLinkService : IManualScoreLinkService
     private static bool HasOver15BeenMet(string score) =>
         TryParseScore(score, out var homeGoals, out var awayGoals) && homeGoals + awayGoals >= 2;
 
-    private static string? DeterminePredictionActualOutcome(string predictionCategory, string score, bool? bttsLabel) =>
+    private static string? DeterminePredictionActualOutcome(string predictionCategory, string score, string? halfTimeScore, bool? bttsLabel) =>
         predictionCategory switch
         {
             "BothTeamsScore" => DetermineBttsOutcome(score, bttsLabel),
@@ -737,19 +776,35 @@ public sealed class ManualScoreLinkService : IManualScoreLinkService
             "Under2.5Goals" => DetermineOver25Outcome(score),
             "Over1.5Goals" => DetermineOver15Outcome(score),
             "DoubleChance" => DetermineDoubleChanceOutcome(score),
-            "Over0.5HT" => TryParseScore(score, out var htFtH, out var htFtA) && htFtH == 0 && htFtA == 0
-                ? "Under 0.5 HT"
-                : null,
+            "Over0.5HT" => DetermineOver05HalfTimeOutcome(score, halfTimeScore),
             "StraightWin" => DetermineStraightWinOutcome(score),
             _ => null
         };
 
-    private static bool? DetermineForecastOutcomeOccurred(PredictionMarket market, string score, bool bttsLabel, string? predictedOutcome = null) =>
+    private static string? DetermineOver05HalfTimeOutcome(string score, string? halfTimeScore)
+    {
+        if (TryParseScore(halfTimeScore, out var htH, out var htA))
+        {
+            return htH + htA >= 1 ? "Over 0.5 HT" : "Under 0.5 HT";
+        }
+
+        if (TryParseScore(score, out var ftH, out var ftA) && ftH == 0 && ftA == 0)
+        {
+            return "Under 0.5 HT";
+        }
+
+        return null;
+    }
+
+    private static bool? DetermineForecastOutcomeOccurred(
+        PredictionMarket market,
+        string score,
+        string? halfTimeScore,
+        bool bttsLabel,
+        string? predictedOutcome = null) =>
         market switch
         {
-            PredictionMarket.BothTeamsScore => TryParseScore(score, out var h, out var a)
-                ? h > 0 && a > 0
-                : bttsLabel,
+            PredictionMarket.BothTeamsScore => ResolveBttsOutcomeOccurred(score, bttsLabel, predictedOutcome),
             PredictionMarket.Over25Goals => TryParseScore(score, out var ho, out var ao) ? ho + ao > 2 : null,
             PredictionMarket.Under25Goals => TryParseScore(score, out var hu, out var au) ? hu + au <= 2 : null,
             PredictionMarket.Draw => TryParseScore(score, out var hd, out var ad) ? hd == ad : null,
@@ -759,9 +814,34 @@ public sealed class ManualScoreLinkService : IManualScoreLinkService
                 DetermineStraightWinOutcome(score) is "Home Win" or "Away Win",
             PredictionMarket.Over15Goals => TryParseScore(score, out var ho15, out var ao15) ? ho15 + ao15 >= 2 : null,
             PredictionMarket.DoubleChance => DetermineDoubleChanceOutcomeOccurred(score, predictedOutcome),
-            PredictionMarket.Over05HalfTime => TryParseScore(score, out var htFtH, out var htFtA) && htFtH == 0 && htFtA == 0 ? false : null,
+            PredictionMarket.Over05HalfTime => ResolveOver05HalfTimeOccurred(score, halfTimeScore),
             _ => null
         };
+
+    private static bool ResolveBttsOutcomeOccurred(string score, bool bttsLabel, string? predictedOutcome)
+    {
+        var bttsYes = TryParseScore(score, out var h, out var a) ? h > 0 && a > 0 : bttsLabel;
+        var norm = (predictedOutcome ?? string.Empty).Trim();
+        var isNoBtts = norm.Equals("No BTTS", StringComparison.OrdinalIgnoreCase) ||
+                       norm.Equals("BTTS No", StringComparison.OrdinalIgnoreCase) ||
+                       norm.Equals("No", StringComparison.OrdinalIgnoreCase);
+        return isNoBtts ? !bttsYes : bttsYes;
+    }
+
+    private static bool? ResolveOver05HalfTimeOccurred(string score, string? halfTimeScore)
+    {
+        if (TryParseScore(halfTimeScore, out var htH, out var htA))
+        {
+            return htH + htA >= 1;
+        }
+
+        if (TryParseScore(score, out var ftH, out var ftA) && ftH == 0 && ftA == 0)
+        {
+            return false;
+        }
+
+        return null;
+    }
 
     private static bool? DetermineDoubleChanceOutcomeOccurred(string score, string? predictedOutcome)
     {
@@ -779,21 +859,24 @@ public sealed class ManualScoreLinkService : IManualScoreLinkService
         return null;
     }
 
-    private static string? DetermineForecastActualOutcome(PredictionMarket market, string score, bool bttsLabel, string? predictedOutcome = null) =>
+    private static string? DetermineForecastActualOutcome(
+        PredictionMarket market,
+        string score,
+        string? halfTimeScore,
+        bool bttsLabel,
+        string? predictedOutcome = null) =>
         market switch
         {
-            PredictionMarket.BothTeamsScore => (DetermineForecastOutcomeOccurred(market, score, bttsLabel, predictedOutcome) ?? false) ? "BTTS" : "No BTTS",
+            PredictionMarket.BothTeamsScore => DetermineBttsOutcome(score, bttsLabel),
             PredictionMarket.Over25Goals => DetermineOver25Outcome(score),
             PredictionMarket.Under25Goals => DetermineOver25Outcome(score),
             PredictionMarket.Draw => DetermineDrawOutcome(score),
-            PredictionMarket.HomeWin => (DetermineForecastOutcomeOccurred(market, score, bttsLabel, predictedOutcome) ?? false) ? "Home Win" : "Not Home Win",
-            PredictionMarket.AwayWin => (DetermineForecastOutcomeOccurred(market, score, bttsLabel, predictedOutcome) ?? false) ? "Away Win" : "Not Away Win",
+            PredictionMarket.HomeWin => (DetermineForecastOutcomeOccurred(market, score, halfTimeScore, bttsLabel, predictedOutcome) ?? false) ? "Home Win" : "Not Home Win",
+            PredictionMarket.AwayWin => (DetermineForecastOutcomeOccurred(market, score, halfTimeScore, bttsLabel, predictedOutcome) ?? false) ? "Away Win" : "Not Away Win",
             PredictionMarket.StraightWin => DetermineStraightWinOutcome(score),
             PredictionMarket.Over15Goals => DetermineOver15Outcome(score),
             PredictionMarket.DoubleChance => DetermineDoubleChanceOutcome(score),
-            PredictionMarket.Over05HalfTime => TryParseScore(score, out var htFtH, out var htFtA) && htFtH == 0 && htFtA == 0
-                ? "Under 0.5 HT"
-                : null,
+            PredictionMarket.Over05HalfTime => DetermineOver05HalfTimeOutcome(score, halfTimeScore),
             _ => null
         };
 
@@ -844,7 +927,7 @@ public sealed class ManualScoreLinkService : IManualScoreLinkService
         return "X2, 12";
     }
 
-    private static bool TryParseScore(string score, out int home, out int away)
+    private static bool TryParseScore(string? score, out int home, out int away)
     {
         home = away = 0;
         if (string.IsNullOrWhiteSpace(score))
@@ -880,6 +963,7 @@ public sealed class ManualScoreLinkService : IManualScoreLinkService
         string AwayTeam,
         string League,
         string Score,
+        string? HalfTimeScore,
         bool BttsLabel,
         bool IsLive,
         string? SourceEventId);

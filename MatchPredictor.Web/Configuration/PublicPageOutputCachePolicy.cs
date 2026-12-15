@@ -32,7 +32,11 @@ public sealed class PublicPageOutputCachePolicy : IOutputCachePolicy
             request.Cookies.ContainsKey(AdminOperatorKeys.AuthCookieName) ||
             !StringValues.IsNullOrEmpty(request.Headers.Authorization);
 
-        var attemptCache = isCacheableMethod && !isAdminOrAuthenticated;
+        var isAjaxOrCacheBusted =
+            request.Query.ContainsKey("handler") ||
+            request.Query.ContainsKey("_t");
+
+        var attemptCache = isCacheableMethod && !isAdminOrAuthenticated && !isAjaxOrCacheBusted;
 
         context.EnableOutputCaching = attemptCache;
         context.AllowCacheLookup = attemptCache;
@@ -53,8 +57,15 @@ public sealed class PublicPageOutputCachePolicy : IOutputCachePolicy
     {
         var response = context.HttpContext.Response;
 
+        var cacheControl = response.Headers.CacheControl.ToString();
+        var forbidsStorage =
+            cacheControl.Contains("no-store", StringComparison.OrdinalIgnoreCase) ||
+            cacheControl.Contains("no-cache", StringComparison.OrdinalIgnoreCase) ||
+            cacheControl.Contains("private", StringComparison.OrdinalIgnoreCase);
+
         if (!StringValues.IsNullOrEmpty(response.Headers.SetCookie) ||
-            response.StatusCode != StatusCodes.Status200OK)
+            response.StatusCode != StatusCodes.Status200OK ||
+            forbidsStorage)
         {
             context.AllowCacheStorage = false;
         }

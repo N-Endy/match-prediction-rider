@@ -159,7 +159,8 @@ public class UserTrackingServiceTests
         if (setCookies.Count > 0)
         {
             cookieParts.AddRange(setCookies
-                .Select(cookie => cookie.Split(';', 2)[0])
+                .Where(cookie => !string.IsNullOrWhiteSpace(cookie))
+                .Select(cookie => cookie!.Split(';', 2)[0])
                 .Distinct(StringComparer.Ordinal));
         }
 

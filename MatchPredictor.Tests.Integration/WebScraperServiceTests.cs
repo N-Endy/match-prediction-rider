@@ -29,7 +29,7 @@ namespace MatchPredictor.Tests.Integration
             var configBuilder = new ConfigurationBuilder();
             configBuilder.AddInMemoryCollection(new[]
             {
-                new System.Collections.Generic.KeyValuePair<string, string>("ScrapingValues:AiScoreWebsite", "https://m.aiscore.com")
+                new System.Collections.Generic.KeyValuePair<string, string?>("ScrapingValues:AiScoreWebsite", "https://m.aiscore.com")
             });
             var config = configBuilder.Build();
 
@@ -167,10 +167,10 @@ namespace MatchPredictor.Tests.Integration
             var configBuilder = new ConfigurationBuilder();
             configBuilder.AddInMemoryCollection(new[]
             {
-                new System.Collections.Generic.KeyValuePair<string, string>("ScrapingValues:AiScoreWebsite", "https://m.aiscore.com"),
-                new System.Collections.Generic.KeyValuePair<string, string>("ScrapingValues:SofaScoreWebsite", "https://www.sofascore.com"),
-                new System.Collections.Generic.KeyValuePair<string, string>("ScrapingValues:ScoresWebsite", "https://www.sofascore.com"),
-                new System.Collections.Generic.KeyValuePair<string, string>("ScrapingValues:BrowserScrapingEnabled", "true")
+                new System.Collections.Generic.KeyValuePair<string, string?>("ScrapingValues:AiScoreWebsite", "https://m.aiscore.com"),
+                new System.Collections.Generic.KeyValuePair<string, string?>("ScrapingValues:SofaScoreWebsite", "https://www.sofascore.com"),
+                new System.Collections.Generic.KeyValuePair<string, string?>("ScrapingValues:ScoresWebsite", "https://www.sofascore.com"),
+                new System.Collections.Generic.KeyValuePair<string, string?>("ScrapingValues:BrowserScrapingEnabled", "true")
             });
 
             return new WebScraperService(

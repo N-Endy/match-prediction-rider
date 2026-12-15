@@ -506,7 +506,7 @@ public partial class LiveInPlayResearchEngine : ILiveInPlayResearchEngine
                         Confidence = 0.72,
                         EstimatedOdds = 1.62,
                         TacticalRationale = $"With 0-0 at {minute}', {candidate.HomeTeam} will ramp up second-half attacking urgency in front of home supporters.",
-                        KeyRisk = "Prolonged low block from {candidate.AwayTeam} restricting shots on target."
+                        KeyRisk = $"Prolonged low block from {candidate.AwayTeam} restricting shots on target."
                     };
             }
             else if (totalGoals == 1)

@@ -752,7 +752,7 @@
             scoreDiv.className = 'mp-chat-action-score';
             if (action.status === 'Live') {
                 scoreDiv.style.cssText = 'color: #ef4444; font-weight: 600; display: flex; align-items: center; gap: 6px;';
-                scoreDiv.innerHTML = `<span style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#ef4444; box-shadow: 0 0 6px #ef4444;"></span> Live Score: <strong>${action.actualScore}</strong>`;
+                scoreDiv.innerHTML = `<span style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#ef4444; box-shadow: 0 0 6px #ef4444;"></span> Live Score: <strong>${escapeHtml(action.actualScore)}</strong>`;
             } else {
                 scoreDiv.textContent = `Final score: ${action.actualScore}`;
             }
@@ -926,7 +926,7 @@
         return escaped
             .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
             .replace(/\*(.*?)\*/g, '<em>$1</em>')
-            .replace(/`(.*?)`/g, '<code class="mp-copyable-code" title="Click to copy" onclick="navigator.clipboard.writeText(\'$1\'); this.classList.add(\'copied\'); setTimeout(()=>this.classList.remove(\'copied\'), 1500);">$1</code>');
+            .replace(/`(.*?)`/g, '<code class="mp-copyable-code" title="Click to copy" onclick="navigator.clipboard.writeText(this.textContent || \'\'); this.classList.add(\'copied\'); setTimeout(()=>this.classList.remove(\'copied\'), 1500);">$1</code>');
     }
 
     function addAllAndBook(btn) {

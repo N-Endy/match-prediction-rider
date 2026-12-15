@@ -103,8 +103,11 @@ public class ApplicationDbContext : DbContext, IDataProtectionKeyContext
             entity.HasIndex(e => new { e.FixtureKey, e.IsCurrentRevision });
             entity.HasIndex(e => new { e.PredictionRunId, e.PredictionCategory });
             entity.HasIndex(e => new { e.PredictionRunId, e.FixtureKey, e.PredictionCategory }).IsUnique();
-            // Closing-line snapshot job (every 5 min) and value-bet performance summary.
+            // Closing-line snapshot job (every 15 min) and value-bet performance summary.
             entity.HasIndex(e => new { e.IsCurrentRevision, e.WasPublished, e.MatchDateTime });
+            // Public /results track record query and nightly retention cleanup.
+            entity.HasIndex(e => new { e.IsCurrentRevision, e.WasPublished, e.MatchLocalDate });
+            entity.HasIndex(e => e.CreatedAt);
             entity.HasIndex(e => new { e.SettledSourceName, e.SettledSourceEventId });
         });
 
@@ -121,12 +124,14 @@ public class ApplicationDbContext : DbContext, IDataProtectionKeyContext
             entity.Property(e => e.AwayTeamKey).HasMaxLength(512);
             entity.Property(e => e.LeagueKey).HasMaxLength(512);
             entity.Property(e => e.HalfTimeScore).HasMaxLength(16);
-            entity.HasIndex(e => new { e.MatchLocalDate, e.HomeTeamKey, e.AwayTeamKey, e.LeagueKey });
+            entity.HasIndex(e => new { e.MatchLocalDate, e.HomeTeamKey, e.AwayTeamKey, e.LeagueKey },
+                "IX_MatchScores_MatchLocalDate_HomeTeamKey_AwayTeamKey_LeagueKey");
             entity.HasIndex(e => new { e.MatchTime, e.IsLive });
             entity.HasIndex(e => new { e.HomeTeamKey, e.IsLive, e.MatchTime });
             entity.HasIndex(e => new { e.AwayTeamKey, e.IsLive, e.MatchTime });
             // Finished scores only — empty keys excluded so incomplete scrapes do not collide.
-            entity.HasIndex(e => new { e.MatchLocalDate, e.HomeTeamKey, e.AwayTeamKey, e.LeagueKey })
+            entity.HasIndex(e => new { e.MatchLocalDate, e.HomeTeamKey, e.AwayTeamKey, e.LeagueKey },
+                "IX_MatchScores_FinishedFixture_Unique")
                 .IsUnique()
                 .HasFilter("\"IsLive\" = false AND \"HomeTeamKey\" <> '' AND \"AwayTeamKey\" <> '' AND \"LeagueKey\" <> ''")
                 .HasDatabaseName("IX_MatchScores_FinishedFixture_Unique");
@@ -162,8 +167,10 @@ public class ApplicationDbContext : DbContext, IDataProtectionKeyContext
             entity.HasIndex(e => new { e.FixtureKey, e.IsCurrentRevision, e.Market });
             entity.HasIndex(e => new { e.PredictionRunId, e.Market });
             entity.HasIndex(e => new { e.PredictionRunId, e.FixtureKey, e.Market }).IsUnique();
-            // Nightly calibration/threshold/meta-model rebuilds filter settled rows by window.
+            // Nightly calibration/threshold/meta-model rebuilds filter settled rows by window,
+            // and retention cleanup deletes by (IsSettled, CreatedAt).
             entity.HasIndex(e => new { e.IsSettled, e.SettledAt });
+            entity.HasIndex(e => new { e.IsSettled, e.CreatedAt });
             entity.HasIndex(e => new { e.SettledSourceName, e.SettledSourceEventId });
         });
 

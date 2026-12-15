@@ -337,6 +337,7 @@ public sealed class QuickSlipService : IQuickSlipService
                     ? matchData.HomeWin
                     : matchData.AwayWin,
                 "Draw" => matchData.Draw > 1.0 ? matchData.Draw : 0,
+                "Over0.5HT" => 0, // Uses Tier 1 SportyBet snapshot odds or Tier 3 model-derived odds
                 _ => 0
             };
 

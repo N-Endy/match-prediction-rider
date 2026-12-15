@@ -30,15 +30,20 @@ public static class SignalBreakdownParser
                 return null;
             }
 
-            var feed = ReadSectionProbability(root, "calculatorSignal", signalKey);
-            var bookmaker = ReadSectionProbability(root, "bookmakerSignal", signalKey);
-            var statistical = ReadSectionProbability(root, "statisticalSignal", signalKey);
-            var ensemble = ReadSectionProbability(root, "modelOutputs", signalKey) ?? modelProbability;
-            var machineLearning = root.TryGetProperty("mlSignal", out var mlElement) &&
-                                  mlElement.ValueKind == JsonValueKind.Number &&
-                                  mlElement.TryGetDouble(out var mlValue)
+            var isNoBtts = string.Equals(predictionCategory, "BothTeamsScore", StringComparison.OrdinalIgnoreCase) &&
+                           IsNoBttsOutcome(predictedOutcome);
+
+            var feed = InvertIf(ReadSectionProbability(root, "calculatorSignal", signalKey), isNoBtts);
+            var bookmaker = InvertIf(ReadSectionProbability(root, "bookmakerSignal", signalKey), isNoBtts);
+            var statistical = InvertIf(ReadSectionProbability(root, "statisticalSignal", signalKey), isNoBtts);
+            var rawEnsemble = ReadSectionProbability(root, "modelOutputs", signalKey);
+            var ensemble = rawEnsemble.HasValue ? InvertIf(rawEnsemble, isNoBtts) : modelProbability;
+            var rawMl = root.TryGetProperty("mlSignal", out var mlElement) &&
+                        mlElement.ValueKind == JsonValueKind.Number &&
+                        mlElement.TryGetDouble(out var mlValue)
                 ? mlValue
                 : (double?)null;
+            var machineLearning = InvertIf(rawMl, isNoBtts);
 
             var signals = new List<double>();
             if (feed.HasValue)
@@ -143,6 +148,19 @@ public static class SignalBreakdownParser
             breakdown.SignalAgreement.ThinHistory,
             breakdown.SignalAgreement.Summary
         };
+    }
+
+    private static double? InvertIf(double? probability, bool invert) =>
+        probability.HasValue
+            ? Math.Clamp(invert ? 1.0 - probability.Value : probability.Value, 0.0, 1.0)
+            : null;
+
+    private static bool IsNoBttsOutcome(string? predictedOutcome)
+    {
+        var normalized = (predictedOutcome ?? string.Empty).Trim();
+        return normalized.Equals("No BTTS", StringComparison.OrdinalIgnoreCase) ||
+               normalized.Equals("BTTS No", StringComparison.OrdinalIgnoreCase) ||
+               normalized.Equals("No", StringComparison.OrdinalIgnoreCase);
     }
 
     private static string? ResolveSignalKey(string predictionCategory, string predictedOutcome)

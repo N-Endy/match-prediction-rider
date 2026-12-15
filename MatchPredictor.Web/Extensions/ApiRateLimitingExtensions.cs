@@ -29,7 +29,7 @@ public static class ApiRateLimitingExtensions
                     "Rate limit rejected for policy {PolicyName} on {Path} from {ClientKey}.",
                     policyName,
                     context.HttpContext.Request.Path,
-                    BuildClientKey(context.HttpContext, fallbackCookieName: null));
+                    BuildClientKey(context.HttpContext));
 
                 if (context.HttpContext.Request.Path.StartsWithSegments("/api"))
                 {
@@ -43,7 +43,7 @@ public static class ApiRateLimitingExtensions
             options.AddPolicy(
                 RateLimitPolicies.AiChat,
                 httpContext => RateLimitPartition.GetSlidingWindowLimiter(
-                    BuildClientKey(httpContext, AiChatAuthDefaults.SessionCookieName),
+                    BuildClientKey(httpContext),
                     _ => new SlidingWindowRateLimiterOptions
                     {
                         PermitLimit = 12,
@@ -55,9 +55,48 @@ public static class ApiRateLimitingExtensions
                     }));
 
             options.AddPolicy(
+                RateLimitPolicies.QuickSlip,
+                httpContext => RateLimitPartition.GetFixedWindowLimiter(
+                    BuildClientKey(httpContext),
+                    _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = 6,
+                        Window = TimeSpan.FromMinutes(1),
+                        QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                        QueueLimit = 0,
+                        AutoReplenishment = true
+                    }));
+
+            options.AddPolicy(
+                RateLimitPolicies.AiTipster,
+                httpContext => RateLimitPartition.GetFixedWindowLimiter(
+                    BuildClientKey(httpContext),
+                    _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = 20,
+                        Window = TimeSpan.FromMinutes(1),
+                        QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                        QueueLimit = 0,
+                        AutoReplenishment = true
+                    }));
+
+            options.AddPolicy(
+                RateLimitPolicies.Contact,
+                httpContext => RateLimitPartition.GetFixedWindowLimiter(
+                    BuildClientKey(httpContext),
+                    _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = 5,
+                        Window = TimeSpan.FromMinutes(1),
+                        QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                        QueueLimit = 0,
+                        AutoReplenishment = true
+                    }));
+
+            options.AddPolicy(
                 RateLimitPolicies.Booking,
                 httpContext => RateLimitPartition.GetFixedWindowLimiter(
-                    BuildClientKey(httpContext, "MP_VISITOR_SESSION"),
+                    BuildClientKey(httpContext),
                     _ => new FixedWindowRateLimiterOptions
                     {
                         PermitLimit = 6,
@@ -70,7 +109,7 @@ public static class ApiRateLimitingExtensions
             options.AddPolicy(
                 RateLimitPolicies.Tracking,
                 httpContext => RateLimitPartition.GetTokenBucketLimiter(
-                    BuildClientKey(httpContext, "MP_VISITOR_SESSION"),
+                    BuildClientKey(httpContext),
                     _ => new TokenBucketRateLimiterOptions
                     {
                         TokenLimit = 120,
@@ -84,7 +123,7 @@ public static class ApiRateLimitingExtensions
             options.AddPolicy(
                 RateLimitPolicies.ValueBets,
                 httpContext => RateLimitPartition.GetFixedWindowLimiter(
-                    BuildClientKey(httpContext, "MP_VISITOR_SESSION"),
+                    BuildClientKey(httpContext),
                     _ => new FixedWindowRateLimiterOptions
                     {
                         PermitLimit = 10,
@@ -98,25 +137,11 @@ public static class ApiRateLimitingExtensions
         return services;
     }
 
-    private static string BuildClientKey(HttpContext httpContext, string? fallbackCookieName)
+    private static string BuildClientKey(HttpContext httpContext)
     {
-        if (!string.IsNullOrWhiteSpace(fallbackCookieName) &&
-            httpContext.Request.Cookies.TryGetValue(fallbackCookieName, out var cookieValue) &&
-            !string.IsNullOrWhiteSpace(cookieValue))
-        {
-            return $"cookie:{fallbackCookieName}:{cookieValue}";
-        }
-
-        var forwardedFor = httpContext.Request.Headers["X-Forwarded-For"].FirstOrDefault();
-        if (!string.IsNullOrWhiteSpace(forwardedFor))
-        {
-            var forwardedKey = forwardedFor.Split(',', 2)[0].Trim();
-            if (!string.IsNullOrWhiteSpace(forwardedKey))
-            {
-                return $"ip:{forwardedKey}";
-            }
-        }
-
+        // Always partition by the resolved RemoteIpAddress (populated by UseForwardedHeaders
+        // with ForwardLimit = 1). Never trust raw client cookies or unvalidated X-Forwarded-For,
+        // which allow callers to rotate values per request and bypass rate limits.
         return $"ip:{httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown"}";
     }
 }

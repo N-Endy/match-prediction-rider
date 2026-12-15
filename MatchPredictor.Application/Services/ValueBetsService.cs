@@ -524,6 +524,30 @@ public class ValueBetsService : IValueBetsService
             selected.Add(bestDoubleChanceCandidate);
         }
 
+        var bestDrawCandidate = candidateList
+            .Where(candidate => candidate.PredictionCategory == "Draw")
+            .OrderByDescending(candidate => candidate.ExpectedValuePercent)
+            .ThenByDescending(candidate => candidate.Edge)
+            .ThenByDescending(candidate => candidate.MathematicalProbability)
+            .FirstOrDefault();
+
+        if (bestDrawCandidate != null)
+        {
+            selected.Add(bestDrawCandidate);
+        }
+
+        var bestOver05HtCandidate = candidateList
+            .Where(candidate => candidate.PredictionCategory == "Over0.5HT")
+            .OrderByDescending(candidate => candidate.ExpectedValuePercent)
+            .ThenByDescending(candidate => candidate.Edge)
+            .ThenByDescending(candidate => candidate.MathematicalProbability)
+            .FirstOrDefault();
+
+        if (bestOver05HtCandidate != null)
+        {
+            selected.Add(bestOver05HtCandidate);
+        }
+
         selected.AddRange(candidateList.Where(candidate => candidate.PredictionCategory == "BothTeamsScore"));
         return selected;
     }
@@ -540,6 +564,7 @@ public class ValueBetsService : IValueBetsService
             PredictionMarket.AwayWin => _thresholdTuningService.GetThresholdDecision(PredictionMarket.AwayWin, _settings.AwayWinStrong),
             PredictionMarket.Over15Goals => _thresholdTuningService.GetThresholdDecision(PredictionMarket.Over15Goals, _settings.OverOneFiveStrongThreshold),
             PredictionMarket.DoubleChance => _thresholdTuningService.GetThresholdDecision(PredictionMarket.DoubleChance, _settings.DoubleChanceStrongThreshold),
+            PredictionMarket.Over05HalfTime => _thresholdTuningService.GetThresholdDecision(PredictionMarket.Over05HalfTime, _settings.Over05HalfTimeStrongThreshold),
             _ => new ThresholdDecision
             {
                 Threshold = 1.0,
@@ -813,6 +838,21 @@ public class ValueBetsService : IValueBetsService
             !string.Equals(prediction.ActualOutcome, "Unknown", StringComparison.OrdinalIgnoreCase))
         {
             return prediction.ActualOutcome;
+        }
+
+        if (string.Equals(prediction.PredictionCategory, "Over0.5HT", StringComparison.OrdinalIgnoreCase))
+        {
+            if (TryParseScore(prediction.HalfTimeScore, out var htHome, out var htAway))
+            {
+                return htHome + htAway >= 1 ? "Over 0.5 HT" : "Under 0.5 HT";
+            }
+
+            if (TryParseScore(prediction.ActualScore, out var ftHome, out var ftAway) && ftHome == 0 && ftAway == 0)
+            {
+                return "Under 0.5 HT";
+            }
+
+            return null;
         }
 
         if (!TryParseScore(prediction.ActualScore, out var homeGoals, out var awayGoals))

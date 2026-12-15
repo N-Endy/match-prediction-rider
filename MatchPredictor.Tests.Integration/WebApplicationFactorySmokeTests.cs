@@ -382,7 +382,8 @@ public class WebApplicationFactorySmokeTests
                         ["ENABLE_USER_TRACKING"] = "false",
                         ["SKIP_STARTUP_INITIALIZATION"] = "true",
                         ["Hangfire:Username"] = "test",
-                        ["Hangfire:Password"] = "test"
+                        ["Hangfire:Password"] = "test",
+                        ["AdminSettings:SelectionsPasskey"] = "mp-synergy-owner-2026"
                     });
                 });
                 builder.ConfigureServices(services =>

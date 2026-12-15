@@ -393,12 +393,37 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
             .Where(p => p.IsShadow && marketsToReplace.Contains(p.Market))
             .ToListAsync(cancellationToken);
 
-        _dbContext.MarketMlModelProfiles.RemoveRange(existingChallengers);
-        await _dbContext.MarketMlModelProfiles.AddRangeAsync(challengerProfiles, cancellationToken);
-        await _dbContext.SaveChangesAsync(cancellationToken);
+        // Preserve active shadow challengers that have not yet reached the promotion sample floor
+        // (and are under 30 days old with a matching feature schema) so weekly retraining does not
+        // starve lower-volume markets of promotion opportunities.
+        var maxActiveShadowAge = TimeSpan.FromDays(30);
+        var preservedMarkets = existingChallengers
+            .Where(existing =>
+                existing.ShadowSampleCount < ModelPromotionGate.DefaultMinimumSampleCount &&
+                string.Equals(existing.FeatureSchemaJson, _expectedFeatureSchemaJson, StringComparison.Ordinal) &&
+                (DateTime.UtcNow - existing.UpdatedAtUtc) < maxActiveShadowAge)
+            .Select(existing => existing.Market)
+            .ToHashSet();
 
-        _challengerEngines = null;
-        _logger.LogInformation("Trained {Count} challenger ML models in shadow mode.", challengerProfiles.Count);
+        var challengersToRemove = existingChallengers
+            .Where(existing => !preservedMarkets.Contains(existing.Market))
+            .ToList();
+        var challengersToAdd = challengerProfiles
+            .Where(profile => !preservedMarkets.Contains(profile.Market))
+            .ToList();
+
+        if (challengersToAdd.Count > 0 || challengersToRemove.Count > 0)
+        {
+            _dbContext.MarketMlModelProfiles.RemoveRange(challengersToRemove);
+            await _dbContext.MarketMlModelProfiles.AddRangeAsync(challengersToAdd, cancellationToken);
+            await _dbContext.SaveChangesAsync(cancellationToken);
+            _challengerEngines = null;
+        }
+
+        _logger.LogInformation(
+            "Challenger ML training complete: replaced {ReplacedCount}, preserved in-progress {PreservedCount}.",
+            challengersToAdd.Count,
+            preservedMarkets.Count);
     }
 
     public async Task LogShadowPredictionAsync(

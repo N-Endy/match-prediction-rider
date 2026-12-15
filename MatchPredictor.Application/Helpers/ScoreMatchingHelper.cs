@@ -53,7 +53,7 @@ public static class ScoreMatchingHelper
                     "Under2.5Goals"  => DetermineOver25Outcome(match.Score),
                     "Over1.5Goals"   => DetermineOver15Outcome(match.Score),
                     "DoubleChance"   => DetermineDoubleChanceOutcome(match.Score),
-                    "Over0.5HT"      => DetermineOver05HalfTimeOutcome(null, match.Score, match.IsLive),
+                    "Over0.5HT"      => DetermineOver05HalfTimeOutcome(match.HalfTimeScore, match.Score, match.IsLive),
                     "StraightWin"    => DetermineStraightWinOutcome(match.Score),
                     _                => null
                 };

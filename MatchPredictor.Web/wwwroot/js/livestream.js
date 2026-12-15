@@ -106,8 +106,13 @@ async function openStreamModal(streamId, homeTeam, awayTeam) {
     const modalTitle = document.getElementById("streamModalLabel");
     const iframeContainer = document.getElementById("streamIframeContainer");
 
-    // Update UI
-    modalTitle.innerHTML = `<i class="fas fa-satellite-dish" style="color: #ef4444; margin-right: 8px;"></i> ${homeTeam} vs ${awayTeam} - Live Stream`;
+    // Update UI safely without raw HTML interpolation
+    modalTitle.textContent = '';
+    const icon = document.createElement('i');
+    icon.className = 'fas fa-satellite-dish';
+    icon.style.cssText = 'color: #ef4444; margin-right: 8px;';
+    modalTitle.appendChild(icon);
+    modalTitle.appendChild(document.createTextNode(` ${homeTeam || ''} vs ${awayTeam || ''} - Live Stream`));
     iframeContainer.innerHTML = '<div class="mp-stream-loading" id="streamLoadingIndicator"><i class="fas fa-spinner fa-spin" style="font-size: 2rem; color: #3b82f6;"></i><p style="margin-top: 10px; color: #94a3b8; font-size: 0.9rem;">Loading Video...</p></div>';
 
     // Show modal instantly
@@ -116,7 +121,7 @@ async function openStreamModal(streamId, homeTeam, awayTeam) {
 
     // Fetch embed URL
     try {
-        const response = await fetch(`https://api.sportsrc.org/?data=detail&category=football&id=${streamId}`);
+        const response = await fetch(`https://api.sportsrc.org/?data=detail&category=football&id=${encodeURIComponent(streamId)}`);
         const result = await response.json();
 
         if (result.success && result.data && result.data.sources && result.data.sources.length > 0) {
@@ -125,7 +130,31 @@ async function openStreamModal(streamId, homeTeam, awayTeam) {
                 || result.data.sources.find(s => s.language === "English")
                 || result.data.sources[0];
 
-            iframeContainer.innerHTML = `<iframe id="streamFrame" src="${bestSource.embedUrl}" allowfullscreen scrolling="no" allow="encrypted-media" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: none;"></iframe>`;
+            let validEmbedUrl = null;
+            try {
+                const parsed = new URL(bestSource.embedUrl);
+                if (parsed.protocol === 'https:') {
+                    validEmbedUrl = parsed.toString();
+                }
+            } catch {
+                validEmbedUrl = null;
+            }
+
+            if (validEmbedUrl) {
+                iframeContainer.textContent = '';
+                const iframe = document.createElement('iframe');
+                iframe.id = 'streamFrame';
+                iframe.src = validEmbedUrl;
+                iframe.setAttribute('allowfullscreen', '');
+                iframe.setAttribute('scrolling', 'no');
+                iframe.setAttribute('allow', 'encrypted-media');
+                iframe.setAttribute('referrerpolicy', 'no-referrer');
+                iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-presentation allow-forms');
+                iframe.style.cssText = 'position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: none;';
+                iframeContainer.appendChild(iframe);
+            } else {
+                iframeContainer.innerHTML = '<div style="position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); color: #f59e0b;">Stream is currently offline or unavailable.</div>';
+            }
         } else {
             iframeContainer.innerHTML = '<div style="position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); color: #f59e0b;">Stream is currently offline or unavailable.</div>';
         }

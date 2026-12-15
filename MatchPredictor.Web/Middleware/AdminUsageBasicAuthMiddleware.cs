@@ -44,10 +44,12 @@ public class AdminUsageBasicAuthMiddleware
         var password = _configuration["UsageDashboard:Password"]
                        ?? _configuration["Hangfire:Password"];
 
+        var hasConfiguredCredentials = !IsPlaceholderOrEmpty(username) &&
+                                       !IsPlaceholderOrEmpty(password);
+
         var authHeader = context.Request.Headers.Authorization.ToString();
-        var hasValidBasicAuth = !string.IsNullOrWhiteSpace(username) &&
-                                !string.IsNullOrWhiteSpace(password) &&
-                                TryValidateBasicAuth(authHeader, username, password);
+        var hasValidBasicAuth = hasConfiguredCredentials &&
+                                TryValidateBasicAuth(authHeader, username!, password!);
         var hasValidTicket = _adminUiTicketService.IsAuthenticated(context);
 
         if (hasValidBasicAuth || hasValidTicket)
@@ -72,7 +74,7 @@ public class AdminUsageBasicAuthMiddleware
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password))
+        if (!hasConfiguredCredentials)
         {
             _logger.LogError("Admin dashboard credentials are not configured. Denying access to {Path}.", context.Request.Path);
             context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
@@ -80,14 +82,18 @@ public class AdminUsageBasicAuthMiddleware
             return;
         }
 
-        if (!hasValidBasicAuth)
+        // Allow operators who already authenticated via Basic Auth (and hold the encrypted
+        // HttpOnly SameSite=Strict MP_ADMIN_UI cookie) to call /admin/api/score-link/* from
+        // public prediction cards where browsers do not attach cached Basic Auth headers.
+        var isAdminScoreLinkApi = context.Request.Path.StartsWithSegments("/admin/api/score-link", StringComparison.OrdinalIgnoreCase);
+        if (!hasValidBasicAuth && !(isAdminScoreLinkApi && hasValidTicket))
         {
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
             context.Response.Headers.WWWAuthenticate = "Basic realm=\"Admin Dashboard\"";
             return;
         }
 
-        if (!hasValidTicket)
+        if (hasValidBasicAuth && !hasValidTicket)
         {
             _adminUiTicketService.SignIn(context);
         }
@@ -117,6 +123,20 @@ public class AdminUsageBasicAuthMiddleware
         {
             return false;
         }
+    }
+
+    internal static bool IsPlaceholderOrEmpty(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return true;
+        }
+
+        var trimmed = value.Trim();
+        return trimmed.StartsWith("(set via", StringComparison.OrdinalIgnoreCase) ||
+               trimmed.StartsWith("(stored in", StringComparison.OrdinalIgnoreCase) ||
+               trimmed.StartsWith("Use env var", StringComparison.OrdinalIgnoreCase) ||
+               trimmed.Equals("CHANGE_ME", StringComparison.OrdinalIgnoreCase);
     }
 
     internal static bool FixedTimeEquals(string provided, string expected)

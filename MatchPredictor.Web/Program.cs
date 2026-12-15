@@ -35,14 +35,10 @@ builder.Services.AddHttpClient();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<OperationalStartupState>();
 
+builder.Configuration.AddRailwayEnvironmentAliases();
+
 builder.Services.AddHttpClientServices();
 builder.Services.AddRedisMemoryCache(builder.Configuration);
-
-builder.Configuration
-    .AddJsonFile("appsettings.json", optional: false, reloadOnChange: true)
-    .AddJsonFile($"appsettings.{builder.Environment.EnvironmentName}.json", optional: true, reloadOnChange: true)
-    .AddEnvironmentVariables()
-    .AddRailwayEnvironmentAliases();
 
 var runtimeMode = RuntimeModeOptions.FromConfiguration(builder.Configuration);
 if (builder.Environment.IsEnvironment("Testing"))
@@ -246,7 +242,12 @@ builder.Services.Configure<MatchPredictor.Domain.Models.ProbabilityCalculatorSet
 // Configure Hangfire
 builder.Services.AddLogging();
 builder.Services.AddSingleton<LogFailureAttribute>();
-builder.Services.AddSingleton<IJobFilterProvider, DependencyInjectionFilterProvider>();
+var hangfireInterfaceMap = builder.Services
+    .Where(d => d.ServiceType.IsInterface && d.ImplementationType is not null)
+    .GroupBy(d => d.ServiceType)
+    .ToDictionary(g => g.Key, g => g.Last().ImplementationType!);
+builder.Services.AddSingleton<IJobFilterProvider>(sp =>
+    new DependencyInjectionFilterProvider(sp, hangfireInterfaceMap));
 
 builder.Services.AddHangfire((_, config) =>
 {
@@ -354,7 +355,7 @@ using (var scope = app.Services.CreateScope())
 }
 
 // Register recurring Hangfire jobs only on the worker service (unless external cron is enabled)
-if (runtimeMode.RunBackgroundJobs)
+if (runtimeMode.RunBackgroundJobs && !skipStartupInitialization)
 {
     using var scope = app.Services.CreateScope();
     var recurringJobs = scope.ServiceProvider.GetRequiredService<IRecurringJobManager>();
@@ -396,7 +397,7 @@ else
 }
 
 // Auto-trigger initial data scraping only on the worker service
-if (runtimeMode.RunBackgroundJobs)
+if (runtimeMode.RunBackgroundJobs && !skipStartupInitialization && !runtimeMode.UseExternalCron)
 {
     using var scope = app.Services.CreateScope();
     var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
@@ -548,6 +549,7 @@ app.MapGet("/sitemap.xml", async (
         ($"{origin}/predictions/btts", "daily", "0.8", null),
         ($"{origin}/predictions/straightwin", "daily", "0.8", null),
         ($"{origin}/predictions/over15", "daily", "0.8", null),
+        ($"{origin}/predictions/over05ht", "daily", "0.8", null),
         ($"{origin}/predictions/over2", "daily", "0.8", null),
         ($"{origin}/predictions/under2", "daily", "0.8", null),
         ($"{origin}/predictions/doublechance", "daily", "0.8", null),
@@ -557,7 +559,7 @@ app.MapGet("/sitemap.xml", async (
         ($"{origin}/faq", "monthly", "0.6", "2026-12-07"),
         ($"{origin}/contact", "monthly", "0.5", "2026-12-10"),
         ($"{origin}/terms", "yearly", "0.4", "2026-09-19"),
-        ($"{origin}/Privacy", "yearly", "0.4", "2026-09-03")
+        ($"{origin}/privacy", "yearly", "0.4", "2026-09-03")
     };
 
     var seenSlugs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

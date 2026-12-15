@@ -1,9 +1,15 @@
 using MatchPredictor.Domain.Interfaces;
 using MatchPredictor.Domain.Models;
+using MatchPredictor.Web.Configuration;
+using MatchPredictor.Web.Services;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.AspNetCore.OutputCaching;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace MatchPredictor.Web.Pages;
 
+[OutputCache(PolicyName = PublicPageOutputCachePolicy.PolicyName)]
+[EnableRateLimiting(RateLimitPolicies.AiTipster)]
 public class AiTipsterModel : PageModel
 {
     private readonly IOperationsTipsterService _tipsterService;

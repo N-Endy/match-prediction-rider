@@ -34,9 +34,7 @@ public static class BetslipSelectionHitMapper
             return BetslipSelectionHitStatus.Live;
         }
 
-        var settled = !string.IsNullOrWhiteSpace(prediction.ActualScore)
-                      || !string.IsNullOrWhiteSpace(prediction.ActualOutcome);
-        if (!settled)
+        if (!IsSettled(prediction))
         {
             return BetslipSelectionHitStatus.Pending;
         }

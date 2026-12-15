@@ -1,5 +1,6 @@
 using MatchPredictor.Domain.Interfaces;
 using MatchPredictor.Domain.Models;
+using MatchPredictor.Web.Services;
 using Microsoft.AspNetCore.Mvc;
 
 namespace MatchPredictor.Web.Api;
@@ -20,6 +21,11 @@ public sealed class AdminScoreLinkController : ControllerBase
         [FromQuery] string? predictionIds,
         CancellationToken cancellationToken)
     {
+        if (!IsAuthenticatedAdminOperator())
+        {
+            return Unauthorized();
+        }
+
         var ids = ParseIds(predictionIds);
         if (ids.Count == 0)
         {
@@ -35,6 +41,16 @@ public sealed class AdminScoreLinkController : ControllerBase
         [FromBody] ManualScoreConfirmRequest request,
         CancellationToken cancellationToken)
     {
+        if (!IsAuthenticatedAdminOperator())
+        {
+            return Unauthorized();
+        }
+
+        if (!IsSameOriginRequest())
+        {
+            return Forbid();
+        }
+
         var result = await _manualScoreLinkService.ConfirmAsync(request, cancellationToken);
         if (!result.Success)
         {
@@ -42,6 +58,36 @@ public sealed class AdminScoreLinkController : ControllerBase
         }
 
         return Ok(result);
+    }
+
+    private bool IsAuthenticatedAdminOperator()
+    {
+        return HttpContext?.Items.TryGetValue(AdminOperatorKeys.HttpContextItem, out var isAdmin) == true &&
+               isAdmin is true;
+    }
+
+    private bool IsSameOriginRequest()
+    {
+        if (HttpContext is null)
+        {
+            return true;
+        }
+
+        var origin = HttpContext.Request.Headers.Origin.ToString();
+        if (!string.IsNullOrWhiteSpace(origin))
+        {
+            if (!Uri.TryCreate(origin, UriKind.Absolute, out var originUri))
+            {
+                return false;
+            }
+
+            if (!string.Equals(originUri.Host, HttpContext.Request.Host.Host, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static List<int> ParseIds(string? predictionIds)

@@ -47,9 +47,9 @@
             <span>Confidence</span>
             <select name="ConfidenceBand" class="mp-filter-select">
                 <option value="all" selected="@(Model.ConfidenceBand == "all" ? "selected" : null)">All levels</option>
-                <option value="watch" selected="@(Model.ConfidenceBand == "watch" ? "selected" : null)">60%+</option>
-                <option value="strong" selected="@(Model.ConfidenceBand == "strong" ? "selected" : null)">70%+</option>
-                <option value="elite" selected="@(Model.ConfidenceBand == "elite" ? "selected" : null)">80%+</option>
+                <option value="watch" selected="@(Model.ConfidenceBand == "watch" ? "selected" : null)">@((int)Math.Round(Model.WatchConfidenceThreshold * 100m))%+</option>
+                <option value="strong" selected="@(Model.ConfidenceBand == "strong" ? "selected" : null)">@((int)Math.Round(Model.StrongConfidenceThreshold * 100m))%+</option>
+                <option value="elite" selected="@(Model.ConfidenceBand == "elite" ? "selected" : null)">@((int)Math.Round(Model.EliteConfidenceThreshold * 100m))%+</option>
             </select>
         </label>
     </div>

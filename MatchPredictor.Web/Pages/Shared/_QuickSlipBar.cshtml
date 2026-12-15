@@ -50,12 +50,6 @@
                 <button type="button" class="mp-qs-dismiss-btn" onclick="window.dismissQuickSlipStaged()" title="Dismiss preview">✕</button>
             </div>
 
-            <!-- Clarification Questions (if needed) -->
-            <div id="quickSlipQuestions" class="mp-qs-questions-bar d-none">
-                <span class="mp-qs-q-label">Needs clarification:</span>
-                <div id="quickSlipQuestionChips" class="mp-qs-q-chips"></div>
-            </div>
-
             <!-- Staged Legs List -->
             <div id="quickSlipLegsList" class="mp-qs-legs-list"></div>
 
@@ -66,10 +60,16 @@
                 <button type="button" id="quickSlipReplaceBtn" class="mp-qs-action-btn mp-qs-btn-replace" onclick="window.applyQuickSlip('replace')">
                     🔄 Replace Current Slip
                 </button>
-                <button type="button" class="mp-qs-action-btn mp-qs-btn-cancel" onclick="window.dismissQuickSlipStaged()">
+                <button type="button" id="quickSlipCancelBtn" class="mp-qs-action-btn mp-qs-btn-cancel" onclick="window.dismissQuickSlipStaged()">
                     Cancel
                 </button>
             </div>
+        </div>
+
+        <!-- Clarification Questions (rendered outside staged container so they remain visible when no legs are staged) -->
+        <div id="quickSlipQuestions" class="mp-qs-questions-bar d-none">
+            <span class="mp-qs-q-label">Needs clarification:</span>
+            <div id="quickSlipQuestionChips" class="mp-qs-q-chips"></div>
         </div>
 
         <!-- Error Feedback -->

@@ -41,7 +41,7 @@ public class AiChatAuthTicketServiceTests
         var responseCookies = requestContext.Response.Headers.SetCookie.ToArray();
 
         Assert.False(isValid);
-        Assert.Contains(responseCookies, cookie => cookie.Contains($"{AiChatAuthDefaults.AuthCookieName}=;", StringComparison.Ordinal));
+        Assert.Contains(responseCookies, cookie => cookie != null && cookie.Contains($"{AiChatAuthDefaults.AuthCookieName}=;", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -73,8 +73,8 @@ public class AiChatAuthTicketServiceTests
         service.SignOut(logoutContext);
         var responseCookies = logoutContext.Response.Headers.SetCookie.ToArray();
 
-        Assert.Contains(responseCookies, cookie => cookie.Contains($"{AiChatAuthDefaults.AuthCookieName}=;", StringComparison.Ordinal));
-        Assert.Contains(responseCookies, cookie => cookie.Contains($"{AiChatAuthDefaults.SessionCookieName}=;", StringComparison.Ordinal));
+        Assert.Contains(responseCookies, cookie => cookie != null && cookie.Contains($"{AiChatAuthDefaults.AuthCookieName}=;", StringComparison.Ordinal));
+        Assert.Contains(responseCookies, cookie => cookie != null && cookie.Contains($"{AiChatAuthDefaults.SessionCookieName}=;", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -133,7 +133,7 @@ public class AiChatAuthTicketServiceTests
         var responseCookies = sourceContext.Response.Headers.SetCookie.ToArray();
         context.Request.Headers.Cookie = string.Join(
             "; ",
-            responseCookies.Select(cookie => cookie.Split(';', 2)[0]));
+            responseCookies.Where(cookie => !string.IsNullOrWhiteSpace(cookie)).Select(cookie => cookie!.Split(';', 2)[0]));
         return context;
     }
 

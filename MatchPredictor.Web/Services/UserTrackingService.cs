@@ -25,7 +25,8 @@ public class UserTrackingService : IUserTrackingService
         "add_to_cart",
         "clear_cart",
         "open_betslip",
-        "copy_booking_code"
+        "copy_booking_code",
+        "quick_slip_ai_parse"
     };
 
     private readonly ApplicationDbContext _dbContext;
@@ -371,7 +372,8 @@ public class UserTrackingService : IUserTrackingService
 
     private static bool ResolveTrackingEnabled(IConfiguration configuration)
     {
-        var rawValue = configuration["ENABLE_USER_TRACKING"];
+        var rawValue = configuration["ENABLE_USER_TRACKING"]
+                       ?? configuration["USER_TRACKING_ENABLED"];
         if (bool.TryParse(rawValue, out var parsed))
         {
             return parsed;
