@@ -6,6 +6,7 @@ public static class BetslipKinds
 {
     public const int BankerSlipNumber = 0;
     public const int RolloverSlipNumber = 10;
+    public const int SmartAccaSlipNumber = 15;
     public const int SgmSlipNumber = 20;
     public const string DrawsTierLabel = "AI Draws (5)";
 
@@ -45,6 +46,11 @@ public static class BetslipKinds
         !slip.IsPrivate &&
         string.Equals(slip.TierLabel, DrawsTierLabel, StringComparison.Ordinal);
 
+    public static bool IsSmartAccaSlip(Betslip slip) =>
+        !slip.IsPrivate &&
+        (slip.SlipNumber == SmartAccaSlipNumber ||
+        slip.TierLabel.StartsWith("Smart Acca", StringComparison.OrdinalIgnoreCase));
+
     public static bool IsBetBuilderSlip(Betslip slip) =>
         !slip.IsPrivate &&
         (slip.SlipNumber == SgmSlipNumber ||
@@ -52,13 +58,14 @@ public static class BetslipKinds
         slip.TierLabel.Contains("SGM", StringComparison.OrdinalIgnoreCase));
 
     public static bool IsLadderSlip(Betslip slip) =>
-        !slip.IsPrivate && !IsSynergySlip(slip) && !IsRolloverSlip(slip) && !IsBankerSlip(slip) && !IsDrawSlip(slip) && !IsBetBuilderSlip(slip);
+        !slip.IsPrivate && !IsSynergySlip(slip) && !IsRolloverSlip(slip) && !IsBankerSlip(slip) && !IsSmartAccaSlip(slip) && !IsDrawSlip(slip) && !IsBetBuilderSlip(slip);
 
     public static bool MatchesSection(Betslip slip, BetslipRecordSection section) =>
         section switch
         {
             BetslipRecordSection.Rollover => IsRolloverSlip(slip),
             BetslipRecordSection.Banker => IsBankerSlip(slip),
+            BetslipRecordSection.SmartAcca => IsSmartAccaSlip(slip),
             BetslipRecordSection.Ladder => IsLadderSlip(slip),
             BetslipRecordSection.BetBuilder => IsBetBuilderSlip(slip),
             BetslipRecordSection.AiDraws => IsDrawSlip(slip),
@@ -70,6 +77,7 @@ public static class BetslipKinds
         {
             BetslipRecordSection.Rollover => "rollover",
             BetslipRecordSection.Banker => "banker",
+            BetslipRecordSection.SmartAcca => "smartacca",
             BetslipRecordSection.Ladder => "ladder",
             BetslipRecordSection.BetBuilder => "betbuilder",
             BetslipRecordSection.AiDraws => "draws",
@@ -81,6 +89,7 @@ public static class BetslipKinds
         {
             BetslipRecordSection.Rollover => "Rollover",
             BetslipRecordSection.Banker => "Banker",
+            BetslipRecordSection.SmartAcca => "Smart Acca",
             BetslipRecordSection.Ladder => "Ladder",
             BetslipRecordSection.BetBuilder => "Bet Builder",
             BetslipRecordSection.AiDraws => "AI Draws",
@@ -91,6 +100,7 @@ public static class BetslipKinds
         value?.Trim().ToLowerInvariant() switch
         {
             "rollover" => BetslipRecordSection.Rollover,
+            "smartacca" or "smart-acca" or "smart" => BetslipRecordSection.SmartAcca,
             "ladder" => BetslipRecordSection.Ladder,
             "betbuilder" or "bet-builder" or "sgm" or "builder" => BetslipRecordSection.BetBuilder,
             "draws" or "aidraws" or "ai-draws" or "ai draws" => BetslipRecordSection.AiDraws,

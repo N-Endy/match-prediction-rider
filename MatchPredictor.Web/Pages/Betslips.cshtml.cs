@@ -8,6 +8,8 @@ using MatchPredictor.Web.Configuration;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.OutputCaching;
+using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace MatchPredictor.Web.Pages;
@@ -15,21 +17,37 @@ namespace MatchPredictor.Web.Pages;
 [OutputCache(PolicyName = PublicPageOutputCachePolicy.PolicyName)]
 public class BetslipsModel : PageModel
 {
+    private const string ValueSinglesCacheKey = "betslips:value-singles:v1";
+    private static readonly TimeSpan ValueSinglesCacheTtl = TimeSpan.FromMinutes(3);
+
     private readonly IBetslipQueries _betslipQueries;
     private readonly BetslipSettings _settings;
+    private readonly IValueBetsService? _valueBetsService;
+    private readonly IMemoryCache? _memoryCache;
+    private readonly ILogger<BetslipsModel>? _logger;
 
-    public BetslipsModel(IBetslipQueries betslipQueries, IOptions<BetslipSettings> betslipOptions)
+    public BetslipsModel(
+        IBetslipQueries betslipQueries,
+        IOptions<BetslipSettings> betslipOptions,
+        IValueBetsService? valueBetsService = null,
+        IMemoryCache? memoryCache = null,
+        ILogger<BetslipsModel>? logger = null)
     {
         _betslipQueries = betslipQueries;
         _settings = betslipOptions.Value;
+        _valueBetsService = valueBetsService;
+        _memoryCache = memoryCache;
+        _logger = logger;
     }
 
     public BetslipSet? CurrentSet { get; private set; }
     public string GeneratedLocalLabel { get; private set; } = string.Empty;
     public Betslip? RolloverSlip { get; private set; }
     public Betslip? BankerSlip { get; private set; }
-    public Betslip? BetBuilderSlip { get; private set; }
+    public Betslip? SmartAccaSlip { get; private set; }
+    public Betslip? AiDrawsSlip { get; private set; }
     public IReadOnlyList<Betslip> OtherSlips { get; private set; } = [];
+    public IReadOnlyList<ValueBetDto> ValueSingles { get; private set; } = [];
     public decimal ReferenceStakeNaira { get; private set; } = 100m;
     public IReadOnlyList<string> AvailableTodayRuns { get; private set; } = [];
     public string SelectedRun { get; private set; } = string.Empty;
@@ -52,6 +70,7 @@ public class BetslipsModel : PageModel
     {
         ApplyStake();
         await LoadCurrentSetAsync(run, ct);
+        await LoadValueSinglesAsync(ct);
         await LoadRecordsAsync(record, date, month, loadResults: true, autoSelectLatest: date is null, ct);
     }
 
@@ -162,13 +181,70 @@ public class BetslipsModel : PageModel
         BankerSlip = CurrentSet.Slips
             .FirstOrDefault(s => !s.IsPrivate && BetslipKinds.IsBankerSlip(s));
 
-        BetBuilderSlip = CurrentSet.Slips
-            .FirstOrDefault(s => !s.IsPrivate && BetslipKinds.IsBetBuilderSlip(s));
+        SmartAccaSlip = CurrentSet.Slips
+            .FirstOrDefault(s => !s.IsPrivate && BetslipKinds.IsSmartAccaSlip(s));
+
+        AiDrawsSlip = CurrentSet.Slips
+            .FirstOrDefault(s => !s.IsPrivate && BetslipKinds.IsDrawSlip(s));
 
         OtherSlips = CurrentSet.Slips
-            .Where(s => !s.IsPrivate && s != RolloverSlip && s != BankerSlip && s != BetBuilderSlip)
+            .Where(s => !s.IsPrivate && BetslipKinds.IsLadderSlip(s))
             .OrderBy(s => s.SlipNumber)
             .ToList();
+    }
+
+    private async Task LoadValueSinglesAsync(CancellationToken ct)
+    {
+        if (_valueBetsService is null)
+        {
+            ValueSingles = [];
+            return;
+        }
+
+        if (_memoryCache is not null &&
+            _memoryCache.TryGetValue(ValueSinglesCacheKey, out IReadOnlyList<ValueBetDto>? cached) &&
+            cached is not null)
+        {
+            ValueSingles = cached;
+            return;
+        }
+
+        try
+        {
+            var report = await _valueBetsService.GetValueBetReportAsync(
+                limit: 12,
+                new ValueBetReportOptions
+                {
+                    IncludePerformanceSummary = false,
+                    IncludeAiJustifications = false
+                },
+                ct);
+
+            var nowUtc = DateTime.UtcNow;
+            var spotlight = report.Bets
+                .Where(v =>
+                    !v.ExcludedDueToFixtureExclusivity &&
+                    v.Edge > 0d &&
+                    v.DecimalOdds > 1.05d &&
+                    (!v.MatchDateTimeUtc.HasValue || v.MatchDateTimeUtc.Value > nowUtc.AddMinutes(5)))
+                .OrderByDescending(v => v.ExpectedValuePercent)
+                .ThenByDescending(v => v.Edge)
+                .ThenByDescending(v => v.MathematicalProbability)
+                .Take(5)
+                .ToList();
+
+            ValueSingles = spotlight;
+            _memoryCache?.Set(ValueSinglesCacheKey, (IReadOnlyList<ValueBetDto>)spotlight, ValueSinglesCacheTtl);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            ValueSingles = [];
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "Could not load Value Singles spotlight for /betslips.");
+            ValueSingles = [];
+        }
     }
 
     private async Task LoadRecordsAsync(

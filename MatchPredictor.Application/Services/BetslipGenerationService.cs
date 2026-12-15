@@ -19,6 +19,8 @@ public sealed class BetslipGenerationService : IBetslipGenerationService
     public const string BankerTierLabel = "Banker (5-10x)";
     public const int RolloverSlipNumber = 10;
     public const string RolloverTierLabel = "Rollover (1.30-1.50x)";
+    public const int SmartAccaSlipNumber = BetslipKinds.SmartAccaSlipNumber;
+    public const string SmartAccaTierLabel = "Smart Acca (8-20x)";
     public const string DrawsTierLabel = "AI Draws (5)";
     public const int SgmSlipNumber = 20;
     public const string SgmTierLabel = "Bet Builder (SGM)";
@@ -263,6 +265,18 @@ public sealed class BetslipGenerationService : IBetslipGenerationService
                 if (drawSlip is not null)
                 {
                     composed.Add(drawSlip);
+                }
+            }
+
+            if (settings.EnableSmartAccaSlip)
+            {
+                var smartAcca = ComposeSmartAccaFromPassers(
+                    ExcludeUsedFixtures(mainPassers, usedFixtureKeys),
+                    settings);
+                if (smartAcca is not null)
+                {
+                    composed.Add(smartAcca);
+                    AddFixtureKeys(usedFixtureKeys, [smartAcca]);
                 }
             }
 
@@ -571,6 +585,8 @@ public sealed class BetslipGenerationService : IBetslipGenerationService
     public static bool IsDrawSlip(Betslip slip) => BetslipKinds.IsDrawSlip(slip);
 
     public static bool IsLadderSlip(Betslip slip) => BetslipKinds.IsLadderSlip(slip);
+
+    public static bool IsSmartAccaSlip(Betslip slip) => BetslipKinds.IsSmartAccaSlip(slip);
 
     public static bool IsBetBuilderSlip(Betslip slip) => BetslipKinds.IsBetBuilderSlip(slip);
 
@@ -2316,6 +2332,86 @@ public sealed class BetslipGenerationService : IBetslipGenerationService
             Message = message
         });
         await _dbContext.SaveChangesAsync();
+    }
+
+    private ComposedBetslip? ComposeSmartAccaFromPassers(
+        IReadOnlyList<LiveQuotedCandidate> freshPassers,
+        BetslipSettings settings)
+    {
+        var result = TryComposeSmartAcca(freshPassers, settings);
+        if (result is null)
+        {
+            _logger.LogInformation(
+                "Smart Acca skipped: could not pack an {MinOdds:0.#}-{MaxOdds:0.#}x slip from {PoolCount} unused live-quoted picks.",
+                settings.SmartAccaMinOdds,
+                settings.SmartAccaMaxOdds,
+                freshPassers.Count);
+            return null;
+        }
+
+        var combined = BankerSlipComposer.CalculateCombinedOdds(result.Selections);
+        var tierLabel = result.UsedFallbackRange
+            ? $"Smart Acca ({result.ActiveMinOdds:0.#}-{result.ActiveMaxOdds:0.#}x)"
+            : $"Smart Acca ({settings.SmartAccaMinOdds:0.#}-{settings.SmartAccaMaxOdds:0.#}x)";
+
+        _logger.LogInformation(
+            "Smart Acca composed: {Legs} legs, {CombinedOdds:0.##}x ({RangeKind} range).",
+            result.Selections.Count,
+            combined,
+            result.UsedFallbackRange ? "fallback" : "primary");
+
+        return new ComposedBetslip
+        {
+            SlipNumber = SmartAccaSlipNumber,
+            Title = "Smart Acca",
+            TierLabel = tierLabel,
+            TargetMinSelections = 3,
+            TargetMaxSelections = settings.SmartAccaMaxPicks,
+            Selections = result.Selections.ToList(),
+            ShortfallNote = result.UsedFallbackRange
+                ? $"Widened Smart Acca odds range to {result.ActiveMinOdds:0.#}-{result.ActiveMaxOdds:0.#}x."
+                : null,
+            AiSummary = "Mid-odds 8x–20x accumulator prioritizing higher-tier leagues and strongest model confidence between Banker and Ladder.",
+            TargetCombinedOdds = combined,
+            ActiveMinOdds = result.ActiveMinOdds,
+            ActiveMaxOdds = result.ActiveMaxOdds
+        };
+    }
+
+    private static BankerCompositionResult? TryComposeSmartAcca(
+        IReadOnlyList<LiveQuotedCandidate> passers,
+        BetslipSettings settings)
+    {
+        if (passers.Count < 2)
+        {
+            return null;
+        }
+
+        // Prioritize higher-tier recognizable leagues first, then model research/confidence score.
+        var eligible = passers
+            .Select(p => p.Candidate)
+            .Where(c => (double)c.Confidence >= settings.SmartAccaMinConfidence)
+            .OrderByDescending(c => GetLeagueTierScore(c.League))
+            .ThenByDescending(c => c.ResearchScore ?? ((double)c.Confidence * 100d))
+            .ThenBy(c => c.PredictionId)
+            .ToList();
+
+        if (eligible.Count < 2)
+        {
+            return null;
+        }
+
+        var composed = BankerSlipComposer.Compose(
+            eligible,
+            settings.SmartAccaMinOdds,
+            settings.SmartAccaMaxOdds,
+            settings.SmartAccaFallbackMinOdds,
+            settings.SmartAccaFallbackMaxOdds,
+            settings.SmartAccaMaxPicks,
+            settings.SmartAccaMinConfidence,
+            settings.SmartAccaShortlistSize);
+
+        return composed.IsEmpty ? null : composed;
     }
 
     private ComposedBetslip? ComposeCuratedSgmSlip(IReadOnlyList<Prediction> predictions)

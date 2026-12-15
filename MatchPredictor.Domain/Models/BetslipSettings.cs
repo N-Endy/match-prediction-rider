@@ -15,7 +15,17 @@ public class BetslipSettings
     public int DrawSlipSize { get; set; } = 5;
 
     /// <summary>Whether to generate a curated Same-Game Multi / Bet Builder slip for the marquee match.</summary>
-    public bool EnableCuratedSgmSlip { get; set; } = true;
+    public bool EnableCuratedSgmSlip { get; set; } = false;
+
+    /// <summary>Whether to generate the mid-odds 8x-20x Smart Acca slip between Banker and Ladder.</summary>
+    public bool EnableSmartAccaSlip { get; set; } = true;
+    public double SmartAccaMinOdds { get; set; } = 8.0;
+    public double SmartAccaMaxOdds { get; set; } = 20.0;
+    public double SmartAccaFallbackMinOdds { get; set; } = 6.5;
+    public double SmartAccaFallbackMaxOdds { get; set; } = 24.0;
+    public double SmartAccaMinConfidence { get; set; } = 0.58;
+    public int SmartAccaShortlistSize { get; set; } = 30;
+    public int SmartAccaMaxPicks { get; set; } = 7;
 
     public double BankerMinOdds { get; set; } = 5.0;
     public double BankerMaxOdds { get; set; } = 10.0;

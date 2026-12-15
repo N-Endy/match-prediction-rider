@@ -4,6 +4,7 @@ public enum BetslipRecordSection
 {
     Rollover,
     Banker,
+    SmartAcca,
     Ladder,
     BetBuilder,
     AiDraws

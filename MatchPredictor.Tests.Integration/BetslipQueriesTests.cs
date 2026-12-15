@@ -166,6 +166,7 @@ public class BetslipQueriesTests
             [
                 CreateSlip(BetslipKinds.RolloverSlipNumber, "Rollover (1.20-1.50x)", 1, "Roll Home", "Roll Away"),
                 CreateSlip(BetslipKinds.BankerSlipNumber, "Banker (5-10x)", 2, "Bank Home", "Bank Away"),
+                CreateSlip(BetslipKinds.SmartAccaSlipNumber, "Smart Acca (8-20x)", 6, "Smart Home", "Smart Away"),
                 CreateSlip(1, "Small (2-5)", 3, "Small Home", "Small Away"),
                 CreateSlip(4, "Mega (40-50)", 4, "Mega Home", "Mega Away"),
                 CreateSlip(5, BetslipKinds.DrawsTierLabel, 5, "Draw Home", "Draw Away")
@@ -177,6 +178,7 @@ public class BetslipQueriesTests
         var ladder = await queries.GetSlipsForDateAsync(BetslipRecordSection.Ladder, date);
         var draws = await queries.GetSlipsForDateAsync(BetslipRecordSection.AiDraws, date);
         var rollover = await queries.GetSlipsForDateAsync(BetslipRecordSection.Rollover, date);
+        var smartAcca = await queries.GetSlipsForDateAsync(BetslipRecordSection.SmartAcca, date);
 
         var ladderSlips = Assert.Single(ladder.Runs).Slips;
         Assert.Equal(2, ladderSlips.Count);
@@ -185,6 +187,8 @@ public class BetslipQueriesTests
         Assert.True(BetslipKinds.IsDrawSlip(drawSlip));
         var rolloverSlip = Assert.Single(Assert.Single(rollover.Runs).Slips);
         Assert.True(BetslipKinds.IsRolloverSlip(rolloverSlip));
+        var smartAccaSlip = Assert.Single(Assert.Single(smartAcca.Runs).Slips);
+        Assert.True(BetslipKinds.IsSmartAccaSlip(smartAccaSlip));
     }
 
     [Fact]

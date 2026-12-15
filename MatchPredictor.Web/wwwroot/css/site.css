@@ -4391,6 +4391,187 @@ a:hover {
   box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.15);
 }
 
+.mp-betslip-card-smartacca {
+  border-color: rgba(6, 182, 212, 0.48);
+  box-shadow: 0 0 0 1px rgba(6, 182, 212, 0.18);
+}
+
+.mp-betslip-smartacca-odds {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: var(--radius-sm, 8px);
+  background: rgba(6, 182, 212, 0.1);
+  border: 1px solid rgba(6, 182, 212, 0.32);
+}
+
+.mp-betslip-smartacca-odds-value {
+  font-size: 2rem;
+  font-weight: 800;
+  color: #22d3ee;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.mp-betslip-smartacca-odds-label {
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.mp-value-singles-section {
+  margin-top: 2rem;
+}
+
+.mp-value-singles-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+}
+
+.mp-value-singles-subtext {
+  margin: 0.25rem 0 0;
+  font-size: 0.9rem;
+  color: var(--text-secondary);
+}
+
+.mp-value-singles-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.3rem 0.75rem;
+  border-radius: var(--radius-full, 999px);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: #34d399;
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  white-space: nowrap;
+}
+
+.mp-value-singles-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 1rem;
+}
+
+.mp-value-single-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 1rem 1.1rem;
+  background: var(--bg-card, rgba(15, 23, 42, 0.85));
+  border: 1px solid rgba(16, 185, 129, 0.28);
+  border-radius: var(--radius-md, 12px);
+  transition: border-color 0.2s ease, transform 0.2s ease;
+}
+
+.mp-value-single-card:hover {
+  border-color: rgba(16, 185, 129, 0.55);
+  transform: translateY(-2px);
+}
+
+.mp-value-single-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.mp-value-single-league {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mp-value-single-time {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--text-muted, #94a3b8);
+}
+
+.mp-value-single-teams {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem;
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.mp-value-single-pick-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.45rem 0.65rem;
+  border-radius: var(--radius-sm, 8px);
+  background: rgba(6, 182, 212, 0.08);
+  border: 1px solid rgba(6, 182, 212, 0.24);
+}
+
+.mp-value-single-pick {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: #22d3ee;
+}
+
+.mp-value-single-odds {
+  font-size: 0.95rem;
+  font-weight: 800;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.mp-value-single-metrics {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.mp-value-single-edge {
+  color: #34d399;
+  font-weight: 700;
+}
+
+.mp-value-single-ev {
+  color: #f59e0b;
+  font-weight: 700;
+}
+
+.mp-value-single-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: auto;
+  padding-top: 0.4rem;
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+.mp-value-single-source {
+  font-size: 0.74rem;
+  color: var(--text-muted, #94a3b8);
+}
+
+.mp-value-single-add {
+  padding: 0.35rem 0.7rem;
+  font-size: 0.78rem;
+}
+
 .mp-betslip-sgm-odds {
   display: flex;
   align-items: baseline;

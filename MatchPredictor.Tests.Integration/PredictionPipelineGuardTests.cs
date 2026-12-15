@@ -446,6 +446,13 @@ public class PredictionPipelineGuardTests
         {
             var response = await client.GetAsync(route);
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+            if (route == "/betslips")
+            {
+                var betslipsHtml = await response.Content.ReadAsStringAsync();
+                Assert.Contains("data-record-section=\"smartacca\"", betslipsHtml);
+                Assert.DoesNotContain("data-record-section=\"betbuilder\"", betslipsHtml);
+            }
         }
     }
 

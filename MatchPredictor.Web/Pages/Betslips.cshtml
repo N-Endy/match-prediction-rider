@@ -1,9 +1,13 @@
 @page "/betslips"
 @model MatchPredictor.Web.Pages.BetslipsModel
 @using MatchPredictor.Domain.Models
+@using MatchPredictor.Infrastructure.Configuration
+@using System.Globalization
+@inject Microsoft.Extensions.Configuration.IConfiguration Configuration
 @{
+    var reviewSafe = Configuration.IsReviewSafePublicUi();
     ViewData["Title"] = "Today’s selection lists";
-    ViewData["Description"] = "Today’s curated football selection lists from MatchPredictor — Banker, Rollover, Ladder and related variants, plus historical records.";
+    ViewData["Description"] = "Today’s curated football selection lists from MatchPredictor — Rollover, Banker, Smart Acca, Value Singles, Ladder, and historical records.";
 }
 
 <div class="mp-container">
@@ -81,12 +85,12 @@
             }
         </section>
 
-        @if (Model.BetBuilderSlip is not null)
+        @if (Model.SmartAccaSlip is not null)
         {
-            <section class="mp-betslip-board-section" aria-label="Bet Builder">
-                <h2 class="mp-betslip-board-label">Bet Builder (SGM)</h2>
+            <section class="mp-betslip-board-section" aria-label="Smart Acca">
+                <h2 class="mp-betslip-board-label">Smart Acca (8x–20x)</h2>
                 <div class="mp-betslip-banker-wrap">
-                    <partial name="_BetslipCard" model="Model.BetBuilderSlip" />
+                    <partial name="_BetslipCard" model="Model.SmartAccaSlip" />
                 </div>
             </section>
         }
@@ -103,6 +107,95 @@
                 </div>
             </section>
         }
+
+        @if (Model.AiDrawsSlip is not null)
+        {
+            <section class="mp-betslip-board-section" aria-label="AI Draws">
+                <h2 class="mp-betslip-board-label">AI Draws</h2>
+                <div class="mp-betslip-banker-wrap">
+                    <partial name="_BetslipCard" model="Model.AiDrawsSlip" />
+                </div>
+            </section>
+        }
+    }
+
+    @if (Model.ValueSingles.Count > 0)
+    {
+        <section class="mp-betslip-board-section mp-value-singles-section" aria-label="Value Singles">
+            <div class="mp-value-singles-header">
+                <div>
+                    <h2 class="mp-betslip-board-label">@(reviewSafe ? "Model Edge Spotlight" : "Value Singles (+EV Spotlight)")</h2>
+                    <p class="mp-value-singles-subtext">
+                        @(reviewSafe
+                            ? "Top individual matches where our calibrated probability clears implied market odds by the widest margin."
+                            : "Top 3–5 sharpest single picks where our calibrated model probability beats bookmaker odds the most.")
+                    </p>
+                </div>
+                <span class="mp-value-singles-pill">Top @Model.ValueSingles.Count Singles</span>
+            </div>
+
+            <div class="mp-value-singles-grid">
+                @foreach (var single in Model.ValueSingles)
+                {
+                    var modelPct = Math.Round(single.MathematicalProbability * 100.0, 1);
+                    var edgePct = Math.Round(single.Edge * 100.0, 1);
+                    var evPct = Math.Round(single.ExpectedValuePercent, 1);
+                    var kickoffIso = single.MatchDateTimeUtc?.ToString("O") ?? string.Empty;
+                    var cartMarket = single.PredictionCategory switch
+                    {
+                        "BothTeamsScore" => "BTTS",
+                        "Over2.5Goals" => "Over2.5",
+                        "Under2.5Goals" => "Under2.5",
+                        "Over1.5Goals" => "Over1.5",
+                        "Over0.5HT" => "Over0.5HT",
+                        "DoubleChance" => "DoubleChance",
+                        "StraightWin" => "StraightWin",
+                        "Draw" => "1X2",
+                        _ => single.PredictionCategory
+                    };
+
+                    <article class="mp-value-single-card">
+                        <div class="mp-value-single-top">
+                            <span class="mp-value-single-league" title="@single.League">@single.League</span>
+                            <span class="mp-value-single-time">@single.KickoffTime</span>
+                        </div>
+
+                        <div class="mp-value-single-teams">
+                            <span>@single.HomeTeam</span>
+                            <span class="mp-vs">vs</span>
+                            <span>@single.AwayTeam</span>
+                        </div>
+
+                        <div class="mp-value-single-pick-row">
+                            <span class="mp-value-single-pick">@single.PredictedOutcome</span>
+                            <span class="mp-value-single-odds">@single.DecimalOdds.ToString("0.00", CultureInfo.InvariantCulture)</span>
+                        </div>
+
+                        <div class="mp-value-single-metrics">
+                            <span>Model <strong>@modelPct.ToString("0.0", CultureInfo.InvariantCulture)%</strong></span>
+                            <span class="mp-value-single-edge">+@edgePct.ToString("0.0", CultureInfo.InvariantCulture)% edge</span>
+                            <span class="mp-value-single-ev">+@evPct.ToString("0.0", CultureInfo.InvariantCulture)% EV</span>
+                        </div>
+
+                        <div class="mp-value-single-footer">
+                            <span class="mp-value-single-source">@single.PricingSource</span>
+                            <button type="button"
+                                    class="mp-add-cart-btn mp-value-single-add"
+                                    title="Add to selections"
+                                    data-home="@single.HomeTeam"
+                                    data-away="@single.AwayTeam"
+                                    data-league="@single.League"
+                                    data-market="@cartMarket"
+                                    data-prediction="@single.PredictedOutcome"
+                                    data-prediction-id="@(single.PredictionId?.ToString() ?? "")"
+                                    data-match-datetime-utc="@kickoffIso">
+                                @(reviewSafe ? "+ Save pick" : "+ Add to slip")
+                            </button>
+                        </div>
+                    </article>
+                }
+            </div>
+        </section>
     }
 
     <section class="mp-betslip-records"
@@ -123,12 +216,12 @@
                 <a class="mp-tab-btn @(Model.RecordSection == BetslipRecordSection.Banker ? "active" : "")"
                    data-record-section="banker"
                    href="@BetslipsModel.RecordUrl(BetslipRecordSection.Banker)">Banker</a>
+                <a class="mp-tab-btn @(Model.RecordSection == BetslipRecordSection.SmartAcca ? "active" : "")"
+                   data-record-section="smartacca"
+                   href="@BetslipsModel.RecordUrl(BetslipRecordSection.SmartAcca)">Smart Acca</a>
                 <a class="mp-tab-btn @(Model.RecordSection == BetslipRecordSection.Ladder ? "active" : "")"
                    data-record-section="ladder"
                    href="@BetslipsModel.RecordUrl(BetslipRecordSection.Ladder)">Ladder</a>
-                <a class="mp-tab-btn @(Model.RecordSection == BetslipRecordSection.BetBuilder ? "active" : "")"
-                   data-record-section="betbuilder"
-                   href="@BetslipsModel.RecordUrl(BetslipRecordSection.BetBuilder)">Bet Builder</a>
                 <a class="mp-tab-btn @(Model.RecordSection == BetslipRecordSection.AiDraws ? "active" : "")"
                    data-record-section="draws"
                    href="@BetslipsModel.RecordUrl(BetslipRecordSection.AiDraws)">AI Draws</a>
