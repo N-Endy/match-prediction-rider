@@ -66,7 +66,6 @@ public sealed class MarketPublishReadinessService : IMarketPublishReadinessServi
     private async Task<Over05HalfTimeReadinessResult> EvaluateCoreAsync(bool persist, CancellationToken cancellationToken)
     {
         var nowUtc = DateTime.UtcNow;
-        var today = DateTimeProvider.GetLocalDate();
         var windowCutoff = nowUtc.AddDays(-EvaluationWindowDays);
         var trailing7Cutoff = nowUtc.AddDays(-TrailingCoverageWindowDays);
 
@@ -88,13 +87,14 @@ public sealed class MarketPublishReadinessService : IMarketPublishReadinessServi
             .FirstOrDefaultAsync(cancellationToken);
         var candidateThreshold = promotedThreshold ?? _settings.Over05HalfTimeStrongThreshold;
 
-        bool IsFinishedObservation(ForecastObservation f) =>
+        // Measure half-time settlement coverage against fixtures whose full-time score was
+        // actually captured (rather than penalizing Over 0.5 HT for postponed/unmatched
+        // lower-tier fixtures that lack full-time scores across every market).
+        static bool IsFullTimeSettledObservation(ForecastObservation f) =>
             f.IsSettled ||
-            (!f.IsLive && !string.IsNullOrWhiteSpace(f.ActualScore)) ||
-            f.MatchLocalDate < today ||
-            (f.MatchDateTime.HasValue && f.MatchDateTime.Value <= nowUtc.AddHours(-3.5));
+            (!f.IsLive && !string.IsNullOrWhiteSpace(f.ActualScore));
 
-        var finishedObservations = observations.Where(IsFinishedObservation).ToList();
+        var finishedObservations = observations.Where(IsFullTimeSettledObservation).ToList();
         var settledObservations = observations
             .Where(f => f.IsSettled && f.OutcomeOccurred.HasValue)
             .ToList();

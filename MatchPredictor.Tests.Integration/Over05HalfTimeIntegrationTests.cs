@@ -135,6 +135,100 @@ public class Over05HalfTimeIntegrationTests
     }
 
     [Fact]
+    public async Task MarketPublishReadinessService_ComputesHalfTimeCoverageAgainstFullTimeSettledFixturesOnly()
+    {
+        await using var db = CreateDbContext();
+        var service = new MarketPublishReadinessService(
+            db,
+            Options.Create(new PredictionSettings { Over05HalfTimePublishMode = "Auto" }));
+
+        var nowUtc = DateTime.UtcNow;
+        var baseDate = DateOnly.FromDateTime(nowUtc).AddDays(-18);
+
+        // 150 well-calibrated HT-settled observations across 15 days
+        for (var i = 0; i < 150; i++)
+        {
+            var isHighConfidence = i < 100;
+            var prob = isHighConfidence ? 0.80 : 0.50;
+            var occurred = isHighConfidence ? (i % 5 != 0) : (i % 2 == 0);
+            db.ForecastObservations.Add(new ForecastObservation
+            {
+                FixtureKey = $"ft-ht-{i}",
+                MatchLocalDate = baseDate.AddDays(i % 15),
+                MatchDateTime = nowUtc.AddDays(-(16 - (i % 15))),
+                League = "Premier League",
+                HomeTeam = $"Home{i}",
+                AwayTeam = $"Away{i}",
+                Market = PredictionMarket.Over05HalfTime,
+                PredictedOutcome = "Over 0.5 HT",
+                RawProbability = prob,
+                CorrectedProbability = prob,
+                CalibratedProbability = prob,
+                IsSettled = true,
+                OutcomeOccurred = occurred,
+                ActualScore = occurred ? "2:1" : "0:0",
+                HalfTimeScore = occurred ? "1:0" : "0:0",
+                ActualOutcome = occurred ? "Over 0.5 HT" : "Under 0.5 HT",
+                CreatedAt = nowUtc.AddDays(-(16 - (i % 15))),
+                SettledAt = nowUtc.AddDays(-(16 - (i % 15)))
+            });
+        }
+
+        // 5 FT-settled fixtures that missed HalfTimeScore (should count in denominator -> 150/155 = 96.8%)
+        for (var i = 0; i < 5; i++)
+        {
+            db.ForecastObservations.Add(new ForecastObservation
+            {
+                FixtureKey = $"ft-only-{i}",
+                MatchLocalDate = baseDate.AddDays(i),
+                MatchDateTime = nowUtc.AddDays(-(10 - i)),
+                League = "Serie A",
+                HomeTeam = $"FtHome{i}",
+                AwayTeam = $"FtAway{i}",
+                Market = PredictionMarket.Over05HalfTime,
+                PredictedOutcome = "Over 0.5 HT",
+                CalibratedProbability = 0.76,
+                IsSettled = false,
+                OutcomeOccurred = null,
+                ActualScore = "2:0",
+                HalfTimeScore = null,
+                IsLive = false,
+                CreatedAt = nowUtc.AddDays(-(10 - i))
+            });
+        }
+
+        // 60 past-date unmatched/postponed fixtures with NO full-time score at all (must NOT drag HT coverage down)
+        for (var i = 0; i < 60; i++)
+        {
+            db.ForecastObservations.Add(new ForecastObservation
+            {
+                FixtureKey = $"unmatched-{i}",
+                MatchLocalDate = baseDate.AddDays(i % 10),
+                MatchDateTime = nowUtc.AddDays(-(14 - (i % 10))),
+                League = "Regional Division",
+                HomeTeam = $"UnmHome{i}",
+                AwayTeam = $"UnmAway{i}",
+                Market = PredictionMarket.Over05HalfTime,
+                PredictedOutcome = "Over 0.5 HT",
+                CalibratedProbability = 0.72,
+                IsSettled = false,
+                OutcomeOccurred = null,
+                ActualScore = null,
+                HalfTimeScore = null,
+                IsLive = false,
+                CreatedAt = nowUtc.AddDays(-(14 - (i % 10)))
+            });
+        }
+
+        await db.SaveChangesAsync();
+
+        var result = await service.EvaluateAndPersistOver05HalfTimeAsync();
+
+        Assert.True(result.IsPromoted, result.Reason);
+        Assert.InRange(result.SettlementCoverageRate, 0.96, 0.97);
+    }
+
+    [Fact]
     public async Task StatisticalSignalProvider_ProducesPointInTimeFirstHalfSignalFromHistoricalHalfTimeScores()
     {
         StatisticalSignalProvider.ClearCache();
