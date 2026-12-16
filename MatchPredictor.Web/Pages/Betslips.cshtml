@@ -10,8 +10,8 @@
     ViewData["Description"] = "Today’s curated football selection lists from MatchPredictor — Rollover, Banker, Smart Acca, Value Singles, Ladder, and historical records.";
 }
 
-<div class="mp-container">
-    <div class="mp-page-header">
+<div class="mp-container mp-betslip-page">
+    <div class="mp-page-header mp-betslip-page-header">
         <div>
             <p class="mp-page-kicker">Today’s lists</p>
             <div class="mp-page-title">
@@ -27,6 +27,34 @@
         }
     </div>
 
+    <nav class="mp-betslip-jump-nav" aria-label="Jump to section">
+        @if (Model.RolloverSlip is not null)
+        {
+            <a class="mp-jump-pill" href="#section-rollover">Rollover</a>
+        }
+        @if (Model.CurrentSet is not null && Model.CurrentSet.SlipCount > 0)
+        {
+            <a class="mp-jump-pill" href="#section-banker">Banker</a>
+        }
+        @if (Model.SmartAccaSlip is not null)
+        {
+            <a class="mp-jump-pill mp-jump-pill-smart" href="#section-smart-acca">Smart Acca</a>
+        }
+        @if (Model.OtherSlips.Count > 0)
+        {
+            <a class="mp-jump-pill" href="#section-ladder">Ladder</a>
+        }
+        @if (Model.AiDrawsSlip is not null)
+        {
+            <a class="mp-jump-pill" href="#section-ai-draws">AI Draws</a>
+        }
+        @if (Model.ValueSingles.Count > 0)
+        {
+            <a class="mp-jump-pill mp-jump-pill-value" href="#section-value-singles">@(reviewSafe ? "Edge Picks" : "Value Singles")</a>
+        }
+        <a class="mp-jump-pill" href="#section-records">Records</a>
+    </nav>
+
     <partial name="_QuickSlipBar" />
 
     @if (Model.CurrentSet is null || Model.CurrentSet.SlipCount == 0)
@@ -39,15 +67,17 @@
     }
     else
     {
-        <div class="mp-page-meta-strip">
-            <span>@Model.CurrentSet.DayKind · @BetslipsModel.FormatRunLabel(Model.CurrentSet.RunLabel) run</span>
-            <span>@Model.CurrentSet.SlipCount slip@(Model.CurrentSet.SlipCount == 1 ? "" : "s")</span>
-            <span>@Model.CurrentSet.SlipLocalDate.ToString("dddd d MMMM")</span>
-            <span>4:45 AM and 1:00 PM WAT</span>
+        <div class="mp-page-meta-strip mp-betslip-meta-strip">
+            <div class="mp-betslip-meta-items">
+                <span>@Model.CurrentSet.DayKind · @BetslipsModel.FormatRunLabel(Model.CurrentSet.RunLabel) run</span>
+                <span>@Model.CurrentSet.SlipCount slip@(Model.CurrentSet.SlipCount == 1 ? "" : "s")</span>
+                <span>@Model.CurrentSet.SlipLocalDate.ToString("ddd d MMM")</span>
+                <span class="mp-betslip-meta-schedule">4:45 AM &amp; 1:00 PM WAT</span>
+            </div>
             @if (Model.AvailableTodayRuns.Count > 1)
             {
                 <span class="mp-betslip-run-toggle-group">
-                    Run:
+                    <span class="mp-betslip-run-label">Run:</span>
                     @foreach (var r in Model.AvailableTodayRuns)
                     {
                         var isActive = string.Equals(Model.SelectedRun, r, StringComparison.OrdinalIgnoreCase);
@@ -61,7 +91,7 @@
 
         @if (Model.RolloverSlip is not null)
         {
-            <section class="mp-betslip-board-section" aria-label="Rollover">
+            <section id="section-rollover" class="mp-betslip-board-section" aria-label="Rollover">
                 <h2 class="mp-betslip-board-label">Rollover</h2>
                 <div class="mp-betslip-banker-wrap">
                     <partial name="_BetslipCard" model="Model.RolloverSlip" />
@@ -69,7 +99,7 @@
             </section>
         }
 
-        <section class="mp-betslip-board-section" aria-label="Banker">
+        <section id="section-banker" class="mp-betslip-board-section" aria-label="Banker">
             <h2 class="mp-betslip-board-label">Banker</h2>
             @if (Model.BankerSlip is null)
             {
@@ -87,7 +117,7 @@
 
         @if (Model.SmartAccaSlip is not null)
         {
-            <section class="mp-betslip-board-section" aria-label="Smart Acca">
+            <section id="section-smart-acca" class="mp-betslip-board-section" aria-label="Smart Acca">
                 <h2 class="mp-betslip-board-label">Smart Acca (8x–20x)</h2>
                 <div class="mp-betslip-banker-wrap">
                     <partial name="_BetslipCard" model="Model.SmartAccaSlip" />
@@ -97,7 +127,7 @@
 
         @if (Model.OtherSlips.Count > 0)
         {
-            <section class="mp-betslip-board-section" aria-label="Ladder">
+            <section id="section-ladder" class="mp-betslip-board-section" aria-label="Ladder">
                 <h2 class="mp-betslip-board-label">Ladder</h2>
                 <div class="mp-betslip-grid">
                     @foreach (var slip in Model.OtherSlips)
@@ -110,7 +140,7 @@
 
         @if (Model.AiDrawsSlip is not null)
         {
-            <section class="mp-betslip-board-section" aria-label="AI Draws">
+            <section id="section-ai-draws" class="mp-betslip-board-section" aria-label="AI Draws">
                 <h2 class="mp-betslip-board-label">AI Draws</h2>
                 <div class="mp-betslip-banker-wrap">
                     <partial name="_BetslipCard" model="Model.AiDrawsSlip" />
@@ -121,17 +151,23 @@
 
     @if (Model.ValueSingles.Count > 0)
     {
-        <section class="mp-betslip-board-section mp-value-singles-section" aria-label="Value Singles">
+        <section id="section-value-singles" class="mp-betslip-board-section mp-value-singles-section" aria-label="Value Singles">
             <div class="mp-value-singles-header">
-                <div>
+                <div class="mp-value-singles-title-row">
                     <h2 class="mp-betslip-board-label">@(reviewSafe ? "Model Edge Spotlight" : "Value Singles (+EV Spotlight)")</h2>
+                    <span class="mp-value-singles-pill">Top @Model.ValueSingles.Count</span>
+                </div>
+                <div class="mp-value-singles-subrow">
                     <p class="mp-value-singles-subtext">
                         @(reviewSafe
                             ? "Top individual matches where our calibrated probability clears implied market odds by the widest margin."
                             : "Top 3–5 sharpest single picks where our calibrated model probability beats bookmaker odds the most.")
                     </p>
+                    @if (Model.ValueSingles.Count > 1)
+                    {
+                        <span class="mp-value-singles-swipe-hint" aria-hidden="true">Swipe →</span>
+                    }
                 </div>
-                <span class="mp-value-singles-pill">Top @Model.ValueSingles.Count Singles</span>
             </div>
 
             <div class="mp-value-singles-grid">
@@ -139,8 +175,10 @@
                 {
                     var modelPct = Math.Round(single.MathematicalProbability * 100.0, 1);
                     var edgePct = Math.Round(single.Edge * 100.0, 1);
-                    var evPct = Math.Round(single.ExpectedValuePercent, 1);
+                    var evPct = Math.Round(single.ExpectedValuePercent * 100.0, 1);
                     var kickoffIso = single.MatchDateTimeUtc?.ToString("O") ?? string.Empty;
+                    var isLiveSource = single.PricingSource.Contains("Live", StringComparison.OrdinalIgnoreCase);
+                    var pricingBadgeText = isLiveSource ? "Live odds" : "Synced odds";
                     var cartMarket = single.PredictionCategory switch
                     {
                         "BothTeamsScore" => "BTTS",
@@ -178,7 +216,7 @@
                         </div>
 
                         <div class="mp-value-single-footer">
-                            <span class="mp-value-single-source">@single.PricingSource</span>
+                            <span class="mp-value-single-source @(isLiveSource ? "is-live" : "")">@pricingBadgeText</span>
                             <button type="button"
                                     class="mp-add-cart-btn mp-value-single-add"
                                     title="Add to selections"
@@ -198,7 +236,8 @@
         </section>
     }
 
-    <section class="mp-betslip-records"
+    <section id="section-records"
+             class="mp-betslip-records"
              aria-labelledby="betslip-records-heading"
              data-betslip-records
              data-record-section="@Model.RecordSectionSlug"

@@ -137,11 +137,26 @@ public class BetslipsRecordsDateTests
                 MathematicalProbability = 0.65,
                 ImpliedProbability = 0.51,
                 Edge = 0.14 - i * 0.01,
-                ExpectedValuePercent = 26.0 - i,
+                ExpectedValuePercent = 0.26 - i * 0.01,
                 MatchDateTimeUtc = futureUtc.AddMinutes(i * 10),
                 KickoffTime = "18:00",
                 ExcludedDueToFixtureExclusivity = false
             }),
+            new ValueBetDto
+            {
+                PredictionId = 998,
+                HomeTeam = "NegativeEvHome",
+                AwayTeam = "NegativeEvAway",
+                League = "Premier League",
+                PredictionCategory = "Over2.5Goals",
+                PredictedOutcome = "Over 2.5",
+                DecimalOdds = 1.50,
+                Edge = 0.04,
+                ExpectedValuePercent = -0.02,
+                MatchDateTimeUtc = futureUtc.AddMinutes(25),
+                KickoffTime = "18:30",
+                ExcludedDueToFixtureExclusivity = false
+            },
             new ValueBetDto
             {
                 PredictionId = 999,
@@ -152,7 +167,7 @@ public class BetslipsRecordsDateTests
                 PredictedOutcome = "Over 2.5",
                 DecimalOdds = 1.95,
                 Edge = 0.30,
-                ExpectedValuePercent = 50.0,
+                ExpectedValuePercent = 0.50,
                 MatchDateTimeUtc = DateTime.UtcNow.AddMinutes(-30),
                 KickoffTime = "14:00",
                 ExcludedDueToFixtureExclusivity = false
@@ -172,6 +187,7 @@ public class BetslipsRecordsDateTests
 
         Assert.Equal(5, page.ValueSingles.Count);
         Assert.DoesNotContain(page.ValueSingles, v => v.HomeTeam == "StartedHome");
+        Assert.DoesNotContain(page.ValueSingles, v => v.HomeTeam == "NegativeEvHome");
     }
 
     private static ApplicationDbContext CreateContext()

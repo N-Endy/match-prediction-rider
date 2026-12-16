@@ -17,7 +17,7 @@ namespace MatchPredictor.Web.Pages;
 [OutputCache(PolicyName = PublicPageOutputCachePolicy.PolicyName)]
 public class BetslipsModel : PageModel
 {
-    private const string ValueSinglesCacheKey = "betslips:value-singles:v1";
+    private const string ValueSinglesCacheKey = "betslips:value-singles:v2";
     private static readonly TimeSpan ValueSinglesCacheTtl = TimeSpan.FromMinutes(3);
 
     private readonly IBetslipQueries _betslipQueries;
@@ -225,6 +225,7 @@ public class BetslipsModel : PageModel
                 .Where(v =>
                     !v.ExcludedDueToFixtureExclusivity &&
                     v.Edge > 0d &&
+                    v.ExpectedValuePercent > 0d &&
                     v.DecimalOdds > 1.05d &&
                     (!v.MatchDateTimeUtc.HasValue || v.MatchDateTimeUtc.Value > nowUtc.AddMinutes(5)))
                 .OrderByDescending(v => v.ExpectedValuePercent)

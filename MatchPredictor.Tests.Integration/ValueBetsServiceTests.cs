@@ -933,6 +933,109 @@ public class ValueBetsServiceTests
         Assert.All(report.Bets, bet => Assert.False(string.IsNullOrWhiteSpace(bet.AiJustification)));
     }
 
+    [Fact]
+    public async Task GetValueBetReportAsync_PricesDoubleChanceX2AndNoBttsWithMatchingOutcomeOdds()
+    {
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString("N"))
+            .Options;
+
+        await using var context = new ApplicationDbContext(options);
+        var kickoff = GetUpcomingKickoffForToday(3);
+        var date = DateTimeProvider.GetLocalDate().ToString("dd-MM-yyyy");
+        var time = kickoff.ToString("HH:mm");
+        var kickoffUtc = DateTimeProvider.ConvertLocalToUtc(kickoff);
+
+        context.MatchDatas.Add(new MatchData
+        {
+            Date = date,
+            Time = time,
+            MatchLocalDate = DateTimeProvider.GetLocalDate(),
+            MatchLocalTime = TimeOnly.FromDateTime(kickoff),
+            MatchDateTime = kickoffUtc,
+            FixtureKey = "test-league|leuven|chelsea",
+            League = "Test League",
+            HomeTeam = "Leuven",
+            AwayTeam = "Chelsea",
+            HomeWin = 0.05,
+            Draw = 0.11,
+            AwayWin = 0.84,
+            BttsYes = 0.42,
+            BttsNo = 0.58
+        });
+        await context.SaveChangesAsync();
+
+        var analyzer = new FakeDataAnalyzerService();
+        analyzer.Seed(
+            "Leuven",
+            "Chelsea",
+            [
+                // Heavy away favorite X2: model 95.5% vs live X2 odds 1.02 (1X is 5.60) — must NOT be priced at 5.60!
+                CreateCandidate(PredictionMarket.DoubleChance, "DoubleChance", "X2", 0.955, 0.955, homeTeam: "Leuven", awayTeam: "Chelsea"),
+                // No BTTS: model 72% vs live BTTS No odds 1.65 (BTTS Yes is 2.30) — must use 1.65, NOT 2.30!
+                CreateCandidate(PredictionMarket.BothTeamsScore, "BothTeamsScore", "No BTTS", 0.72, 0.72, homeTeam: "Leuven", awayTeam: "Chelsea")
+            ]);
+
+        var sourceFixtures = new List<SourceMarketFixture>
+        {
+            new()
+            {
+                EventId = "evt-leuven-chelsea",
+                League = "Test League",
+                HomeTeam = "Leuven",
+                AwayTeam = "Chelsea",
+                MatchTimeUtc = kickoffUtc,
+                HomeWinOdds = 18.0,
+                DrawOdds = 8.0,
+                AwayWinOdds = 1.12,
+                DoubleChance1XOdds = 5.60,
+                DoubleChance1XProbability = 1d / 5.60,
+                DoubleChanceX2Odds = 1.02,
+                DoubleChanceX2Probability = 1d / 1.02,
+                DoubleChance12Odds = 1.06,
+                DoubleChance12Probability = 1d / 1.06,
+                BttsYesOdds = 2.30,
+                BttsYesProbability = 1d / 2.30,
+                BttsNoOdds = 1.65,
+                BttsNoProbability = 1d / 1.65
+            }
+        };
+
+        var service = new ValueBetsService(
+            context,
+            analyzer,
+            new FakeThresholdTuningService
+            {
+                Decisions =
+                {
+                    [PredictionMarket.DoubleChance] = new ThresholdDecision { Threshold = 0.78, ThresholdSource = "Configured" },
+                    [PredictionMarket.BothTeamsScore] = new ThresholdDecision { Threshold = 0.60, ThresholdSource = "Configured" }
+                }
+            },
+            new FakeAiAdvisorService(_ => "{\"picks\":[]}"),
+            new FakeSourceMarketPricingService { Fixtures = sourceFixtures },
+            Options.Create(new PredictionSettings
+            {
+                ValueBetMinimumEdge = 0.03
+            }),
+            NullLogger<ValueBetsService>.Instance);
+
+        var report = await service.GetValueBetReportAsync(
+            limit: 10,
+            options: new ValueBetReportOptions
+            {
+                IncludePerformanceSummary = false,
+                IncludeAiJustifications = false
+            });
+
+        Assert.DoesNotContain(report.Bets, b => b.PredictionCategory == "DoubleChance");
+
+        var noBtts = Assert.Single(report.Bets, b => b.PredictionCategory == "BothTeamsScore");
+        Assert.Equal("No BTTS", noBtts.PredictedOutcome);
+        Assert.Equal(1.65, noBtts.DecimalOdds, 4);
+        Assert.InRange(noBtts.ExpectedValuePercent, 0.15, 0.22);
+    }
+
     private static PredictionCandidate CreateCandidate(
         PredictionMarket market,
         string category,

@@ -191,7 +191,10 @@
     }
 
     <details class="mp-betslip-details" open>
-        <summary>View @slip.SelectionCount selections</summary>
+        <summary>
+            <span>View @slip.SelectionCount selection@(slip.SelectionCount == 1 ? "" : "s")</span>
+            <span class="mp-betslip-details-chevron" aria-hidden="true"></span>
+        </summary>
         <ul class="mp-betslip-selection-list">
             @foreach (var selection in slip.Selections
                 .OrderBy(s => s.MatchDateTimeUtc ?? DateTime.MaxValue)
@@ -201,6 +204,23 @@
                 var hitStatus = Model.HitStatusBySelectionId.TryGetValue(selection.Id, out var mapped)
                     ? mapped
                     : BetslipSelectionHitStatus.Pending;
+                var marketNorm = (selection.Market ?? string.Empty).Trim().ToLowerInvariant();
+                var outcomeNorm = (selection.PredictedOutcome ?? string.Empty).Trim().ToLowerInvariant();
+                var badgeClass = marketNorm switch
+                {
+                    "btts" or "both teams to score" or "bothteamsscore" when outcomeNorm is "no btts" or "btts no" => "mp-badge-btts-no",
+                    "btts" or "both teams to score" or "bothteamsscore" => "mp-badge-btts",
+                    "over2.5" or "over2.5goals" => "mp-badge-over",
+                    "under2.5" or "under2.5goals" => "mp-badge-under",
+                    "over1.5" or "over1.5goals" => "mp-badge-over15",
+                    "over0.5ht" or "over 0.5 ht" => "mp-badge-over05ht",
+                    "doublechance" or "double chance" => "mp-badge-double-chance",
+                    "draw" => "mp-badge-draw",
+                    "1x2" or "straightwin" when outcomeNorm is "draw" or "x" => "mp-badge-draw",
+                    "1x2" or "straightwin" when outcomeNorm is "away win" or "2" => "mp-badge-win-away",
+                    "1x2" or "straightwin" => "mp-badge-win-home",
+                    _ => "mp-badge-win"
+                };
                 <li class="@(selection.WasBooked ? "" : "mp-betslip-selection-skipped")">
                     <div class="mp-betslip-selection-main">
                         <span class="mp-betslip-selection-fixture-row">
@@ -228,19 +248,15 @@
                             </span>
                             <span class="mp-betslip-selection-fixture">@selection.HomeTeam vs @selection.AwayTeam</span>
                         </span>
-                        <span class="mp-prediction-badge mp-badge-@(selection.Market.ToLowerInvariant() switch {
-                            "btts" => "btts",
-                            "over2.5" => "over",
-                            "under2.5" => "under",
-                            "1x2" or "straightwin" => (selection.PredictedOutcome?.ToLowerInvariant() is "draw" or "x") ? "draw" : "win",
-                            _ => "win"
-                        })">@selection.PredictedOutcome</span>
+                        <span class="mp-prediction-badge @badgeClass">@selection.PredictedOutcome</span>
                     </div>
                     <div class="mp-betslip-selection-meta">
                         <span>@selection.League</span>
                         @if (selection.ConfidenceScore.HasValue)
                         {
-                            <span>@((selection.ConfidenceScore.Value * 100m).ToString("0.0"))%</span>
+                            var confVal = selection.ConfidenceScore.Value;
+                            var confPct = confVal > 1m ? confVal : confVal * 100m;
+                            <span>@confPct.ToString("0.0")%</span>
                         }
                         @if (selection.DecimalOdds is > 1)
                         {

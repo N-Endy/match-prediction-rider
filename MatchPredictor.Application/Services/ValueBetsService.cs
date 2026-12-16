@@ -223,6 +223,7 @@ public class ValueBetsService : IValueBetsService
                             match,
                             sourceFixture,
                             forecastCandidate.Market,
+                            forecastCandidate.PredictedOutcome,
                             out var marketQuote))
                     {
                         IncrementExclusion(exclusionCounts, "no_source_price");

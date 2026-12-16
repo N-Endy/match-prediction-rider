@@ -4428,25 +4428,52 @@ a:hover {
 
 .mp-value-singles-header {
   display: flex;
-  align-items: flex-start;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin-bottom: 0.9rem;
+}
+
+.mp-value-singles-title-row {
+  display: flex;
+  align-items: center;
   justify-content: space-between;
-  gap: 1rem;
-  flex-wrap: wrap;
-  margin-bottom: 1rem;
+  gap: 0.6rem;
+}
+
+.mp-value-singles-title-row .mp-betslip-board-label {
+  margin: 0;
+}
+
+.mp-value-singles-subrow {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 0.75rem;
 }
 
 .mp-value-singles-subtext {
-  margin: 0.25rem 0 0;
-  font-size: 0.9rem;
+  margin: 0;
+  font-size: 0.86rem;
   color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.mp-value-singles-swipe-hint {
+  display: none;
+  flex-shrink: 0;
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: #34d399;
+  white-space: nowrap;
 }
 
 .mp-value-singles-pill {
   display: inline-flex;
   align-items: center;
-  padding: 0.3rem 0.75rem;
+  padding: 0.22rem 0.65rem;
   border-radius: var(--radius-full, 999px);
-  font-size: 0.78rem;
+  font-size: 0.74rem;
   font-weight: 700;
   letter-spacing: 0.03em;
   color: #34d399;
@@ -4464,12 +4491,13 @@ a:hover {
 .mp-value-single-card {
   display: flex;
   flex-direction: column;
-  gap: 0.65rem;
-  padding: 1rem 1.1rem;
+  gap: 0.6rem;
+  padding: 0.95rem 1.05rem;
   background: var(--bg-card, rgba(15, 23, 42, 0.85));
   border: 1px solid rgba(16, 185, 129, 0.28);
   border-radius: var(--radius-md, 12px);
   transition: border-color 0.2s ease, transform 0.2s ease;
+  min-width: 0;
 }
 
 .mp-value-single-card:hover {
@@ -4482,7 +4510,7 @@ a:hover {
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  font-size: 0.78rem;
+  font-size: 0.76rem;
   color: var(--text-secondary);
 }
 
@@ -4490,6 +4518,7 @@ a:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
 }
 
 .mp-value-single-time {
@@ -4503,9 +4532,10 @@ a:hover {
   flex-wrap: wrap;
   align-items: baseline;
   gap: 0.35rem;
-  font-size: 0.96rem;
+  font-size: 0.95rem;
   font-weight: 700;
   color: var(--text-primary);
+  line-height: 1.3;
 }
 
 .mp-value-single-pick-row {
@@ -4526,7 +4556,7 @@ a:hover {
 }
 
 .mp-value-single-odds {
-  font-size: 0.95rem;
+  font-size: 0.96rem;
   font-weight: 800;
   color: var(--text-primary);
   font-variant-numeric: tabular-nums;
@@ -4536,8 +4566,8 @@ a:hover {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 0.5rem;
-  font-size: 0.8rem;
+  gap: 0.45rem 0.65rem;
+  font-size: 0.79rem;
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
 }
@@ -4556,20 +4586,34 @@ a:hover {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem;
+  gap: 0.6rem;
   margin-top: auto;
-  padding-top: 0.4rem;
+  padding-top: 0.5rem;
   border-top: 1px solid rgba(148, 163, 184, 0.14);
 }
 
 .mp-value-single-source {
-  font-size: 0.74rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.73rem;
   color: var(--text-muted, #94a3b8);
+  white-space: nowrap;
+}
+
+.mp-value-single-source.is-live::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #34d399;
+  box-shadow: 0 0 0 2px rgba(52, 211, 153, 0.22);
 }
 
 .mp-value-single-add {
-  padding: 0.35rem 0.7rem;
-  font-size: 0.78rem;
+  padding: 0.45rem 0.85rem;
+  font-size: 0.8rem;
+  min-height: 38px;
 }
 
 .mp-betslip-sgm-odds {
@@ -4654,23 +4698,6 @@ a:hover {
   gap: 0.6rem;
 }
 
-@media (max-width: 420px) {
-  .mp-betslip-code-row {
-    flex-direction: column;
-  }
-  .mp-betslip-code-actions {
-    width: 100%;
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 0.4rem;
-  }
-  .mp-betslip-code-actions .mp-book-btn {
-    width: 100%;
-    text-align: center;
-    justify-content: center;
-  }
-}
-
 .mp-betslip-code {
   flex: 1 1 12rem;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -4684,6 +4711,7 @@ a:hover {
   border: 1px solid var(--border-color);
   display: flex;
   align-items: center;
+  min-height: 2.75rem;
 }
 
 .mp-betslip-code-actions {
@@ -4697,6 +4725,7 @@ a:hover {
   width: auto;
   flex: none;
   padding: 0.55rem 1rem;
+  min-height: 2.75rem;
 }
 
 .mp-betslip-copy-btn {
@@ -4707,7 +4736,33 @@ a:hover {
   padding: 0.5rem 0.9rem;
   font-weight: 600;
   cursor: pointer;
-  min-height: 2.5rem;
+  min-height: 2.75rem;
+}
+
+@media (max-width: 480px) {
+  .mp-betslip-code-row {
+    flex-direction: column;
+  }
+  .mp-betslip-code {
+    flex: none;
+    width: 100%;
+    justify-content: center;
+  }
+  .mp-betslip-code-actions {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.45rem;
+  }
+  .mp-betslip-code-actions:has(> :only-child) {
+    grid-template-columns: 1fr;
+  }
+  .mp-betslip-code-actions .mp-book-btn,
+  .mp-betslip-code-actions .mp-betslip-copy-btn {
+    width: 100%;
+    text-align: center;
+    justify-content: center;
+  }
 }
 
 .mp-betslip-copy-btn:hover {
@@ -4717,7 +4772,41 @@ a:hover {
 .mp-betslip-details summary {
   cursor: pointer;
   font-weight: 600;
+  font-size: 0.88rem;
   color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-height: 44px;
+  padding: 0.55rem 0.85rem;
+  border-radius: var(--radius-sm, 8px);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-color);
+  list-style: none;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.mp-betslip-details summary::-webkit-details-marker {
+  display: none;
+}
+
+.mp-betslip-details summary:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.mp-betslip-details-chevron {
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid var(--text-secondary);
+  border-bottom: 2px solid var(--text-secondary);
+  transform: rotate(45deg);
+  transition: transform 0.2s ease;
+  flex-shrink: 0;
+}
+
+.mp-betslip-details[open] > summary .mp-betslip-details-chevron {
+  transform: rotate(-135deg);
 }
 
 .mp-betslip-selection-list {
@@ -5031,18 +5120,21 @@ a:hover {
 
 #betslip-record-results .mp-betslip-card-rollover,
 #betslip-record-results .mp-betslip-card-banker,
+#betslip-record-results .mp-betslip-card-smartacca,
 #betslip-record-results .mp-betslip-card-ai,
 #betslip-record-results .mp-betslip-card-mega {
   box-shadow: none;
 }
 
 #betslip-record-results .mp-betslip-card-rollover,
-#betslip-record-results .mp-betslip-card-banker {
+#betslip-record-results .mp-betslip-card-banker,
+#betslip-record-results .mp-betslip-card-smartacca {
   background: var(--bg-card);
 }
 
 #betslip-record-results .mp-betslip-rollover-odds-value,
-#betslip-record-results .mp-betslip-banker-odds-value {
+#betslip-record-results .mp-betslip-banker-odds-value,
+#betslip-record-results .mp-betslip-smartacca-odds-value {
   font-size: 1.5rem;
 }
 
@@ -5058,8 +5150,8 @@ a:hover {
 }
 
 .mp-betslip-calendar-nav-btn {
-  width: 2rem;
-  height: 2rem;
+  width: 2.5rem;
+  height: 2.5rem;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -5067,7 +5159,7 @@ a:hover {
   border-radius: var(--radius-full);
   text-decoration: none;
   color: var(--text-primary);
-  font-size: 1.1rem;
+  font-size: 1.15rem;
 }
 
 .mp-betslip-calendar-weekdays,
@@ -5089,7 +5181,7 @@ a:hover {
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 2rem;
+  min-height: 2.5rem;
   border-radius: var(--radius-sm, 8px);
   font-size: 0.85rem;
   color: var(--text-secondary);
@@ -5154,6 +5246,250 @@ a:hover {
   align-items: center;
   gap: 0.45rem;
   min-width: 0;
+}
+
+/* ===== Betslips Page Navigation & Mobile Ergonomics ===== */
+.mp-betslip-page {
+  padding-bottom: 5.5rem;
+}
+
+.mp-betslip-board-section,
+.mp-betslip-records {
+  scroll-margin-top: 7.5rem;
+}
+
+.mp-betslip-jump-nav {
+  position: sticky;
+  top: 64px;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  padding: 0.55rem 0;
+  margin: 0 0 1rem;
+  background: rgba(11, 17, 32, 0.9);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+.mp-betslip-jump-nav::-webkit-scrollbar {
+  display: none;
+}
+
+.mp-jump-pill {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0.35rem 0.8rem;
+  border-radius: var(--radius-full, 999px);
+  border: 1px solid var(--border-color);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.mp-jump-pill:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-primary);
+}
+
+.mp-jump-pill-smart {
+  border-color: rgba(6, 182, 212, 0.35);
+  color: #22d3ee;
+}
+
+.mp-jump-pill-value {
+  border-color: rgba(16, 185, 129, 0.35);
+  color: #34d399;
+}
+
+.mp-betslip-meta-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem 1rem;
+}
+
+.mp-betslip-meta-items {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.75rem;
+}
+
+.mp-betslip-run-label {
+  font-size: 0.78rem;
+  color: var(--text-muted, #94a3b8);
+}
+
+@media (max-width: 768px) {
+  .mp-betslip-page-header {
+    margin-bottom: 0.85rem;
+    gap: 0.45rem;
+  }
+
+  .mp-betslip-page-header .mp-page-subtext {
+    font-size: 0.85rem;
+    margin-top: 0.25rem;
+  }
+
+  .mp-betslip-meta-strip {
+    flex-direction: row;
+    align-items: center;
+    padding: 0.6rem 0.8rem;
+    gap: 0.45rem 0.65rem;
+    font-size: 0.78rem;
+  }
+
+  .mp-betslip-meta-items {
+    gap: 0.25rem 0.55rem;
+  }
+
+  .mp-betslip-meta-schedule {
+    display: none;
+  }
+
+  .mp-betslip-run-toggle-group {
+    margin-left: 0;
+    width: 100%;
+    padding-top: 0.4rem;
+    border-top: 1px solid rgba(148, 163, 184, 0.14);
+  }
+
+  .mp-run-pill {
+    min-height: 34px;
+    display: inline-flex;
+    align-items: center;
+    padding: 0.25rem 0.75rem;
+  }
+
+  .mp-betslip-page .mp-quick-slip-card {
+    padding: 0.9rem 0.95rem;
+  }
+
+  .mp-betslip-page .mp-quick-slip-header {
+    margin-bottom: 0.55rem;
+  }
+
+  .mp-betslip-page .mp-quick-slip-tip {
+    display: none;
+  }
+
+  .mp-betslip-page .mp-quick-slip-form {
+    margin-bottom: 0.5rem;
+  }
+
+  .mp-betslip-page .mp-quick-slip-chips {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 0.15rem;
+  }
+
+  .mp-betslip-page .mp-quick-slip-chips::-webkit-scrollbar {
+    display: none;
+  }
+
+  .mp-betslip-page .mp-qs-chip {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    min-height: 36px;
+  }
+
+  .mp-betslip-record-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    width: 100%;
+    padding-bottom: 0.15rem;
+  }
+
+  .mp-betslip-record-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .mp-betslip-record-tabs .mp-tab-btn {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    min-height: 40px;
+    display: inline-flex;
+    align-items: center;
+  }
+}
+
+@media (max-width: 640px) {
+  .mp-betslip-page .mp-quick-slip-input-wrap {
+    flex-direction: row;
+    align-items: center;
+  }
+
+  .mp-betslip-page .mp-quick-slip-input {
+    min-width: 0;
+  }
+
+  .mp-betslip-page .mp-quick-slip-btn {
+    width: auto;
+    flex-shrink: 0;
+    padding: 0.65rem 1rem;
+    font-size: 0.86rem;
+  }
+
+  .mp-value-singles-swipe-hint {
+    display: inline-flex;
+  }
+
+  .mp-value-singles-grid {
+    display: grid;
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(82%, 305px);
+    gap: 0.8rem;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    -webkit-overflow-scrolling: touch;
+    padding: 0.1rem 0 0.55rem;
+    scrollbar-width: none;
+  }
+
+  .mp-value-singles-grid::-webkit-scrollbar {
+    display: none;
+  }
+
+  .mp-value-single-card {
+    scroll-snap-align: start;
+  }
+
+  .mp-value-single-footer {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.45rem;
+  }
+
+  .mp-value-single-add {
+    width: 100%;
+    min-height: 42px;
+    justify-content: center;
+    text-align: center;
+  }
+}
+
+@media (max-width: 480px) {
+  .mp-betslip-rollover-odds-value,
+  .mp-betslip-banker-odds-value,
+  .mp-betslip-smartacca-odds-value {
+    font-size: 1.65rem;
+  }
 }
 
 /* ─── Legal / Privacy pages ─── */

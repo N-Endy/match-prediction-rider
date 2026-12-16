@@ -43,17 +43,16 @@ public static class MarketQuoteResolver
     {
         quote = new MarketQuote();
 
-        var isBttsNo = IsBttsNoOutcome(outcome);
         var liveProbability = GetLiveProbability(sourceFixture, market, outcome);
         var storedProbability = GetStoredProbability(match, market, outcome);
         var selectedProbability = liveProbability ?? storedProbability;
+        var rawOdds = GetLiveRawOdds(sourceFixture, market, outcome);
 
-        if (selectedProbability is null or <= 0d)
+        if (rawOdds is not > 1d && selectedProbability is null or <= 0d)
         {
             return false;
         }
 
-        var rawOdds = GetLiveRawOdds(sourceFixture, market, outcome);
         var decimalOdds = rawOdds is > 1d
             ? rawOdds.Value
             : liveProbability is > 0d
@@ -77,21 +76,22 @@ public static class MarketQuoteResolver
         // vig and systematically understate edges relative to derived quotes.
         var effectiveMarketProbability = rawOdds is > 1d
             ? DeVigImpliedProbability(sourceFixture, market, impliedProbability, outcome)
-            : selectedProbability.Value;
+            : selectedProbability!.Value;
 
+        var isLiveQuote = rawOdds is > 1d || liveProbability is > 0d;
         quote = new MarketQuote
         {
             MarketProbability = effectiveMarketProbability,
             DecimalOdds = decimalOdds,
             ImpliedProbability = impliedProbability,
-            PricingSource = liveProbability is > 0d ? LivePricingSourceLabel : StoredPricingSourceLabel,
-            OddsFreshness = liveProbability is > 0d ? LiveOddsFreshnessLabel : StoredOddsFreshnessLabel,
+            PricingSource = isLiveQuote ? LivePricingSourceLabel : StoredPricingSourceLabel,
+            OddsFreshness = isLiveQuote ? LiveOddsFreshnessLabel : StoredOddsFreshnessLabel,
             OddsDerivationSource = rawOdds is > 1d
                 ? SourceOddsDerivationLabel
                 : liveProbability is > 0d
                     ? LiveDerivedOddsDerivationLabel
                     : StoredDerivedOddsDerivationLabel,
-            SourceName = liveProbability is > 0d ? LiveSourceName : StoredSourceName
+            SourceName = isLiveQuote ? LiveSourceName : StoredSourceName
         };
         return true;
     }
@@ -227,8 +227,12 @@ public static class MarketQuoteResolver
         double impliedProbability,
         string? outcome = null)
     {
+        if (market == PredictionMarket.DoubleChance)
+        {
+            return DeVigDoubleChanceProbability(sourceFixture, impliedProbability, outcome);
+        }
+
         var isBttsNo = IsBttsNoOutcome(outcome);
-        var normOutcome = (outcome ?? string.Empty).Trim().ToLowerInvariant();
 
         // (odds set, index of the requested outcome within the set)
         (double?[] Odds, int OutcomeIndex)? outcomeSet = market switch
@@ -247,9 +251,6 @@ public static class MarketQuoteResolver
                 ([sourceFixture?.BttsYesOdds, sourceFixture?.BttsNoOdds], isBttsNo ? 1 : 0),
             PredictionMarket.Over15Goals =>
                 ([sourceFixture?.Over15Odds, sourceFixture?.Under15Odds], 0),
-            PredictionMarket.DoubleChance =>
-                ([sourceFixture?.DoubleChance1XOdds, sourceFixture?.DoubleChanceX2Odds, sourceFixture?.DoubleChance12Odds],
-                 normOutcome switch { "x2" or "x/2" => 1, "12" or "1/2" => 2, _ => 0 }),
             PredictionMarket.Over05HalfTime =>
                 ([sourceFixture?.Over05HtOdds, sourceFixture?.Under05HtOdds], 0),
             _ => null
@@ -272,10 +273,85 @@ public static class MarketQuoteResolver
         return Math.Clamp(fairProbabilities[set.OutcomeIndex], 0d, 1d);
     }
 
+    /// <summary>
+    /// Double Chance outcomes (1X, X2, 12) are NOT mutually exclusive — their fair probabilities
+    /// sum to 2.0, never 1.0. De-vig via the exact 2-way complement in 1X2 (1X vs Away, X2 vs Home,
+    /// 12 vs Draw), falling back to de-vigged 1X2 Shin sums, then proportional scaling to 2.0.
+    /// </summary>
+    private static double DeVigDoubleChanceProbability(
+        SourceMarketFixture? sourceFixture,
+        double impliedProbability,
+        string? outcome)
+    {
+        if (sourceFixture is null)
+        {
+            return impliedProbability;
+        }
+
+        var dcKind = ParseDoubleChanceOutcome(outcome);
+        var (dcOdds, complementOdds) = dcKind switch
+        {
+            DoubleChanceKind.X2 => (sourceFixture.DoubleChanceX2Odds, sourceFixture.HomeWinOdds),
+            DoubleChanceKind.OneTwo => (sourceFixture.DoubleChance12Odds, sourceFixture.DrawOdds),
+            _ => (sourceFixture.DoubleChance1XOdds, sourceFixture.AwayWinOdds)
+        };
+
+        if (dcOdds is > 1d && complementOdds is > 1d)
+        {
+            var pairFair = OddsMath.FairProbabilitiesPower([dcOdds.Value, complementOdds.Value]);
+            return Math.Clamp(pairFair[0], 0d, 1d);
+        }
+
+        if (sourceFixture.HomeWinOdds is > 1d && sourceFixture.DrawOdds is > 1d && sourceFixture.AwayWinOdds is > 1d)
+        {
+            var oneX2Fair = OddsMath.FairProbabilitiesShin(
+                [sourceFixture.HomeWinOdds.Value, sourceFixture.DrawOdds.Value, sourceFixture.AwayWinOdds.Value]);
+            var sum = dcKind switch
+            {
+                DoubleChanceKind.X2 => oneX2Fair[1] + oneX2Fair[2],
+                DoubleChanceKind.OneTwo => oneX2Fair[0] + oneX2Fair[2],
+                _ => oneX2Fair[0] + oneX2Fair[1]
+            };
+            return Math.Clamp(sum, 0d, 1d);
+        }
+
+        if (sourceFixture.DoubleChance1XOdds is > 1d &&
+            sourceFixture.DoubleChanceX2Odds is > 1d &&
+            sourceFixture.DoubleChance12Odds is > 1d)
+        {
+            var impliedSum = (1d / sourceFixture.DoubleChance1XOdds.Value)
+                + (1d / sourceFixture.DoubleChanceX2Odds.Value)
+                + (1d / sourceFixture.DoubleChance12Odds.Value);
+            if (impliedSum > 2d)
+            {
+                return Math.Clamp((2d * impliedProbability) / impliedSum, 0d, 1d);
+            }
+        }
+
+        return impliedProbability;
+    }
+
+    private enum DoubleChanceKind
+    {
+        OneX,
+        X2,
+        OneTwo
+    }
+
+    private static DoubleChanceKind ParseDoubleChanceOutcome(string? outcome)
+    {
+        var norm = (outcome ?? string.Empty).Trim().ToLowerInvariant();
+        return norm switch
+        {
+            "x2" or "x/2" or "draw or away" or "draw/away" or "away or draw" or "away/draw" => DoubleChanceKind.X2,
+            "12" or "1/2" or "home or away" or "home/away" => DoubleChanceKind.OneTwo,
+            _ => DoubleChanceKind.OneX
+        };
+    }
+
     private static double? GetLiveProbability(SourceMarketFixture? sourceFixture, PredictionMarket market, string? outcome = null)
     {
         var isBttsNo = IsBttsNoOutcome(outcome);
-        var norm = (outcome ?? string.Empty).Trim().ToLowerInvariant();
         return market switch
         {
             PredictionMarket.HomeWin => sourceFixture?.HomeWinProbability,
@@ -285,9 +361,12 @@ public static class MarketQuoteResolver
             PredictionMarket.Under25Goals => sourceFixture?.Under25Probability,
             PredictionMarket.BothTeamsScore => isBttsNo ? sourceFixture?.BttsNoProbability : sourceFixture?.BttsYesProbability,
             PredictionMarket.Over15Goals => sourceFixture?.Over15Probability,
-            PredictionMarket.DoubleChance when norm is "x2" or "x/2" => sourceFixture?.DoubleChanceX2Probability,
-            PredictionMarket.DoubleChance when norm is "12" or "1/2" => sourceFixture?.DoubleChance12Probability,
-            PredictionMarket.DoubleChance => sourceFixture?.DoubleChance1XProbability,
+            PredictionMarket.DoubleChance => ParseDoubleChanceOutcome(outcome) switch
+            {
+                DoubleChanceKind.X2 => sourceFixture?.DoubleChanceX2Probability,
+                DoubleChanceKind.OneTwo => sourceFixture?.DoubleChance12Probability,
+                _ => sourceFixture?.DoubleChance1XProbability
+            },
             PredictionMarket.Over05HalfTime => sourceFixture?.Over05HtProbability,
             _ => null
         };
@@ -299,7 +378,6 @@ public static class MarketQuoteResolver
     private static double? GetLiveRawOdds(SourceMarketFixture? sourceFixture, PredictionMarket market, string? outcome = null)
     {
         var isBttsNo = IsBttsNoOutcome(outcome);
-        var norm = (outcome ?? string.Empty).Trim().ToLowerInvariant();
         return market switch
         {
             PredictionMarket.HomeWin => sourceFixture?.HomeWinOdds,
@@ -309,9 +387,12 @@ public static class MarketQuoteResolver
             PredictionMarket.Under25Goals => sourceFixture?.Under25Odds,
             PredictionMarket.BothTeamsScore => isBttsNo ? sourceFixture?.BttsNoOdds : sourceFixture?.BttsYesOdds,
             PredictionMarket.Over15Goals => sourceFixture?.Over15Odds,
-            PredictionMarket.DoubleChance when norm is "x2" or "x/2" => sourceFixture?.DoubleChanceX2Odds,
-            PredictionMarket.DoubleChance when norm is "12" or "1/2" => sourceFixture?.DoubleChance12Odds,
-            PredictionMarket.DoubleChance => sourceFixture?.DoubleChance1XOdds,
+            PredictionMarket.DoubleChance => ParseDoubleChanceOutcome(outcome) switch
+            {
+                DoubleChanceKind.X2 => sourceFixture?.DoubleChanceX2Odds,
+                DoubleChanceKind.OneTwo => sourceFixture?.DoubleChance12Odds,
+                _ => sourceFixture?.DoubleChance1XOdds
+            },
             PredictionMarket.Over05HalfTime => sourceFixture?.Over05HtOdds,
             _ => null
         };
@@ -323,7 +404,6 @@ public static class MarketQuoteResolver
     private static double? GetStoredProbability(MatchData match, PredictionMarket market, string? outcome = null)
     {
         var isBttsNo = IsBttsNoOutcome(outcome);
-        var norm = (outcome ?? string.Empty).Trim().ToLowerInvariant();
 
         if (market is PredictionMarket.HomeWin or PredictionMarket.Draw or PredictionMarket.AwayWin &&
             match.TryGetNormalizedOneX2(out var oneX2))
@@ -359,10 +439,10 @@ public static class MarketQuoteResolver
 
         if (market == PredictionMarket.DoubleChance && match.TryGetNormalizedOneX2(out var dcOneX2))
         {
-            return norm switch
+            return ParseDoubleChanceOutcome(outcome) switch
             {
-                "x2" or "x/2" => dcOneX2.away + dcOneX2.draw,
-                "12" or "1/2" => dcOneX2.home + dcOneX2.away,
+                DoubleChanceKind.X2 => dcOneX2.away + dcOneX2.draw,
+                DoubleChanceKind.OneTwo => dcOneX2.home + dcOneX2.away,
                 _ => dcOneX2.home + dcOneX2.draw
             };
         }
