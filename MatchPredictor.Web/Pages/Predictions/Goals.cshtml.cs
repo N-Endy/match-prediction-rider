@@ -14,10 +14,11 @@ public class Goals : FilteredPredictionPageModel
     public async Task<IActionResult> OnGet()
     {
         var today = DateTimeProvider.GetLocalTime();
-        return await LoadAsync(
-            PredictionQueries.GetOver25Async(today),
-            PredictionQueries.GetUnder25Async(today),
-            PredictionQueries.GetOver15Async(today),
-            PredictionQueries.GetOver05HalfTimeAsync(today));
+        // Await sequentially: IPredictionQueries uses a request-scoped EF Core DbContext.
+        var over25 = await PredictionQueries.GetOver25Async(today);
+        var under25 = await PredictionQueries.GetUnder25Async(today);
+        var over15 = await PredictionQueries.GetOver15Async(today);
+        var over05Ht = await PredictionQueries.GetOver05HalfTimeAsync(today);
+        return await LoadAsync(over25, under25, over15, over05Ht);
     }
 }

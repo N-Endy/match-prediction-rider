@@ -1,10 +1,14 @@
 using MatchPredictor.Domain.Interfaces;
 using MatchPredictor.Domain.Models;
+using MatchPredictor.Infrastructure.Persistence;
+using MatchPredictor.Infrastructure.Repositories;
+using MatchPredictor.Infrastructure.Utils;
 using MatchPredictor.Web.Pages.Predictions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
+using Microsoft.EntityFrameworkCore;
 using Xunit;
 
 namespace MatchPredictor.Tests.Integration;
@@ -114,6 +118,68 @@ public class PredictionHubPagesTests
         page.OutcomeFilter = "x2";
         await page.OnGet();
         Assert.Equal("X2", Assert.Single(page.FilteredMatches).PredictedOutcome);
+    }
+
+    [Fact]
+    public async Task MatchResultAndGoals_WithRealEfCorePredictionQueries_DoNotTriggerConcurrentDbContextError()
+    {
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString("N"))
+            .Options;
+
+        await using var context = new ApplicationDbContext(options);
+        var todayLocal = DateTimeProvider.GetLocalDate();
+        var kickoffUtc = DateTime.UtcNow.AddHours(2);
+        var runId = Guid.NewGuid();
+
+        context.Predictions.AddRange(
+            CreatePublishedDbPrediction(101, todayLocal, kickoffUtc, runId, "StraightWin", "Home Win", 0.76m),
+            CreatePublishedDbPrediction(102, todayLocal, kickoffUtc, runId, "Draw", "Draw", 0.41m),
+            CreatePublishedDbPrediction(103, todayLocal, kickoffUtc, runId, "Over2.5Goals", "Over 2.5", 0.67m),
+            CreatePublishedDbPrediction(104, todayLocal, kickoffUtc, runId, "Under2.5Goals", "Under 2.5", 0.65m),
+            CreatePublishedDbPrediction(105, todayLocal, kickoffUtc, runId, "Over1.5Goals", "Over 1.5", 0.84m),
+            CreatePublishedDbPrediction(106, todayLocal, kickoffUtc, runId, "Over0.5HT", "Over 0.5 HT", 0.78m));
+        await context.SaveChangesAsync();
+
+        var realQueries = new PredictionQueries(context);
+
+        var matchResultPage = ConfigurePage(new MatchResult(realQueries));
+        await matchResultPage.OnGet();
+        Assert.Equal(2, matchResultPage.TotalMatchCount);
+
+        var goalsPage = ConfigurePage(new Goals(realQueries));
+        await goalsPage.OnGet();
+        Assert.Equal(4, goalsPage.TotalMatchCount);
+    }
+
+    private static Prediction CreatePublishedDbPrediction(
+        int id,
+        DateOnly localDate,
+        DateTime kickoffUtc,
+        Guid runId,
+        string category,
+        string outcome,
+        decimal confidence)
+    {
+        return new Prediction
+        {
+            Id = id,
+            Date = localDate.ToString("dd-MM-yyyy"),
+            Time = DateTimeProvider.ConvertUtcToLocal(kickoffUtc).ToString("HH:mm"),
+            MatchLocalDate = localDate,
+            MatchDateTime = kickoffUtc,
+            League = "Premier League",
+            HomeTeam = $"EfHome{id}",
+            AwayTeam = $"EfAway{id}",
+            FixtureKey = $"ef-fx-{id}",
+            PredictionCategory = category,
+            PredictedOutcome = outcome,
+            ConfidenceScore = confidence,
+            WasPublished = true,
+            IsCurrentRevision = true,
+            PredictionRunId = runId,
+            CreatedAt = DateTime.UtcNow
+        };
     }
 
     private static TPage ConfigurePage<TPage>(TPage page) where TPage : PageModel

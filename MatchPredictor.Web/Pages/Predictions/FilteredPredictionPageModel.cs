@@ -99,14 +99,13 @@ public abstract class FilteredPredictionPageModel : PageModel
         return await FinalizeLoadAsync(loaded);
     }
 
-    protected async Task<IActionResult> LoadAsync(params Task<IReadOnlyList<Prediction>>[] resultTasks)
+    protected async Task<IActionResult> LoadAsync(params IReadOnlyList<Prediction>[] batches)
     {
-        if (resultTasks is null || resultTasks.Length == 0)
+        if (batches is null || batches.Length == 0)
         {
             return await FinalizeLoadAsync([]);
         }
 
-        var batches = await Task.WhenAll(resultTasks);
         var merged = new List<Prediction>();
         var seenIds = new HashSet<int>();
         var seenFallbackKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

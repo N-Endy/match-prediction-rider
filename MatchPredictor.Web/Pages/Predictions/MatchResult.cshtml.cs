@@ -18,8 +18,9 @@ public class MatchResult : FilteredPredictionPageModel
     public async Task<IActionResult> OnGet()
     {
         var today = DateTimeProvider.GetLocalTime();
-        return await LoadAsync(
-            PredictionQueries.GetStraightWinAsync(today),
-            PredictionQueries.GetDrawAsync(today));
+        // Await sequentially: IPredictionQueries uses a request-scoped EF Core DbContext.
+        var straightWin = await PredictionQueries.GetStraightWinAsync(today);
+        var draws = await PredictionQueries.GetDrawAsync(today);
+        return await LoadAsync(straightWin, draws);
     }
 }
