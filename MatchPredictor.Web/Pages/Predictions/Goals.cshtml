@@ -1,0 +1,66 @@
+@page
+@model MatchPredictor.Web.Pages.Predictions.Goals
+
+@{
+    ViewData["Title"] = "Goals (Over / Under)";
+    ViewData["Description"] = "Today’s calibrated Goals predictions from MatchPredictor — switch between Over 2.5, Under 2.5, Over 1.5, and Over 0.5 Half-Time in one view.";
+    var today = MatchPredictor.Infrastructure.Utils.DateTimeProvider.GetLocalTime().ToString("dd MMM yyyy");
+    var activeOutcome = Model.NormalizedOutcomeFilter;
+    var over25Count = Model.CountByOutcome("over25");
+    var under25Count = Model.CountByOutcome("under25");
+    var over15Count = Model.CountByOutcome("over15");
+    var over05HtCount = Model.CountByOutcome("over05ht");
+}
+
+<div class="mp-container">
+    <div class="mp-page-header">
+        <div>
+            <p class="mp-page-kicker">Today’s card</p>
+            <div class="mp-page-title">
+                <div class="mp-page-title-icon mp-icon-over">🎯</div>
+                <h1>Goals (Over / Under)</h1>
+            </div>
+            <p class="mp-page-subtext">Compare Over 2.5, Under 2.5, Over 1.5, and Over 0.5 Half-Time picks in one place.</p>
+        </div>
+        <div class="mp-date-badge">@today</div>
+    </div>
+
+    <div class="mp-subfilter-tabs" role="navigation" aria-label="Goals market filter">
+        <a href="@Model.BuildOutcomeUrl("all")" class="mp-filter-pill @(activeOutcome == "all" ? "active" : "")">All Goals (@Model.TotalMatchCount)</a>
+        <a href="@Model.BuildOutcomeUrl("over25")" class="mp-filter-pill @(activeOutcome == "over25" ? "active" : "")">Over 2.5 (@over25Count)</a>
+        <a href="@Model.BuildOutcomeUrl("under25")" class="mp-filter-pill @(activeOutcome == "under25" ? "active" : "")">Under 2.5 (@under25Count)</a>
+        <a href="@Model.BuildOutcomeUrl("over15")" class="mp-filter-pill @(activeOutcome == "over15" ? "active" : "")">Over 1.5 (@over15Count)</a>
+        <a href="@Model.BuildOutcomeUrl("over05ht")" class="mp-filter-pill @(activeOutcome == "over05ht" ? "active" : "")">Over 0.5 HT (@over05HtCount)</a>
+    </div>
+
+    <partial name="_PredictionPageFilters" model="Model" />
+
+    @if (Model.VisibleMatchCount > 0)
+    {
+        <div class="mp-predictions-list">
+            @{ int adIndex = 0; }
+            @foreach (var match in Model.FilteredMatches)
+            {
+                if (Model.VisibleMatchCount >= 10 && (adIndex == 8 || adIndex == 20))
+                {
+                    <partial name="_AdBanner" />
+                }
+
+                <partial name="_PredictionCard" model="match" />
+                adIndex++;
+            }
+        </div>
+    }
+    else
+    {
+        <div class="mp-empty-state">
+            <div class="mp-empty-state-icon">🎯</div>
+            <p>@(Model.TotalMatchCount > 0 ? "No Goals predictions match the current filters." : "No Goals predictions available for today yet.")</p>
+            <p class="mp-empty-state-hint">
+                @(Model.TotalMatchCount > 0 ? "Try switching goal-line tabs or widening the league and confidence filters." : "Predictions are updated daily. Check back soon!")
+            </p>
+        </div>
+    }
+
+    <partial name="_ExplainerOver2" />
+</div>

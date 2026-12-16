@@ -422,12 +422,16 @@ public class PredictionPipelineGuardTests
         Assert.Contains("https://matchpredictor.dev/predictions/over05ht", sitemap);
         Assert.Contains("https://matchpredictor.dev/predictions/over2", sitemap);
         Assert.Contains("https://matchpredictor.dev/predictions/under2", sitemap);
+        Assert.Contains("https://matchpredictor.dev/predictions/matchresult", sitemap);
+        Assert.Contains("https://matchpredictor.dev/predictions/goals", sitemap);
         Assert.Contains("https://matchpredictor.dev/predictions/doublechance", sitemap);
         Assert.Contains("https://matchpredictor.dev/predictions/draw", sitemap);
         Assert.Contains("https://matchpredictor.dev/privacy", sitemap);
 
         string[] routes =
         [
+            "/predictions/matchresult",
+            "/predictions/goals",
             "/predictions/btts",
             "/predictions/straightwin",
             "/predictions/over15",
@@ -452,6 +456,10 @@ public class PredictionPipelineGuardTests
                 var betslipsHtml = await response.Content.ReadAsStringAsync();
                 Assert.Contains("data-record-section=\"smartacca\"", betslipsHtml);
                 Assert.DoesNotContain("data-record-section=\"betbuilder\"", betslipsHtml);
+                // Desktop Markets dropdown keeps all 8 links while mobile drawer uses the 4 hubs.
+                Assert.Contains("href=\"/predictions/matchresult\"", betslipsHtml);
+                Assert.Contains("href=\"/predictions/goals\"", betslipsHtml);
+                Assert.Contains("role=\"menuitem\" class=\"mp-nav-link\" href=\"/predictions/over2\"", betslipsHtml);
             }
         }
     }

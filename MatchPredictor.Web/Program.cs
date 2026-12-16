@@ -546,6 +546,8 @@ app.MapGet("/sitemap.xml", async (
         ($"{origin}/betslips", "daily", "0.9", null),
         ($"{origin}/results", "daily", "0.9", null),
         ($"{origin}/guides", "weekly", "0.9", "2026-12-07"),
+        ($"{origin}/predictions/matchresult", "daily", "0.8", null),
+        ($"{origin}/predictions/goals", "daily", "0.8", null),
         ($"{origin}/predictions/btts", "daily", "0.8", null),
         ($"{origin}/predictions/straightwin", "daily", "0.8", null),
         ($"{origin}/predictions/over15", "daily", "0.8", null),

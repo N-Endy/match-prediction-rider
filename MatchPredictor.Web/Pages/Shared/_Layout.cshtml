@@ -15,6 +15,12 @@
         return active ? "mp-nav-link active" : "mp-nav-link";
     }
 
+    string NavGroupClass(params string[] prefixes)
+    {
+        var active = prefixes.Any(prefix => currentPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+        return active ? "mp-nav-link active" : "mp-nav-link";
+    }
+
     var request = Context.Request;
     var origin = $"{request.Scheme}://{request.Host.Value}";
     var canonicalPath = string.IsNullOrEmpty(currentPath) ? "/" : currentPath;
@@ -165,15 +171,13 @@
                     <li role="none"><a role="menuitem" class="@NavClass("/predictions/draw")" href="/predictions/draw"><span class="mp-market-dot mp-dot-draw"></span>Draw Value</a></li>
                 </ul>
             </li>
-            <!-- Mobile Drawer: All markets directly accessible -->
-            <li class="mp-mobile-only"><a class="@NavClass("/predictions/btts")" href="/predictions/btts">BTTS</a></li>
-            <li class="mp-mobile-only"><a class="@NavClass("/predictions/straightwin")" href="/predictions/straightwin">Straight Win</a></li>
-            <li class="mp-mobile-only"><a class="@NavClass("/predictions/over15")" href="/predictions/over15">Over 1.5</a></li>
-            <li class="mp-mobile-only"><a class="@NavClass("/predictions/over05ht")" href="/predictions/over05ht">Over 0.5 HT</a></li>
-            <li class="mp-mobile-only"><a class="@NavClass("/predictions/over2")" href="/predictions/over2">Over 2.5</a></li>
-            <li class="mp-mobile-only"><a class="@NavClass("/predictions/under2")" href="/predictions/under2">Under 2.5</a></li>
-            <li class="mp-mobile-only"><a class="@NavClass("/predictions/doublechance")" href="/predictions/doublechance">Double Chance</a></li>
-            <li class="mp-mobile-only"><a class="@NavClass("/predictions/draw")" href="/predictions/draw">Draw</a></li>
+            <!-- Mobile Drawer: 4 compressed market hubs (Desktop Markets dropdown unchanged) -->
+            <li class="mp-mobile-only mp-mobile-nav-section-label" aria-hidden="true">Markets</li>
+            <li class="mp-mobile-only"><a class="@NavGroupClass("/predictions/matchresult", "/predictions/straightwin", "/predictions/draw")" href="/predictions/matchresult"><span class="mp-market-dot mp-dot-win"></span>Match Result (1X2)</a></li>
+            <li class="mp-mobile-only"><a class="@NavClass("/predictions/doublechance")" href="/predictions/doublechance"><span class="mp-market-dot mp-dot-dc"></span>Double Chance</a></li>
+            <li class="mp-mobile-only"><a class="@NavGroupClass("/predictions/goals", "/predictions/over2", "/predictions/under2", "/predictions/over15", "/predictions/over05ht")" href="/predictions/goals"><span class="mp-market-dot mp-dot-over"></span>Goals (O/U)</a></li>
+            <li class="mp-mobile-only"><a class="@NavClass("/predictions/btts")" href="/predictions/btts"><span class="mp-market-dot mp-dot-btts"></span>BTTS</a></li>
+            <li class="mp-mobile-only mp-mobile-nav-section-label" aria-hidden="true">Explore</li>
             <li><a class="@NavClass("/betslips")" href="/betslips">Selections</a></li>
             @if (!reviewSafePublicUi)
             {

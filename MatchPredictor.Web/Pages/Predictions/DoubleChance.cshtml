@@ -5,6 +5,10 @@
     ViewData["Title"] = "Double Chance";
     ViewData["Description"] = "Today’s calibrated Double Chance predictions (1X, X2) from MatchPredictor — covering two of three match outcomes for high-floor stability.";
     var today = MatchPredictor.Infrastructure.Utils.DateTimeProvider.GetLocalTime().ToString("dd MMM yyyy");
+    var activeOutcome = Model.NormalizedOutcomeFilter;
+    var count1X = Model.CountByOutcome("1x");
+    var countX2 = Model.CountByOutcome("x2");
+    var count12 = Model.CountByOutcome("12");
 }
 
 <div class="mp-container">
@@ -18,6 +22,16 @@
             <p class="mp-page-subtext">Scan for high-safety 1X and X2 predictions where the underdog has minimal win probability.</p>
         </div>
         <div class="mp-date-badge">@today</div>
+    </div>
+
+    <div class="mp-subfilter-tabs" role="navigation" aria-label="Double Chance outcome filter">
+        <a href="@Model.BuildOutcomeUrl("all")" class="mp-filter-pill @(activeOutcome == "all" ? "active" : "")">All Double Chance (@Model.TotalMatchCount)</a>
+        <a href="@Model.BuildOutcomeUrl("1x")" class="mp-filter-pill @(activeOutcome == "1x" ? "active" : "")">🏠 1X (@count1X)</a>
+        <a href="@Model.BuildOutcomeUrl("x2")" class="mp-filter-pill @(activeOutcome == "x2" ? "active" : "")">✈️ X2 (@countX2)</a>
+        @if (count12 > 0)
+        {
+            <a href="@Model.BuildOutcomeUrl("12")" class="mp-filter-pill @(activeOutcome == "12" ? "active" : "")">⚡ 12 (@count12)</a>
+        }
     </div>
 
     <partial name="_PredictionPageFilters" model="Model" />

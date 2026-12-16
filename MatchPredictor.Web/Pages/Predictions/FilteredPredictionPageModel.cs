@@ -7,6 +7,7 @@ using MatchPredictor.Web.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.OutputCaching;
+using Microsoft.AspNetCore.WebUtilities;
 
 namespace MatchPredictor.Web.Pages.Predictions;
 
@@ -61,9 +62,94 @@ public abstract class FilteredPredictionPageModel : PageModel
         !IsDefaultFilter(ConfidenceBand) ||
         !IsDefaultFilter(OutcomeFilter);
 
+    public string NormalizedOutcomeFilter =>
+        string.IsNullOrWhiteSpace(OutcomeFilter) ? "all" : OutcomeFilter.Trim().ToLowerInvariant();
+
+    public int CountByOutcome(string outcome)
+    {
+        var normalized = string.IsNullOrWhiteSpace(outcome) ? "all" : outcome.Trim().ToLowerInvariant();
+        if (normalized == "all")
+        {
+            return Matches.Count;
+        }
+
+        return Matches.Count(prediction => MatchesOutcomeFilter(prediction, normalized));
+    }
+
+    public string BuildOutcomeUrl(string outcome)
+    {
+        var path = HttpContext?.Request.Path.Value ?? string.Empty;
+        var query = QueryHelpers.ParseQuery(HttpContext?.Request.QueryString.Value ?? string.Empty);
+        var dict = query.ToDictionary(k => k.Key, v => (string?)v.Value.ToString());
+        if (string.IsNullOrWhiteSpace(outcome) || string.Equals(outcome, "all", StringComparison.OrdinalIgnoreCase))
+        {
+            dict.Remove("OutcomeFilter");
+        }
+        else
+        {
+            dict["OutcomeFilter"] = outcome;
+        }
+
+        return QueryHelpers.AddQueryString(path, dict);
+    }
+
     protected async Task<IActionResult> LoadAsync(Task<IReadOnlyList<Prediction>> resultsTask)
     {
-        Matches = (await resultsTask).ToList();
+        var loaded = (await resultsTask).ToList();
+        return await FinalizeLoadAsync(loaded);
+    }
+
+    protected async Task<IActionResult> LoadAsync(params Task<IReadOnlyList<Prediction>>[] resultTasks)
+    {
+        if (resultTasks is null || resultTasks.Length == 0)
+        {
+            return await FinalizeLoadAsync([]);
+        }
+
+        var batches = await Task.WhenAll(resultTasks);
+        var merged = new List<Prediction>();
+        var seenIds = new HashSet<int>();
+        var seenFallbackKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var batch in batches)
+        {
+            foreach (var prediction in batch)
+            {
+                if (prediction.Id > 0)
+                {
+                    if (!seenIds.Add(prediction.Id))
+                    {
+                        continue;
+                    }
+                }
+                else
+                {
+                    var key = $"{prediction.HomeTeam}|{prediction.AwayTeam}|{prediction.PredictionCategory}|{prediction.PredictedOutcome}|{prediction.Time}";
+                    if (!seenFallbackKeys.Add(key))
+                    {
+                        continue;
+                    }
+                }
+
+                merged.Add(prediction);
+            }
+        }
+
+        // Order multi-market hubs by kickoff time ascending, then confidence descending,
+        // so high-base-rate markets (e.g. Over 1.5) do not bury Draw or Over 2.5 on the "All" view.
+        var ordered = merged
+            .OrderBy(p => p.MatchDateTime ?? DateTime.MaxValue)
+            .ThenBy(p => p.MatchLocalTime ?? TimeOnly.MaxValue)
+            .ThenByDescending(PredictionDisplayHelper.GetConfidenceValue)
+            .ThenBy(p => p.HomeTeam, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        return await FinalizeLoadAsync(ordered);
+    }
+
+    private async Task<IActionResult> FinalizeLoadAsync(List<Prediction> loadedMatches)
+    {
+        Matches = loadedMatches;
         FilteredMatches = ApplyFilters(Matches).ToList();
         LeagueOptions = Matches
             .Select(match => match.League?.Trim())
@@ -160,19 +246,9 @@ public abstract class FilteredPredictionPageModel : PageModel
 
         foreach (var prediction in predictions)
         {
-            if (normalizedOutcome is "yes" or "btts")
+            if (!MatchesOutcomeFilter(prediction, normalizedOutcome))
             {
-                if (prediction.PredictedOutcome != null && prediction.PredictedOutcome.Contains("no", StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-            }
-            else if (normalizedOutcome is "no" or "nobtts")
-            {
-                if (prediction.PredictedOutcome == null || !prediction.PredictedOutcome.Contains("no", StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
+                continue;
             }
             if (!string.IsNullOrWhiteSpace(normalizedSearch))
             {
@@ -206,6 +282,40 @@ public abstract class FilteredPredictionPageModel : PageModel
 
             yield return prediction;
         }
+    }
+
+    private static bool MatchesOutcomeFilter(Prediction prediction, string normalizedOutcome)
+    {
+        if (string.IsNullOrWhiteSpace(normalizedOutcome) || normalizedOutcome == "all")
+        {
+            return true;
+        }
+
+        var outcome = (prediction.PredictedOutcome ?? string.Empty).Trim();
+        var category = (prediction.PredictionCategory ?? string.Empty).Trim();
+
+        return normalizedOutcome switch
+        {
+            "yes" or "btts" => !outcome.Contains("no", StringComparison.OrdinalIgnoreCase),
+            "no" or "nobtts" => outcome.Contains("no", StringComparison.OrdinalIgnoreCase),
+            "home" => category.Equals("StraightWin", StringComparison.OrdinalIgnoreCase) &&
+                      outcome.Equals("Home Win", StringComparison.OrdinalIgnoreCase),
+            "away" => category.Equals("StraightWin", StringComparison.OrdinalIgnoreCase) &&
+                      outcome.Equals("Away Win", StringComparison.OrdinalIgnoreCase),
+            "draw" => category.Equals("Draw", StringComparison.OrdinalIgnoreCase) ||
+                      outcome.Equals("Draw", StringComparison.OrdinalIgnoreCase),
+            "1x" => outcome.Equals("1X", StringComparison.OrdinalIgnoreCase) ||
+                    outcome.Equals("1/X", StringComparison.OrdinalIgnoreCase),
+            "x2" => outcome.Equals("X2", StringComparison.OrdinalIgnoreCase) ||
+                    outcome.Equals("X/2", StringComparison.OrdinalIgnoreCase),
+            "12" => outcome.Equals("12", StringComparison.OrdinalIgnoreCase) ||
+                    outcome.Equals("1/2", StringComparison.OrdinalIgnoreCase),
+            "over25" => category.Equals("Over2.5Goals", StringComparison.OrdinalIgnoreCase),
+            "under25" => category.Equals("Under2.5Goals", StringComparison.OrdinalIgnoreCase),
+            "over15" => category.Equals("Over1.5Goals", StringComparison.OrdinalIgnoreCase),
+            "over05ht" => category.Equals("Over0.5HT", StringComparison.OrdinalIgnoreCase),
+            _ => true
+        };
     }
 
     private static bool MatchesKickoffWindow(Prediction prediction, string kickoffWindow)

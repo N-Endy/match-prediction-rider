@@ -267,8 +267,24 @@ a:hover {
   }
 
   .mp-nav-link {
-    padding: 12px 16px;
+    padding: 11px 14px;
     border-radius: var(--radius-md);
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .mp-mobile-nav-section-label {
+    font-size: 0.68rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.09em;
+    color: var(--text-muted, #94a3b8);
+    padding: 0.55rem 14px 0.25rem;
+    margin-top: 0.25rem;
+    border-top: 1px solid rgba(148, 163, 184, 0.14);
+    pointer-events: none;
+    user-select: none;
   }
 }
 
@@ -1471,6 +1487,45 @@ a:hover {
   align-items: center;
   flex-wrap: wrap;
   gap: 0.4rem;
+}
+
+.mp-subfilter-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 1.25rem;
+}
+
+.mp-subfilter-tabs .mp-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 38px;
+  padding: 0.4rem 0.9rem;
+  text-decoration: none;
+}
+
+@media (max-width: 640px) {
+  .mp-subfilter-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 0.2rem;
+    margin-bottom: 1rem;
+  }
+
+  .mp-subfilter-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .mp-subfilter-tabs .mp-filter-pill {
+    flex: 0 0 auto;
+    min-height: 38px;
+    padding: 0.38rem 0.85rem;
+    font-size: 0.8rem;
+  }
 }
 
 .mp-filter-pill {
@@ -4297,7 +4352,7 @@ a:hover {
 
 @media (max-width: 480px) {
   .mp-betslip-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 1rem;
   }
 }
@@ -4331,6 +4386,11 @@ a:hover {
   align-items: flex-start;
   gap: 0.75rem;
   min-width: 0;
+}
+
+.mp-betslip-card-header > div:first-child {
+  min-width: 0;
+  flex: 1 1 0;
 }
 
 .mp-betslip-tier {
@@ -4685,6 +4745,9 @@ a:hover {
   margin: 0;
   font-size: 0.9rem;
   color: var(--text-secondary);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .mp-betslip-warning {
@@ -4700,6 +4763,9 @@ a:hover {
 
 .mp-betslip-code {
   flex: 1 1 12rem;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 1.15rem;
   font-weight: 700;
@@ -4809,6 +4875,11 @@ a:hover {
   transform: rotate(-135deg);
 }
 
+.mp-betslip-details {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .mp-betslip-selection-list {
   list-style: none;
   margin: 0.75rem 0 0;
@@ -4816,12 +4887,16 @@ a:hover {
   display: flex;
   flex-direction: column;
   gap: 0.65rem;
+  min-width: 0;
 }
 
 .mp-betslip-selection-list li {
   border: 1px solid var(--border-color);
   border-radius: var(--radius-sm, 8px);
   padding: 0.65rem 0.75rem;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
 }
 
 .mp-betslip-selection-skipped {
@@ -4830,8 +4905,9 @@ a:hover {
 
 .mp-betslip-selection-main {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: 0.5rem;
+  gap: 0.4rem 0.5rem;
   align-items: center;
   min-width: 0;
 }
@@ -4840,8 +4916,8 @@ a:hover {
   font-weight: 600;
   font-size: 0.95rem;
   min-width: 0;
-  flex: 1;
-  overflow-wrap: break-word;
+  flex: 1 1 0;
+  overflow-wrap: anywhere;
   word-break: break-word;
 }
 
@@ -4853,12 +4929,17 @@ a:hover {
   font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
   color: var(--text-muted);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .mp-betslip-selection-note {
   margin: 0.4rem 0 0;
   font-size: 0.85rem;
   color: var(--text-secondary);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .mp-betslip-banker-wrap {
@@ -5010,6 +5091,8 @@ a:hover {
   margin-top: 3rem;
   padding-top: 2rem;
   border-top: 1px solid var(--border-color);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .mp-betslip-records-header {
@@ -5091,26 +5174,40 @@ a:hover {
   grid-template-columns: minmax(16rem, 22rem) minmax(0, 1fr);
   gap: 1.5rem;
   align-items: start;
+  min-width: 0;
+  max-width: 100%;
+}
+
+#betslip-record-calendar,
+#betslip-record-results {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .mp-betslip-calendar {
   margin-top: 0;
-  max-width: none;
+  max-width: 100%;
   width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   padding: 0.85rem;
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
   background: var(--bg-card, rgba(255, 255, 255, 0.03));
+  overflow: hidden;
 }
 
 @media (max-width: 800px) {
   .mp-betslip-records-body {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.1rem;
   }
 }
 
 #betslip-record-results .mp-betslip-banker-wrap {
   margin: 0 0 1.25rem;
+  min-width: 0;
+  max-width: 100%;
 }
 
 #betslip-record-results .mp-betslip-card {
@@ -5165,9 +5262,10 @@ a:hover {
 .mp-betslip-calendar-weekdays,
 .mp-betslip-calendar-grid {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 0.25rem;
   text-align: center;
+  min-width: 0;
 }
 
 .mp-betslip-calendar-weekdays {
@@ -5220,6 +5318,8 @@ a:hover {
 
 .mp-betslip-record-run {
   margin-bottom: 1.75rem;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .mp-betslip-record-run-title {
@@ -5245,6 +5345,7 @@ a:hover {
   display: flex;
   align-items: center;
   gap: 0.45rem;
+  flex: 1 1 11rem;
   min-width: 0;
 }
 
@@ -5489,6 +5590,29 @@ a:hover {
   .mp-betslip-banker-odds-value,
   .mp-betslip-smartacca-odds-value {
     font-size: 1.65rem;
+  }
+
+  .mp-betslip-records {
+    margin-top: 2rem;
+    padding-top: 1.5rem;
+  }
+
+  .mp-betslip-records-header {
+    gap: 0.7rem;
+    margin-bottom: 0.9rem;
+  }
+
+  .mp-betslip-calendar {
+    padding: 0.65rem;
+  }
+
+  .mp-betslip-calendar-nav {
+    margin-bottom: 0.5rem;
+  }
+
+  .mp-betslip-calendar-day {
+    min-height: 2.25rem;
+    font-size: 0.82rem;
   }
 }
 

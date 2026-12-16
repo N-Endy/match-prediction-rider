@@ -21,19 +21,15 @@
     </div>
 
     @{
-        string BuildOutcomeUrl(string outcome)
-        {
-            var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(HttpContext.Request.QueryString.Value ?? string.Empty);
-            var dict = query.ToDictionary(k => k.Key, v => (string?)v.Value.ToString());
-            dict["OutcomeFilter"] = outcome;
-            return Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(HttpContext.Request.Path, dict);
-        }
+        var activeOutcome = Model.NormalizedOutcomeFilter;
+        var yesCount = Model.CountByOutcome("yes");
+        var noCount = Model.CountByOutcome("no");
     }
 
-    <div class="mp-subfilter-tabs" style="display: flex; gap: 8px; margin-bottom: 1.25rem; flex-wrap: wrap;">
-        <a href="@BuildOutcomeUrl("all")" class="mp-filter-pill @(Model.OutcomeFilter is "all" or "" ? "active" : "")">All BTTS (@Model.TotalMatchCount)</a>
-        <a href="@BuildOutcomeUrl("yes")" class="mp-filter-pill @(Model.OutcomeFilter == "yes" ? "active" : "")">⚽ BTTS: Yes</a>
-        <a href="@BuildOutcomeUrl("no")" class="mp-filter-pill @(Model.OutcomeFilter == "no" ? "active" : "")">🛡️ BTTS: No (Clean Sheet)</a>
+    <div class="mp-subfilter-tabs" role="navigation" aria-label="BTTS outcome filter">
+        <a href="@Model.BuildOutcomeUrl("all")" class="mp-filter-pill @(activeOutcome == "all" ? "active" : "")">All BTTS (@Model.TotalMatchCount)</a>
+        <a href="@Model.BuildOutcomeUrl("yes")" class="mp-filter-pill @(activeOutcome is "yes" or "btts" ? "active" : "")">⚽ BTTS: Yes (@yesCount)</a>
+        <a href="@Model.BuildOutcomeUrl("no")" class="mp-filter-pill @(activeOutcome is "no" or "nobtts" ? "active" : "")">🛡️ BTTS: No (Clean Sheet) (@noCount)</a>
     </div>
 
     <partial name="_PredictionPageFilters" model="Model" />
