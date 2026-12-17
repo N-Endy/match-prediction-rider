@@ -87,6 +87,7 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
     private readonly ApplicationDbContext _dbContext;
     private readonly ILogger<MarketPredictionModelService> _logger;
     private readonly IMlXgFeatureReadiness? _xgFeatureReadiness;
+    private readonly Func<IReadOnlyCollection<PredictionMarket>, CancellationToken, Task>? _challengerRetrainOverride;
     private readonly MLContext _mlContext = new(seed: 42);
     private Dictionary<PredictionMarket, PredictionEngine<MarketModelInput, MarketModelOutput>>? _engines;
     private Dictionary<PredictionMarket, PredictionEngine<MarketModelInput, MarketModelOutput>>? _challengerEngines;
@@ -98,10 +99,20 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
         ApplicationDbContext dbContext,
         ILogger<MarketPredictionModelService> logger,
         IMlXgFeatureReadiness? xgFeatureReadiness = null)
+        : this(dbContext, logger, xgFeatureReadiness, challengerRetrainOverride: null)
+    {
+    }
+
+    internal MarketPredictionModelService(
+        ApplicationDbContext dbContext,
+        ILogger<MarketPredictionModelService> logger,
+        IMlXgFeatureReadiness? xgFeatureReadiness,
+        Func<IReadOnlyCollection<PredictionMarket>, CancellationToken, Task>? challengerRetrainOverride)
     {
         _dbContext = dbContext;
         _logger = logger;
         _xgFeatureReadiness = xgFeatureReadiness;
+        _challengerRetrainOverride = challengerRetrainOverride;
     }
 
     public double? TryPredict(
@@ -281,6 +292,7 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
             .Where(profile => profile.IsShadow)
             .ToListAsync(cancellationToken);
 
+        var retiredShadowCount = 0;
         foreach (var shadow in candidateShadows)
         {
             if (!string.Equals(shadow.FeatureSchemaJson, _expectedFeatureSchemaJson, StringComparison.Ordinal))
@@ -288,6 +300,7 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
                 _logger.LogWarning(
                     "Retiring shadow ML model for {Market} because feature schema changed.",
                     shadow.Market);
+                retiredShadowCount++;
                 continue;
             }
 
@@ -307,10 +320,45 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
         await _dbContext.MarketMlModelProfiles.AddRangeAsync(nextProfiles, cancellationToken);
         await _dbContext.SaveChangesAsync(cancellationToken);
         _engines = null;
+        _challengerEngines = null;
+
+        var activeShadowMarkets = nextProfiles
+            .Where(profile => profile.IsShadow)
+            .Select(profile => profile.Market)
+            .ToHashSet();
+        var missingShadowMarkets = Markets
+            .Where(market => !activeShadowMarkets.Contains(market))
+            .ToList();
+
+        if (retiredShadowCount > 0 || missingShadowMarkets.Count > 0)
+        {
+            _logger.LogInformation(
+                "Training shadow ML challengers for {MissingCount} market(s) after rebuild (retired={RetiredCount}).",
+                missingShadowMarkets.Count,
+                retiredShadowCount);
+            if (_challengerRetrainOverride is not null)
+            {
+                await _challengerRetrainOverride(missingShadowMarkets, cancellationToken);
+            }
+            else
+            {
+                await TrainChallengerProfilesForMarketsAsync(missingShadowMarkets, cancellationToken);
+            }
+        }
     }
 
-    public async Task TrainChallengerProfilesAsync(CancellationToken cancellationToken = default)
+    public Task TrainChallengerProfilesAsync(CancellationToken cancellationToken = default) =>
+        TrainChallengerProfilesForMarketsAsync(Markets, cancellationToken);
+
+    private async Task TrainChallengerProfilesForMarketsAsync(
+        IReadOnlyCollection<PredictionMarket> targetMarkets,
+        CancellationToken cancellationToken)
     {
+        if (targetMarkets.Count == 0)
+        {
+            return;
+        }
+
         await ResolveActiveFeatureColumnsAsync(cancellationToken);
         var cutoff = DateTime.UtcNow.AddDays(-180);
         var hasSettledForecasts = await _dbContext.ForecastObservations
@@ -332,7 +380,7 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
         var ensembleWeights = await LoadEnsembleWeightsByMarketAsync(cancellationToken);
         var challengerProfiles = new List<MarketMlModelProfile>();
 
-        foreach (var market in Markets)
+        foreach (var market in targetMarkets)
         {
             var rows = await BuildMarketTrainingRowsAsync(market, cutoff, featureSnapshotsByFixture, matchContextsByFixture, cancellationToken);
             if (rows.Count < MinimumTrainingSamples + MinimumHoldoutSamples)

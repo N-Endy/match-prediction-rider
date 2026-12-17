@@ -136,6 +136,21 @@ public class MarketPredictionModelServiceIntegrationTests
             FeatureSchemaJson = ExpectedBaseFeatureSchemaJson,
             UpdatedAtUtc = promotedAt
         });
+        context.MarketMlModelProfiles.Add(new MarketMlModelProfile
+        {
+            Market = PredictionMarket.BothTeamsScore,
+            ModelBytes = [4, 5, 6],
+            TrainingSampleCount = 200,
+            HoldoutSampleCount = 60,
+            BaselineBrierScore = 0.23,
+            CandidateBrierScore = 0.22,
+            Improvement = 0.01,
+            IsPromoted = false,
+            IsShadow = true,
+            ShadowSampleCount = 25,
+            FeatureSchemaJson = ExpectedBaseFeatureSchemaJson,
+            UpdatedAtUtc = promotedAt
+        });
 
         var now = DateTime.UtcNow;
         for (var i = 0; i < 220; i++)
@@ -373,5 +388,64 @@ public class MarketPredictionModelServiceIntegrationTests
         // 0.5*(0.90+0.70) + 0.5*(0.50+0.30) = 0.80 + 0.40 = 1.20
         Assert.Equal(1.20f, row.ExpectedFirstHalfGoalsProxy, 4);
         Assert.Equal(1f, row.HasHalfTimeForm);
+    }
+
+    [Fact]
+    public async Task RebuildProfilesAsync_RetiresStaleSchemaShadow_AndTriggersChallengerRetrainForMissingMarkets()
+    {
+        await using var context = CreateContext();
+        var now = DateTime.UtcNow;
+
+        // Seed a valid champion + stale-schema shadow challenger for BTTS.
+        context.MarketMlModelProfiles.AddRange(
+            new MarketMlModelProfile
+            {
+                Market = PredictionMarket.BothTeamsScore,
+                ModelBytes = [9, 8, 7],
+                TrainingSampleCount = 200,
+                HoldoutSampleCount = 60,
+                BaselineBrierScore = 0.23,
+                CandidateBrierScore = 0.21,
+                Improvement = 0.02,
+                IsPromoted = true,
+                IsShadow = false,
+                FeatureSchemaJson = ExpectedBaseFeatureSchemaJson,
+                UpdatedAtUtc = now.AddDays(-1)
+            },
+            new MarketMlModelProfile
+            {
+                Market = PredictionMarket.BothTeamsScore,
+                ModelBytes = [1, 2, 3],
+                TrainingSampleCount = 160,
+                HoldoutSampleCount = 50,
+                BaselineBrierScore = 0.24,
+                CandidateBrierScore = 0.24,
+                Improvement = 0.0,
+                IsPromoted = false,
+                IsShadow = true,
+                FeatureSchemaJson = "[\"OldSchemaColumn\"]",
+                UpdatedAtUtc = now.AddDays(-3)
+            });
+
+        await context.SaveChangesAsync();
+
+        IReadOnlyCollection<PredictionMarket>? retrainedMarkets = null;
+        var service = new MarketPredictionModelService(
+            context,
+            NullLogger<MarketPredictionModelService>.Instance,
+            xgFeatureReadiness: null,
+            challengerRetrainOverride: (markets, _) =>
+            {
+                retrainedMarkets = markets;
+                return Task.CompletedTask;
+            });
+
+        await service.RebuildProfilesAsync();
+
+        // Stale-schema shadow must be retired and challenger retraining must be triggered including BTTS & Over05HalfTime.
+        Assert.DoesNotContain(await context.MarketMlModelProfiles.ToListAsync(), p => p.IsShadow && p.FeatureSchemaJson == "[\"OldSchemaColumn\"]");
+        Assert.NotNull(retrainedMarkets);
+        Assert.Contains(PredictionMarket.BothTeamsScore, retrainedMarkets!);
+        Assert.Contains(PredictionMarket.Over05HalfTime, retrainedMarkets!);
     }
 }

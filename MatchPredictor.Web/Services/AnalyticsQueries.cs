@@ -19,6 +19,7 @@ public sealed class AnalyticsDataSnapshot
     public IReadOnlyDictionary<PredictionMarket, IsotonicCalibrationProfile> IsotonicProfiles { get; init; }
         = new Dictionary<PredictionMarket, IsotonicCalibrationProfile>();
     public IReadOnlyList<HistoricalBacktestSummary> BacktestTrend { get; init; } = [];
+    public int TotalBacktestRuns { get; init; }
     public IReadOnlyList<MarketMlModelProfile> MarketMlProfiles { get; init; } = [];
     public IReadOnlyList<DisagreementShrinkageProfile> ShrinkageProfiles { get; init; } = [];
     public IReadOnlyList<PromotionHistory> RecentPromotionHistory { get; init; } = [];
@@ -100,6 +101,10 @@ public sealed class AnalyticsQueries : IAnalyticsQueries
             .AsNoTracking()
             .ToDictionaryAsync(profile => profile.Market, cancellationToken);
 
+        var totalBacktestRuns = await _dbContext.HistoricalBacktestSummaries
+            .AsNoTracking()
+            .CountAsync(cancellationToken);
+
         var backtestTrend = await _dbContext.HistoricalBacktestSummaries
             .AsNoTracking()
             .OrderByDescending(summary => summary.RunAtUtc)
@@ -171,6 +176,7 @@ public sealed class AnalyticsQueries : IAnalyticsQueries
             BetaProfiles = betaProfiles,
             IsotonicProfiles = isotonicProfiles,
             BacktestTrend = backtestTrend,
+            TotalBacktestRuns = totalBacktestRuns,
             MarketMlProfiles = marketMlProfiles,
             ShrinkageProfiles = shrinkageProfiles,
             RecentPromotionHistory = recentPromotionHistory,

@@ -80,7 +80,48 @@ public class ForecastFeatureDiagnosticsTests
         var stats = service.CalculateStats(Array.Empty<Prediction>(), forecasts);
 
         Assert.Equal(40, stats.FeatureDiagnostics.Count);
+        Assert.Equal(1, stats.FeatureDiagnosticsTotalCount);
         Assert.Contains(stats.FeatureDiagnostics, d => d.HomeTeam == "PopulatedHome" && d.Contributions.Count == 2);
+    }
+
+    [Fact]
+    public void CalculateStats_TracksFullFeatureDiagnosticsTotalCountBeyondCap_AndSelectsMarketRelevantChips()
+    {
+        var service = new ForecastEvaluationService();
+        const string htJson = """
+        {
+            "market": "Over05HalfTime",
+            "sourceSignals": { "homeWin": 0.41, "draw": 0.31, "awayWin": 0.28, "over25": 0.46, "bttsYes": null },
+            "modelOutputs": { "over05Ht": 0.66, "over15": 0.74, "over25": 0.46 },
+            "bookmakerSignal": { "over05Ht": 0.68 },
+            "mlSignal": 0.69
+        }
+        """;
+
+        var forecasts = Enumerable.Range(0, 55).Select(i =>
+        {
+            var f = CreateForecast(0.66, 0.72, occurred: i % 2 == 0, htJson);
+            f.Market = PredictionMarket.Over05HalfTime;
+            f.PredictedOutcome = "Over 0.5 HT";
+            f.MatchDateTime = new DateTime(2026, 12, 16, 12, 0, 0, DateTimeKind.Utc).AddMinutes(i);
+            return f;
+        }).ToList();
+
+        var stats = service.CalculateStats(Array.Empty<Prediction>(), forecasts);
+
+        Assert.Equal(40, stats.FeatureDiagnostics.Count);
+        Assert.Equal(55, stats.FeatureDiagnosticsTotalCount);
+
+        var first = stats.FeatureDiagnostics[0];
+        Assert.Equal(PredictionMarket.Over05HalfTime, first.Market);
+        Assert.Contains(first.Contributions, c => c.Group == "Bookmaker" && c.Label == "over05Ht" && c.Value == 0.68);
+        Assert.Contains(first.Contributions, c => c.Group == "ML" && c.Label == "mlSignal" && c.Value == 0.69);
+
+        var display = MatchPredictor.Web.Pages.AnalyticsModel.SelectDisplayContributions(first, 5);
+        Assert.Equal(5, display.Count);
+        Assert.Contains(display, c => c.Group == "Model" && c.Label == "over05Ht");
+        Assert.Contains(display, c => c.Group == "Bookmaker" && c.Label == "over05Ht");
+        Assert.Contains(display, c => c.Group == "ML" && c.Label == "mlSignal");
     }
 
     private static ForecastObservation CreateForecast(

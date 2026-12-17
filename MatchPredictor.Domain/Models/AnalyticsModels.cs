@@ -24,6 +24,7 @@ public class AnalyticsStats
     public List<SourceSegmentStat> SourceSegmentStats { get; set; } = [];
     public List<PromotionTimelineItem> PromotionTimeline { get; set; } = [];
     public BettingPerformanceStats BettingPerformance { get; set; } = new();
+    public int FeatureDiagnosticsTotalCount { get; set; }
     public List<ForecastFeatureDiagnostic> FeatureDiagnostics { get; set; } = [];
 }
 
@@ -33,6 +34,7 @@ public class ForecastFeatureDiagnostic
     public string League { get; set; } = string.Empty;
     public string HomeTeam { get; set; } = string.Empty;
     public string AwayTeam { get; set; } = string.Empty;
+    public PredictionMarket Market { get; set; }
     public string MarketName { get; set; } = string.Empty;
     public string PredictedOutcome { get; set; } = string.Empty;
     public double RawProbability { get; set; }

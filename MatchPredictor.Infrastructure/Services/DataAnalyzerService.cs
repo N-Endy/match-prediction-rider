@@ -1263,6 +1263,11 @@ public class DataAnalyzerService : IDataAnalyzerService
                 resolvedOver25 = Math.Clamp(over25 / totalTotals, 0.0, 1.0);
                 resolvedUnder25 = Math.Clamp(1.0 - resolvedOver25, 0.0, 1.0);
             }
+            else if (over25 <= 0 && under25 <= 0)
+            {
+                resolvedOver25 = 0.0;
+                resolvedUnder25 = 0.0;
+            }
             else
             {
                 resolvedOver25 = Math.Clamp(over25, 0.0, 1.0);
@@ -1307,22 +1312,35 @@ public class DataAnalyzerService : IDataAnalyzerService
         bool useDefaultMlWeightIfZero)
     {
         var weights = ResolveWeights(market, league);
+        var safeCalc = SanitizeSignalProbability(calculatorValue);
+        var safeMl = SanitizeSignalProbability(mlValue);
         var marketWeight = weights.Market;
-        if (_settings.RetireProbabilityCalculatorWhenMlPromoted && mlValue is > 0)
+        if (_settings.RetireProbabilityCalculatorWhenMlPromoted && safeMl is > 0)
         {
             // Promoted/challenger ML is active for this market — stop leaning on the hand-tuned calculator.
             marketWeight = 0d;
         }
 
-        var mlWeight = mlValue.HasValue && useDefaultMlWeightIfZero && weights.Ml <= 0
+        var mlWeight = safeMl.HasValue && useDefaultMlWeightIfZero && weights.Ml <= 0
             ? EnsembleWeights.ProductionDefault.Ml
             : weights.Ml;
 
+        var hasAnySignal =
+            (bookmakerValue.HasValue && weights.Bookmaker > 0) ||
+            (safeCalc.HasValue && marketWeight > 0) ||
+            (statisticalValue.HasValue && weights.DixonColes > 0) ||
+            (safeMl.HasValue && mlWeight > 0);
+
+        if (!hasAnySignal)
+        {
+            return 0.0;
+        }
+
         return EnsembleProbabilityBlender.BlendLogit(
             (bookmakerValue, weights.Bookmaker),
-            (calculatorValue, marketWeight),
+            (safeCalc, marketWeight),
             (statisticalValue, weights.DixonColes),
-            (mlValue, mlWeight));
+            (safeMl, mlWeight));
     }
 
     private string BuildFeatureContributionSummary(

@@ -23,6 +23,7 @@ public class AnalyticsModel : PageModel
     public IReadOnlyDictionary<PredictionMarket, IsotonicCalibrationProfile> IsotonicProfiles { get; private set; }
         = new Dictionary<PredictionMarket, IsotonicCalibrationProfile>();
     public IReadOnlyList<HistoricalBacktestSummary> BacktestTrend { get; private set; } = [];
+    public int TotalBacktestRuns { get; private set; }
     public IReadOnlyList<MarketMlModelProfile> MarketMlProfiles { get; private set; } = [];
     public IReadOnlyList<DisagreementShrinkageProfile> ShrinkageProfiles { get; private set; } = [];
     public FeatureDriftSnapshot? LatestFeatureDrift { get; private set; }
@@ -58,6 +59,103 @@ public class AnalyticsModel : PageModel
 
     public static double CurveY(ReliabilityCurvePoint point) => 100.0 - (point.ObservedFrequency * 100.0);
 
+    public static IReadOnlyList<FeatureContributionItem> SelectDisplayContributions(
+        ForecastFeatureDiagnostic diagnostic,
+        int maxCount = 5)
+    {
+        if (diagnostic.Contributions.Count == 0 || maxCount <= 0)
+        {
+            return [];
+        }
+
+        var preferredLabels = ResolvePreferredContributionLabels(diagnostic.Market, diagnostic.PredictedOutcome);
+        var selected = new List<FeatureContributionItem>(maxCount);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void TryAdd(FeatureContributionItem item)
+        {
+            if (selected.Count >= maxCount)
+            {
+                return;
+            }
+
+            var key = $"{item.Group}:{item.Label}";
+            if (seen.Add(key))
+            {
+                selected.Add(item);
+            }
+        }
+
+        var nonNull = diagnostic.Contributions.Where(c => c.Value.HasValue).ToList();
+        var groupPriority = new[] { "Model", "Bookmaker", "Statistical", "Market" };
+
+        void AddMatchingLabel(string label)
+        {
+            foreach (var group in groupPriority)
+            {
+                foreach (var item in nonNull.Where(c =>
+                             string.Equals(c.Group, group, StringComparison.OrdinalIgnoreCase) &&
+                             string.Equals(c.Label, label, StringComparison.OrdinalIgnoreCase)))
+                {
+                    TryAdd(item);
+                }
+            }
+        }
+
+        // 1. Prioritize signals directly matching the primary market label across Model / Bookmaker / Statistical / Market.
+        if (preferredLabels.Length > 0)
+        {
+            AddMatchingLabel(preferredLabels[0]);
+        }
+
+        // 2. Include ML signal explicitly whenever present for this forecast before secondary companion markets.
+        foreach (var mlItem in nonNull.Where(c => string.Equals(c.Group, "ML", StringComparison.OrdinalIgnoreCase)))
+        {
+            TryAdd(mlItem);
+        }
+
+        // 3. Add secondary companion market labels (e.g., over15 / over25 for Over 0.5 HT).
+        for (var i = 1; i < preferredLabels.Length; i++)
+        {
+            AddMatchingLabel(preferredLabels[i]);
+        }
+
+        // 2. Fill remaining slots with other non-null market/source context signals.
+        foreach (var item in nonNull)
+        {
+            TryAdd(item);
+        }
+
+        // 3. Final fallback if fewer than maxCount non-null items existed.
+        foreach (var item in diagnostic.Contributions)
+        {
+            TryAdd(item);
+        }
+
+        return selected;
+    }
+
+    private static string[] ResolvePreferredContributionLabels(PredictionMarket market, string? predictedOutcome) =>
+        market switch
+        {
+            PredictionMarket.BothTeamsScore => ["btts", "bttsYes"],
+            PredictionMarket.Over25Goals => ["over25"],
+            PredictionMarket.Under25Goals => ["under25", "over25"],
+            PredictionMarket.HomeWin => ["homeWin"],
+            PredictionMarket.AwayWin => ["awayWin"],
+            PredictionMarket.Draw => ["draw"],
+            PredictionMarket.Over15Goals => ["over15", "over25"],
+            PredictionMarket.Over05HalfTime => ["over05Ht", "over15", "over25"],
+            PredictionMarket.DoubleChance => (predictedOutcome ?? string.Empty).Trim().ToUpperInvariant() switch
+            {
+                "1X" => ["doubleChance1X", "homeWin", "draw"],
+                "X2" => ["doubleChanceX2", "awayWin", "draw"],
+                "12" => ["doubleChance12", "homeWin", "awayWin"],
+                _ => ["doubleChance1X", "doubleChanceX2", "doubleChance12"]
+            },
+            _ => ["homeWin", "draw", "awayWin", "over25", "bttsYes"]
+        };
+
     private async Task LoadAnalyticsDataAsync()
     {
         var today = DateOnly.FromDateTime(DateTimeProvider.GetLocalTime());
@@ -80,6 +178,7 @@ public class AnalyticsModel : PageModel
         var recentPromotionHistory = snapshot.RecentPromotionHistory;
         IsotonicProfiles = snapshot.IsotonicProfiles;
         BacktestTrend = snapshot.BacktestTrend;
+        TotalBacktestRuns = snapshot.TotalBacktestRuns > 0 ? snapshot.TotalBacktestRuns : snapshot.BacktestTrend.Count;
         MarketMlProfiles = snapshot.MarketMlProfiles;
         ShrinkageProfiles = snapshot.ShrinkageProfiles;
         LatestFeatureDrift = snapshot.LatestFeatureDrift;

@@ -453,16 +453,22 @@
             var populatedFeatureDiagnostics = Model.Last7DaysStats.FeatureDiagnostics
                 .Where(diagnostic => diagnostic.Contributions.Any())
                 .ToList();
+            var featureSampleCount7d = Model.Last7DaysStats.FeatureDiagnosticsTotalCount > 0
+                ? Model.Last7DaysStats.FeatureDiagnosticsTotalCount
+                : populatedFeatureDiagnostics.Count;
+            var totalBacktestRuns = Model.TotalBacktestRuns > 0
+                ? Model.TotalBacktestRuns
+                : Model.BacktestTrend.Count;
         }
 
         <div class="mp-stat-grid">
             <div class="mp-stat-card">
                 <div class="mp-stat-label">Feature Samples (7d)</div>
-                <div class="mp-stat-value mp-stat-value-compact">@populatedFeatureDiagnostics.Count</div>
+                <div class="mp-stat-value mp-stat-value-compact">@featureSampleCount7d.ToString("N0")</div>
             </div>
             <div class="mp-stat-card">
                 <div class="mp-stat-label">Backtest Runs</div>
-                <div class="mp-stat-value mp-stat-value-compact">@Model.BacktestTrend.Count</div>
+                <div class="mp-stat-value mp-stat-value-compact">@totalBacktestRuns.ToString("N0")</div>
             </div>
             <div class="mp-stat-card">
                 <div class="mp-stat-label">Promoted ML Models</div>
@@ -506,9 +512,9 @@
                             @diagnostic.League · @diagnostic.PredictedOutcome · statistical signal @(diagnostic.StatisticalSignalApplied ? "applied" : "not applied")
                         </div>
                         <div class="mp-read-strip mp-read-strip-spaced">
-                            @foreach (var contribution in diagnostic.Contributions.Take(5))
+                            @foreach (var contribution in AnalyticsModel.SelectDisplayContributions(diagnostic, 5))
                             {
-                                <span class="mp-read-badge mp-read-badge-caution">@contribution.Label: @(contribution.Value?.ToString("0.000") ?? "--")</span>
+                                <span class="mp-read-badge mp-read-badge-caution">@contribution.Group · @contribution.Label: @(contribution.Value?.ToString("0.000") ?? "--")</span>
                             }
                         </div>
                     </div>

@@ -209,6 +209,53 @@ public class Over05HalfTimeMarketTests
         Assert.Contains(livePublished, p => p.Market == PredictionMarket.Over05HalfTime && p.PredictedOutcome == "Over 0.5 HT");
     }
 
+    [Fact]
+    public void DataAnalyzerService_SkipsZeroSignalMarketsAndDoesNotPolluteBookmakerSignalWhenCalculatorIsZero()
+    {
+        var oneX2OnlyMatch = new MatchData
+        {
+            FixtureKey = "2026-12-13|cup|bayern|hoffenheim",
+            MatchLocalDate = new DateOnly(2026, 12, 13),
+            MatchLocalTime = new TimeOnly(11, 0),
+            MatchDateTime = new DateTime(2026, 12, 13, 10, 0, 0, DateTimeKind.Utc),
+            League = "Germany - Bundesliga U19 Cup",
+            HomeTeam = "Bayern Munich",
+            AwayTeam = "Hoffenheim",
+            HomeWin = 0.367,
+            Draw = 0.196,
+            AwayWin = 0.437
+        };
+
+        // Case 1: Bookmaker also only has 1X2 (no totals, no BTTS, no 1H signals) -> must NOT emit 1e-6 candidates.
+        var oneX2Bookmaker = new BookmakerSignalSet();
+        oneX2Bookmaker.Add(oneX2OnlyMatch, new PartialMatchProbabilities(
+            HomeWin: 0.367,
+            Draw: 0.196,
+            AwayWin: 0.437));
+
+        var analyzer = CreateAnalyzer(new PredictionSettings { Over05HalfTimePublishMode = "Auto" });
+        var noTotalsForecasts = analyzer.BuildForecastCandidates([oneX2OnlyMatch], oneX2Bookmaker);
+
+        Assert.DoesNotContain(noTotalsForecasts, f => f.Market == PredictionMarket.Over05HalfTime);
+        Assert.DoesNotContain(noTotalsForecasts, f => f.Market == PredictionMarket.Over15Goals);
+        Assert.DoesNotContain(noTotalsForecasts, f => f.Market == PredictionMarket.BothTeamsScore);
+        Assert.DoesNotContain(noTotalsForecasts, f => f.Market == PredictionMarket.Over25Goals);
+        Assert.DoesNotContain(noTotalsForecasts, f => f.Market == PredictionMarket.Under25Goals);
+        Assert.Contains(noTotalsForecasts, f => f.Market == PredictionMarket.HomeWin);
+
+        // Case 2: Calculator has 0.0 for Over 0.5 HT, but bookmaker has 0.78 -> must preserve ~0.78, not drag with 1e-6.
+        var htBookmaker = new BookmakerSignalSet();
+        htBookmaker.Add(oneX2OnlyMatch, new PartialMatchProbabilities(
+            HomeWin: 0.367,
+            Draw: 0.196,
+            AwayWin: 0.437,
+            Over05HalfTime: 0.78));
+
+        var withHtBookmaker = analyzer.BuildForecastCandidates([oneX2OnlyMatch], htBookmaker);
+        var htCandidate = Assert.Single(withHtBookmaker, f => f.Market == PredictionMarket.Over05HalfTime);
+        Assert.InRange(htCandidate.RawProbability, 0.77, 0.79);
+    }
+
     [Theory]
     [InlineData("3 over 0.5 ht picks")]
     [InlineData("give me 4 first half goal picks")]

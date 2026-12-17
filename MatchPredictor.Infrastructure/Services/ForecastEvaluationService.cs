@@ -120,6 +120,7 @@ public class ForecastEvaluationService : IForecastEvaluationService
                 .OrderBy(group => group.Key)
                 .Select(BuildMarketStat)
                 .ToList();
+            stats.FeatureDiagnosticsTotalCount = settledForecasts.Count(forecast => HasStoredContributions(forecast.FeatureContributionsJson));
             stats.FeatureDiagnostics = BuildFeatureDiagnostics(settledForecasts);
         }
 
@@ -144,6 +145,7 @@ public class ForecastEvaluationService : IForecastEvaluationService
                 League = forecast.League,
                 HomeTeam = forecast.HomeTeam,
                 AwayTeam = forecast.AwayTeam,
+                Market = forecast.Market,
                 MarketName = forecast.Market.ToDisplayName(),
                 PredictedOutcome = forecast.PredictedOutcome,
                 RawProbability = forecast.RawProbability,
@@ -192,7 +194,19 @@ public class ForecastEvaluationService : IForecastEvaluationService
             var root = document.RootElement;
             AppendContributionGroup(items, root, "sourceSignals", "Market");
             AppendContributionGroup(items, root, "modelOutputs", "Model");
+            AppendContributionGroup(items, root, "bookmakerSignal", "Bookmaker");
             AppendContributionGroup(items, root, "statisticalSignal", "Statistical");
+            if (root.TryGetProperty("mlSignal", out var mlProp) &&
+                mlProp.ValueKind == JsonValueKind.Number &&
+                mlProp.TryGetDouble(out var mlValue))
+            {
+                items.Add(new FeatureContributionItem
+                {
+                    Group = "ML",
+                    Label = "mlSignal",
+                    Value = mlValue
+                });
+            }
         }
         catch (JsonException)
         {

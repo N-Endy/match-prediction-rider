@@ -229,6 +229,81 @@ public class Over05HalfTimeIntegrationTests
     }
 
     [Fact]
+    public async Task MarketPublishReadinessService_IgnoresLegacyZeroSignalOneESixArtifacts()
+    {
+        await using var db = CreateDbContext();
+        var service = new MarketPublishReadinessService(
+            db,
+            Options.Create(new PredictionSettings { Over05HalfTimePublishMode = "Auto" }));
+
+        var nowUtc = DateTime.UtcNow;
+        var baseDate = DateOnly.FromDateTime(nowUtc).AddDays(-18);
+
+        // 150 well-calibrated observations across 15 days whose Brier barely beats baseline
+        for (var i = 0; i < 150; i++)
+        {
+            var isHighConfidence = i < 100;
+            var prob = isHighConfidence ? 0.78 : 0.68;
+            var occurred = isHighConfidence ? (i % 5 != 0) : (i % 3 != 0);
+            db.ForecastObservations.Add(new ForecastObservation
+            {
+                FixtureKey = $"valid-{i}",
+                MatchLocalDate = baseDate.AddDays(i % 15),
+                MatchDateTime = nowUtc.AddDays(-(16 - (i % 15))),
+                League = "Premier League",
+                HomeTeam = $"Home{i}",
+                AwayTeam = $"Away{i}",
+                Market = PredictionMarket.Over05HalfTime,
+                PredictedOutcome = "Over 0.5 HT",
+                RawProbability = prob,
+                CorrectedProbability = prob,
+                CalibratedProbability = prob,
+                IsSettled = true,
+                OutcomeOccurred = occurred,
+                ActualScore = occurred ? "2:1" : "0:0",
+                HalfTimeScore = occurred ? "1:0" : "0:0",
+                ActualOutcome = occurred ? "Over 0.5 HT" : "Under 0.5 HT",
+                CreatedAt = nowUtc.AddDays(-(16 - (i % 15))),
+                SettledAt = nowUtc.AddDays(-(16 - (i % 15)))
+            });
+        }
+
+        // 3 legacy zero-signal 1e-6 bug rows that all hit (would add ~2.9 Brier error and block promotion if included)
+        for (var i = 0; i < 3; i++)
+        {
+            db.ForecastObservations.Add(new ForecastObservation
+            {
+                FixtureKey = $"zero-signal-{i}",
+                MatchLocalDate = baseDate.AddDays(i),
+                MatchDateTime = nowUtc.AddDays(-(12 - i)),
+                League = "Women's League",
+                HomeTeam = $"ZeroHome{i}",
+                AwayTeam = $"ZeroAway{i}",
+                Market = PredictionMarket.Over05HalfTime,
+                PredictedOutcome = "Over 0.5 HT",
+                RawProbability = 1e-6,
+                CorrectedProbability = 1e-6,
+                CalibratedProbability = 0.02,
+                IsSettled = true,
+                OutcomeOccurred = true,
+                ActualScore = "4:1",
+                HalfTimeScore = "2:0",
+                ActualOutcome = "Over 0.5 HT",
+                CreatedAt = nowUtc.AddDays(-(12 - i)),
+                SettledAt = nowUtc.AddDays(-(12 - i))
+            });
+        }
+
+        await db.SaveChangesAsync();
+
+        var result = await service.EvaluateAndPersistOver05HalfTimeAsync();
+
+        Assert.True(result.IsPromoted, result.Reason);
+        Assert.Equal(150, result.SettledSampleCount);
+        Assert.True(result.ShadowBrierScore < result.BaselineBrierScore);
+    }
+
+    [Fact]
     public async Task StatisticalSignalProvider_ProducesPointInTimeFirstHalfSignalFromHistoricalHalfTimeScores()
     {
         StatisticalSignalProvider.ClearCache();

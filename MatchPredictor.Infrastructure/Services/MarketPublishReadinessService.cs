@@ -75,7 +75,9 @@ public sealed class MarketPublishReadinessService : IMarketPublishReadinessServi
                         f.CreatedAt >= windowCutoff)
             .ToListAsync(cancellationToken);
 
-        var observations = PointInTimeBacktestingSelector.SelectForecasts(rawObservations).ToList();
+        var observations = PointInTimeBacktestingSelector.SelectForecasts(rawObservations)
+            .Where(f => !IsZeroSignalArtifact(f))
+            .ToList();
 
         var existingState = await _dbContext.MarketPublishGateStates
             .FirstOrDefaultAsync(s => s.Market == PredictionMarket.Over05HalfTime, cancellationToken);
@@ -302,6 +304,10 @@ public sealed class MarketPublishReadinessService : IMarketPublishReadinessServi
 
         return ece;
     }
+
+    private static bool IsZeroSignalArtifact(ForecastObservation f) =>
+        (f.RawProbability > 0.0 && f.RawProbability <= 0.0001) ||
+        (f.RawProbability <= 0.0 && f.CalibratedProbability <= 0.0001);
 
     private static string NormalizeMode(string? configuredMode)
     {
