@@ -137,6 +137,40 @@ public class AiChatFootballInsightServiceTests
         Assert.Equal(1, snapshot.HeadToHead!.HomeTeamWins);
     }
 
+    [Fact]
+    public async Task GetInsightsAsync_AcceptsOver05HalfTimeCategory()
+    {
+        await using var context = CreateContext();
+        var cache = new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions()));
+        var cutoffUtc = new DateTime(2026, 12, 16, 18, 0, 0, DateTimeKind.Utc);
+
+        context.MatchScores.AddRange(
+            CreateScore("Germany - Bundesliga", "Bayern Munich", "Augsburg", "3:1", cutoffUtc.AddDays(-7)),
+            CreateScore("Germany - Bundesliga", "Augsburg", "Mainz", "2:2", cutoffUtc.AddDays(-14)));
+        await context.SaveChangesAsync();
+
+        var service = CreateService(context, cache);
+        var insights = await service.GetInsightsAsync(
+        [
+            new AiChatFootballInsightRequest
+            {
+                ActionKey = "match-ht-1",
+                HomeTeam = "Bayern Munich",
+                AwayTeam = "Augsburg",
+                League = "Germany - Bundesliga",
+                PredictionCategory = "Over0.5HT",
+                PredictedOutcome = "Over 0.5 HT",
+                MatchDateTimeUtc = cutoffUtc,
+                MatchLocalDate = new DateOnly(2026, 12, 16)
+            }
+        ]);
+
+        var snapshot = Assert.Single(insights).Value;
+        Assert.Equal("InternalHistory", snapshot.InsightSource);
+        Assert.Equal(1, snapshot.HomeForm.SampleSize);
+        Assert.Equal(2, snapshot.AwayForm.SampleSize);
+    }
+
     private static MatchScore CreateScore(
         string league,
         string homeTeam,

@@ -129,6 +129,63 @@ public class AiAdvisorServiceTests
     }
 
     [Fact]
+    public async Task GetAdviceAsync_Over05HalfTimeAction_UsesOver05HtMarketAndPopulatesFootballInsights()
+    {
+        await using var context = CreateContext();
+        var localNow = DateTimeProvider.GetLocalTime();
+        var matchLocalDate = DateOnly.FromDateTime(localNow);
+        var kickoffUtc = DateTime.UtcNow.AddHours(3);
+        var prediction = new Prediction
+        {
+            Date = matchLocalDate.ToString("dd-MM-yyyy"),
+            Time = TimeOnly.FromDateTime(DateTimeProvider.ConvertUtcToLocal(kickoffUtc)).ToString("HH:mm"),
+            MatchLocalDate = matchLocalDate,
+            MatchLocalTime = TimeOnly.FromDateTime(DateTimeProvider.ConvertUtcToLocal(kickoffUtc)),
+            MatchDateTime = kickoffUtc,
+            FixtureKey = "over05ht-advisor-fixture",
+            League = "Germany - Bundesliga",
+            HomeTeam = "Bayern Munich",
+            AwayTeam = "Augsburg",
+            PredictionCategory = "Over0.5HT",
+            PredictedOutcome = "Over 0.5 HT",
+            ConfidenceScore = 0.81m,
+            WasPublished = true,
+            IsCurrentRevision = true,
+            PredictionRunId = Guid.NewGuid()
+        };
+        context.Predictions.Add(prediction);
+        await context.SaveChangesAsync();
+
+        var actionKey = $"P{prediction.Id}";
+        var insights = new StubFootballInsightService(new Dictionary<string, FootballMatchInsightSnapshot>
+        {
+            [actionKey] = CreateInsightSnapshot("Bayern Munich", "Augsburg")
+        });
+
+        var handler = new SequenceHttpMessageHandler(
+            BuildGroqResponse($$"""
+                {
+                  "message": "Bayern Munich vs Augsburg carries strong first-half goal tempo.",
+                  "recommendations": [
+                    { "actionKey": "{{actionKey}}", "explanation": "Over 0.5 HT sits at 81.0% calibrated confidence." }
+                  ],
+                  "showBookAll": false
+                }
+                """));
+
+        var service = CreateService(context, handler, footballInsightService: insights);
+        var response = await service.GetAdviceAsync("Give me the best Over 0.5 HT picks today", "session-over05ht");
+
+        var action = Assert.Single(response.Actions);
+        Assert.Equal("Over0.5HT", action.Market);
+        Assert.Equal("Over 0.5 HT", action.Prediction);
+        Assert.NotNull(action.AnalysisSummary);
+        Assert.Contains("Over 0.5 HT", action.AnalysisSummary!, StringComparison.OrdinalIgnoreCase);
+        Assert.NotEmpty(action.InsightBullets);
+        Assert.Contains(action.InsightBullets, bullet => bullet.Contains("1st-half goal tempo", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
     public async Task GetAdviceAsync_DeterministicFallback_LinesUpPicksWhenNoCountSpecified()
     {
         await using var context = CreateContext();

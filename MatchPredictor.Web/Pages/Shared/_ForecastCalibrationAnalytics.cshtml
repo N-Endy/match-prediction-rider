@@ -43,14 +43,14 @@
         <div class="mp-stat-value mp-stat-figure mp-stat-value-compact">
             @(Model.SettledForecasts > 0 ? Model.ExpectedCalibrationError.ToString("F3") : "0.000")
         </div>
-        <div class="mp-stat-label">raw @(Model.SettledForecasts > 0 ? Model.RawExpectedCalibrationError.ToString("F3") : "0.000")</div>
+        <div class="mp-stat-sublabel">Raw @(Model.SettledForecasts > 0 ? Model.RawExpectedCalibrationError.ToString("F3") : "0.000")</div>
     </div>
     <div class="mp-stat-card">
         <div class="mp-stat-label">Hit Rate</div>
         <div class="mp-stat-value mp-stat-figure mp-stat-value-compact">
             @(Model.SettledForecasts > 0 ? $"{Model.ForecastHitRate * 100:F1}%" : "0.0%")
         </div>
-        <div class="mp-stat-label">event rate across settled forecasts</div>
+        <div class="mp-stat-sublabel">Event rate across forecasts</div>
     </div>
 </div>
 
@@ -138,7 +138,7 @@
                         <span class="mp-read-detail">@marketRead.Detail</span>
                     </div>
 
-                    <div class="mp-market-metrics">
+                    <div class="mp-market-metrics mp-market-metrics-2col">
                         <div class="mp-market-metric-block">
                             <span class="mp-market-metric-label">Hit Rate</span>
                             <strong>@((market.HitRate * 100).ToString("F1"))%</strong>
@@ -155,31 +155,40 @@
                             <span class="mp-market-metric-label">Raw ECE</span>
                             <strong>@market.RawExpectedCalibrationError.ToString("F3")</strong>
                         </div>
-                        <div class="mp-market-metric-block">
-                            <span class="mp-market-metric-label">Raw REL</span>
-                            <strong>@market.RawDecomposition.Reliability.ToString("F3")</strong>
-                        </div>
-                        <div class="mp-market-metric-block">
-                            <span class="mp-market-metric-label">Raw RES</span>
-                            <strong>@market.RawDecomposition.Resolution.ToString("F3")</strong>
-                        </div>
-                        <div class="mp-market-metric-block">
-                            <span class="mp-market-metric-label">Raw UNC</span>
-                            <strong>@market.RawDecomposition.Uncertainty.ToString("F3")</strong>
-                        </div>
-                        <div class="mp-market-metric-block">
-                            <span class="mp-market-metric-label">Cal REL</span>
-                            <strong>@market.CalibratedDecomposition.Reliability.ToString("F3")</strong>
-                        </div>
-                        <div class="mp-market-metric-block">
-                            <span class="mp-market-metric-label">Cal RES</span>
-                            <strong>@market.CalibratedDecomposition.Resolution.ToString("F3")</strong>
-                        </div>
-                        <div class="mp-market-metric-block">
-                            <span class="mp-market-metric-label">Cal UNC</span>
-                            <strong>@market.CalibratedDecomposition.Uncertainty.ToString("F3")</strong>
-                        </div>
                     </div>
+
+                    <details class="mp-decomp-drawer">
+                        <summary class="mp-decomp-summary">
+                            <span>Brier decomposition (REL / RES / UNC)</span>
+                            <span class="mp-decomp-chevron" aria-hidden="true">▾</span>
+                        </summary>
+                        <div class="mp-market-metrics mp-decomp-grid">
+                            <div class="mp-market-metric-block">
+                                <span class="mp-market-metric-label">Raw REL</span>
+                                <strong>@market.RawDecomposition.Reliability.ToString("F3")</strong>
+                            </div>
+                            <div class="mp-market-metric-block">
+                                <span class="mp-market-metric-label">Raw RES</span>
+                                <strong>@market.RawDecomposition.Resolution.ToString("F3")</strong>
+                            </div>
+                            <div class="mp-market-metric-block">
+                                <span class="mp-market-metric-label">Raw UNC</span>
+                                <strong>@market.RawDecomposition.Uncertainty.ToString("F3")</strong>
+                            </div>
+                            <div class="mp-market-metric-block">
+                                <span class="mp-market-metric-label">Cal REL</span>
+                                <strong>@market.CalibratedDecomposition.Reliability.ToString("F3")</strong>
+                            </div>
+                            <div class="mp-market-metric-block">
+                                <span class="mp-market-metric-label">Cal RES</span>
+                                <strong>@market.CalibratedDecomposition.Resolution.ToString("F3")</strong>
+                            </div>
+                            <div class="mp-market-metric-block">
+                                <span class="mp-market-metric-label">Cal UNC</span>
+                                <strong>@market.CalibratedDecomposition.Uncertainty.ToString("F3")</strong>
+                            </div>
+                        </div>
+                    </details>
 
                     <div class="mp-era-grid">
                         <section class="mp-era-card">
@@ -242,40 +251,53 @@
                     @if (market.RawReliabilityCurve.Any() || market.CalibratedReliabilityCurve.Any())
                     {
                         <div class="mp-reliability-shell">
-                            <div class="mp-reliability-chart">
-                                <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-label="Reliability curve for @market.MarketName">
-                                    <line x1="0" y1="100" x2="100" y2="0" class="mp-reliability-diagonal"></line>
+                            <div class="mp-reliability-plot">
+                                <div class="mp-reliability-yaxis" aria-hidden="true">
+                                    <span>100%</span>
+                                    <span>50%</span>
+                                    <span>0%</span>
+                                </div>
+                                <div class="mp-reliability-chart">
+                                    <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-label="Reliability curve for @market.MarketName">
+                                        <line x1="0" y1="100" x2="100" y2="0" class="mp-reliability-diagonal"></line>
 
-                                    @if (market.RawReliabilityCurve.Count == 1)
-                                    {
-                                        var point = market.RawReliabilityCurve[0];
-                                        <circle cx="@MatchPredictor.Web.Pages.AnalyticsModel.CurveX(point).ToString("F2", System.Globalization.CultureInfo.InvariantCulture)"
-                                                cy="@MatchPredictor.Web.Pages.AnalyticsModel.CurveY(point).ToString("F2", System.Globalization.CultureInfo.InvariantCulture)"
-                                                r="2.2"
-                                                class="mp-curve-point raw"></circle>
-                                    }
-                                    else if (market.RawReliabilityCurve.Count > 1)
-                                    {
-                                        <polyline points="@MatchPredictor.Web.Pages.AnalyticsModel.BuildCurvePoints(market.RawReliabilityCurve)" class="mp-reliability-line raw"></polyline>
-                                    }
+                                        @if (market.RawReliabilityCurve.Count == 1)
+                                        {
+                                            var point = market.RawReliabilityCurve[0];
+                                            <circle cx="@MatchPredictor.Web.Pages.AnalyticsModel.CurveX(point).ToString("F2", System.Globalization.CultureInfo.InvariantCulture)"
+                                                    cy="@MatchPredictor.Web.Pages.AnalyticsModel.CurveY(point).ToString("F2", System.Globalization.CultureInfo.InvariantCulture)"
+                                                    r="2.4"
+                                                    class="mp-curve-point raw"></circle>
+                                        }
+                                        else if (market.RawReliabilityCurve.Count > 1)
+                                        {
+                                            <polyline points="@MatchPredictor.Web.Pages.AnalyticsModel.BuildCurvePoints(market.RawReliabilityCurve)" class="mp-reliability-line raw"></polyline>
+                                        }
 
-                                    @if (market.CalibratedReliabilityCurve.Count == 1)
-                                    {
-                                        var point = market.CalibratedReliabilityCurve[0];
-                                        <circle cx="@MatchPredictor.Web.Pages.AnalyticsModel.CurveX(point).ToString("F2", System.Globalization.CultureInfo.InvariantCulture)"
-                                                cy="@MatchPredictor.Web.Pages.AnalyticsModel.CurveY(point).ToString("F2", System.Globalization.CultureInfo.InvariantCulture)"
-                                                r="2.2"
-                                                class="mp-curve-point calibrated"></circle>
-                                    }
-                                    else if (market.CalibratedReliabilityCurve.Count > 1)
-                                    {
-                                        <polyline points="@MatchPredictor.Web.Pages.AnalyticsModel.BuildCurvePoints(market.CalibratedReliabilityCurve)" class="mp-reliability-line calibrated"></polyline>
-                                    }
-                                </svg>
+                                        @if (market.CalibratedReliabilityCurve.Count == 1)
+                                        {
+                                            var point = market.CalibratedReliabilityCurve[0];
+                                            <circle cx="@MatchPredictor.Web.Pages.AnalyticsModel.CurveX(point).ToString("F2", System.Globalization.CultureInfo.InvariantCulture)"
+                                                    cy="@MatchPredictor.Web.Pages.AnalyticsModel.CurveY(point).ToString("F2", System.Globalization.CultureInfo.InvariantCulture)"
+                                                    r="2.4"
+                                                    class="mp-curve-point calibrated"></circle>
+                                        }
+                                        else if (market.CalibratedReliabilityCurve.Count > 1)
+                                        {
+                                            <polyline points="@MatchPredictor.Web.Pages.AnalyticsModel.BuildCurvePoints(market.CalibratedReliabilityCurve)" class="mp-reliability-line calibrated"></polyline>
+                                        }
+                                    </svg>
+                                </div>
+                            </div>
+                            <div class="mp-reliability-xaxis" aria-hidden="true">
+                                <span>0%</span>
+                                <span class="mp-reliability-axis-label">Predicted probability</span>
+                                <span>100%</span>
                             </div>
                             <div class="mp-reliability-legend">
                                 <span><i class="mp-legend-swatch raw"></i> Raw</span>
                                 <span><i class="mp-legend-swatch calibrated"></i> Calibrated</span>
+                                <span><i class="mp-legend-swatch ideal"></i> Ideal</span>
                             </div>
                         </div>
                     }

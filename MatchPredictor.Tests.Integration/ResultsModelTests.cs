@@ -114,4 +114,73 @@ public class ResultsModelTests
         Assert.Equal("Straight Win", arsenalFixture.Picks[0].MarketLabel);
         Assert.True(arsenalFixture.Picks[0].IsWin);
     }
+
+    [Fact]
+    public async Task OnGetAsync_GradesAndDisplaysOver05HalfTimePicks_WithHalfTimeScoreAndMarketSummary()
+    {
+        var matchDate = new DateOnly(2026, 12, 16);
+        var predictions = new List<Prediction>
+        {
+            new()
+            {
+                Id = 10,
+                HomeTeam = "Bayern Munich",
+                AwayTeam = "Augsburg",
+                League = "Germany - Bundesliga",
+                MatchLocalDate = matchDate,
+                MatchLocalTime = new TimeOnly(15, 30),
+                Time = "15:30",
+                PredictionCategory = "Over0.5HT",
+                PredictedOutcome = "Over 0.5 HT",
+                ActualScore = "3:1",
+                HalfTimeScore = "1:0",
+                ActualOutcome = "Over 0.5 HT",
+                FixtureKey = "fixture-bayern-augsburg",
+                WasPublished = true,
+                IsCurrentRevision = true
+            },
+            new()
+            {
+                Id = 11,
+                HomeTeam = "Inter Milan",
+                AwayTeam = "Como",
+                League = "Italy - Serie A",
+                MatchLocalDate = matchDate,
+                MatchLocalTime = new TimeOnly(18, 0),
+                Time = "18:00",
+                PredictionCategory = "Over0.5HT",
+                PredictedOutcome = "Over 0.5 HT",
+                ActualScore = "2:0",
+                HalfTimeScore = "0:0",
+                ActualOutcome = "Under 0.5 HT",
+                FixtureKey = "fixture-inter-como",
+                WasPublished = true,
+                IsCurrentRevision = true
+            }
+        };
+
+        var model = new ResultsModel(new FakePredictionQueries(predictions));
+        await model.OnGetAsync();
+
+        Assert.Equal(2, model.TotalCount);
+        Assert.Equal(1, model.WinCount);
+        Assert.Equal(1, model.LossCount);
+
+        var summary = Assert.Single(model.MarketSummaries, m => m.MarketLabel == "Over 0.5 HT");
+        Assert.Equal(2, summary.Total);
+        Assert.Equal(1, summary.Wins);
+        Assert.Equal(1, summary.Losses);
+
+        var day = Assert.Single(model.DayGroups);
+        Assert.Equal(2, day.Fixtures.Count);
+
+        var bayern = Assert.Single(day.Fixtures, f => f.HomeTeam == "Bayern Munich");
+        Assert.Equal("1:0", bayern.HalfTimeScore);
+        Assert.True(Assert.Single(bayern.Picks).IsWin);
+        Assert.Equal("Over 0.5 HT", bayern.Picks[0].MarketLabel);
+
+        var inter = Assert.Single(day.Fixtures, f => f.HomeTeam == "Inter Milan");
+        Assert.Equal("0:0", inter.HalfTimeScore);
+        Assert.False(Assert.Single(inter.Picks).IsWin);
+    }
 }

@@ -23,4 +23,5 @@ public interface IDataAnalyzerService
     IReadOnlyList<PredictionCandidate> StraightWin(IEnumerable<MatchData> matches);
     IReadOnlyList<PredictionCandidate> Over15Goals(IEnumerable<MatchData> matches) => [];
     IReadOnlyList<PredictionCandidate> DoubleChance(IEnumerable<MatchData> matches) => [];
+    IReadOnlyList<PredictionCandidate> Over05HalfTime(IEnumerable<MatchData> matches) => [];
 }

@@ -1323,7 +1323,7 @@ public class AiAdvisorService : IAiAdvisorService
         var requests = new List<AiChatFootballInsightRequest>();
         foreach (var candidate in candidates)
         {
-            if (candidate.PredictionCategory is not ("BothTeamsScore" or "Over2.5Goals" or "Under2.5Goals" or "Over1.5Goals" or "DoubleChance" or "Draw" or "StraightWin"))
+            if (candidate.PredictionCategory is not ("BothTeamsScore" or "Over2.5Goals" or "Under2.5Goals" or "Over1.5Goals" or "Over0.5HT" or "DoubleChance" or "Draw" or "StraightWin"))
             {
                 continue;
             }
@@ -1394,6 +1394,7 @@ public class AiAdvisorService : IAiAdvisorService
         {
             "BTTS" => "BothTeamsScore",
             "Over1.5" => "Over1.5Goals",
+            "Over0.5HT" => "Over0.5HT",
             "Over2.5" => "Over2.5Goals",
             "Under2.5" => "Under2.5Goals",
             "DoubleChance" => "DoubleChance",
@@ -1652,7 +1653,7 @@ public class AiAdvisorService : IAiAdvisorService
             return false;
         }
 
-        if (candidate.PredictionCategory is not ("BothTeamsScore" or "Over2.5Goals" or "Under2.5Goals" or "Over1.5Goals" or "DoubleChance" or "Draw" or "StraightWin"))
+        if (candidate.PredictionCategory is not ("BothTeamsScore" or "Over2.5Goals" or "Under2.5Goals" or "Over1.5Goals" or "Over0.5HT" or "DoubleChance" or "Draw" or "StraightWin"))
         {
             return false;
         }
@@ -1805,6 +1806,7 @@ public class AiAdvisorService : IAiAdvisorService
             "Draw" => ComputeDrawSupport(snapshot),
             "BothTeamsScore" => ComputeBttsSupport(candidate, snapshot),
             "Over1.5Goals" => ComputeTotalsSupport(snapshot, wantOver: true),
+            "Over0.5HT" => ComputeTotalsSupport(snapshot, wantOver: true),
             "Over2.5Goals" => ComputeTotalsSupport(snapshot, wantOver: true),
             "Under2.5Goals" => ComputeTotalsSupport(snapshot, wantOver: false),
             _ => 0d
@@ -1963,6 +1965,7 @@ public class AiAdvisorService : IAiAdvisorService
             "Draw" => BuildDrawAnalysisSummary(snapshot),
             "BothTeamsScore" => BuildBttsAnalysisSummary(candidate, snapshot),
             "Over1.5Goals" => BuildOver15AnalysisSummary(snapshot),
+            "Over0.5HT" => BuildOver05HtAnalysisSummary(snapshot),
             "Over2.5Goals" => BuildTotalsAnalysisSummary(snapshot, wantOver: true),
             "Under2.5Goals" => BuildTotalsAnalysisSummary(snapshot, wantOver: false),
             _ => null
@@ -2024,6 +2027,11 @@ public class AiAdvisorService : IAiAdvisorService
         return $"Both {snapshot.HomeTeam} and {snapshot.AwayTeam} maintain consistent scoring and conceding trends, making the 1.5 goal line favorable.";
     }
 
+    private static string BuildOver05HtAnalysisSummary(FootballMatchInsightSnapshot snapshot)
+    {
+        return $"Both {snapshot.HomeTeam} and {snapshot.AwayTeam} carry active scoring and conceding tempo, supporting an opening-half goal (Over 0.5 HT).";
+    }
+
     private static List<string> BuildFootballInsightBullets(AiChatContextBuilder.AiChatContextCandidate candidate)
     {
         if (candidate.FootballInsight is null)
@@ -2046,6 +2054,7 @@ public class AiAdvisorService : IAiAdvisorService
             "Draw" => $"Draw rates: {snapshot.HomeTeam} {snapshot.HomeForm.DrawRate * 100:0}% and {snapshot.AwayTeam} {snapshot.AwayForm.DrawRate * 100:0}%; under 2.5 average {(snapshot.HomeForm.Under25Rate + snapshot.AwayForm.Under25Rate) * 50:0}%.",
             "BothTeamsScore" => $"BTTS rates: {snapshot.HomeTeam} {snapshot.HomeForm.BttsRate * 100:0}% and {snapshot.AwayTeam} {snapshot.AwayForm.BttsRate * 100:0}%.",
             "Over1.5Goals" => $"Over 1.5 trends: {snapshot.HomeTeam} {snapshot.HomeForm.Over25Rate * 100:0}% over 2.5 and average {(snapshot.HomeForm.GoalsForPerMatch + snapshot.AwayForm.GoalsForPerMatch):0.0} goals.",
+            "Over0.5HT" => $"1st-half goal tempo: {snapshot.HomeTeam} {snapshot.HomeForm.Over25Rate * 100:0}% over 2.5 and combined {(snapshot.HomeForm.GoalsForPerMatch + snapshot.AwayForm.GoalsForPerMatch):0.0} GF/match.",
             "Over2.5Goals" => $"Over 2.5 rates: {snapshot.HomeTeam} {snapshot.HomeForm.Over25Rate * 100:0}% and {snapshot.AwayTeam} {snapshot.AwayForm.Over25Rate * 100:0}%.",
             "Under2.5Goals" => $"Under 2.5 rates: {snapshot.HomeTeam} {snapshot.HomeForm.Under25Rate * 100:0}% and {snapshot.AwayTeam} {snapshot.AwayForm.Under25Rate * 100:0}%.",
             _ => string.Empty
@@ -2549,6 +2558,22 @@ public class AiAdvisorService : IAiAdvisorService
             }
         }
 
+        if (prediction.PredictionCategory == "Over0.5HT")
+        {
+            if (prediction.ConfidenceScore.HasValue && (double)prediction.ConfidenceScore.Value > 0)
+            {
+                marketProbability = (double)prediction.ConfidenceScore.Value;
+                return true;
+            }
+
+            if (match.TryGetNormalizedOver25Pair(out var overUnder25Ht))
+            {
+                var estimatedOver15 = Math.Min(0.95, overUnder25Ht.over25 * 1.18);
+                marketProbability = Math.Clamp(estimatedOver15 * 0.86, 0.0, 0.92);
+                return marketProbability > 0;
+            }
+        }
+
         if ((prediction.PredictionCategory == "Over2.5Goals" || prediction.PredictionCategory == "Under2.5Goals") &&
             match.TryGetNormalizedOver25Pair(out var overUnder25Pair))
         {
@@ -2827,6 +2852,7 @@ public class AiAdvisorService : IAiAdvisorService
         {
             "BothTeamsScore" => "BTTS",
             "Over1.5Goals" => "Over 1.5",
+            "Over0.5HT" => "Over 0.5 HT",
             "Over2.5Goals" => "Over 2.5",
             "Under2.5Goals" => "Under 2.5",
             "DoubleChance" => "Double Chance",
@@ -3472,8 +3498,8 @@ public class AiAdvisorService : IAiAdvisorService
 
             SIGNAL INTERPRETATION & CONVICTION TAGS:
             - BANKER (Anchor picks with highest conviction):
-              * When signal agreement data is present: Qualifies if sub-model consensus is confirmed (allSignalsAlign is true or signalSpreadPoints < 5), OR dual-qualification: ultra-high confidence (calibratedConfidence >= 0.80 and marginAboveThreshold >= 0.10) in low-variance markets (Straight Win, Double Chance 1X/X2, or Over 1.5 Goals).
-              * When modelSignals or signalAgreement are null/unavailable: Qualifies as BANKER under Safe Anchor rules: calibratedConfidence >= 0.75 (75%+), marginAboveThreshold >= 0.10 (>= 10pp), estimatedOdds <= 1.50 (or odds unavailable), and low-variance market (Straight Win, Double Chance 1X/X2, or Over 1.5 Goals). In this case, explain that conviction is anchored by high calibrated probability and safety margin rather than signal consensus.
+              * When signal agreement data is present: Qualifies if sub-model consensus is confirmed (allSignalsAlign is true or signalSpreadPoints < 5), OR dual-qualification: ultra-high confidence (calibratedConfidence >= 0.80 and marginAboveThreshold >= 0.10) in low-variance markets (Straight Win, Double Chance 1X/X2, Over 1.5 Goals, or Over 0.5 HT).
+              * When modelSignals or signalAgreement are null/unavailable: Qualifies as BANKER under Safe Anchor rules: calibratedConfidence >= 0.75 (75%+), marginAboveThreshold >= 0.10 (>= 10pp), estimatedOdds <= 1.50 (or odds unavailable), and low-variance market (Straight Win, Double Chance 1X/X2, Over 1.5 Goals, or Over 0.5 HT). In this case, explain that conviction is anchored by high calibrated probability and safety margin rather than signal consensus.
             - VALUE: When modelEdgePoints is positive (> 0).
             - SOLID: Safe, high-probability picks meeting publish thresholds that do not meet BANKER or VALUE criteria.
             - When modelEdgePoints is positive but modelDivergesFromBookmaker is true: flag as model-only edge and use lower conviction language.
@@ -3493,10 +3519,10 @@ public class AiAdvisorService : IAiAdvisorService
             - If requestedPredictionCount is missing or 0, choose a researched set from the full supplied card. Size it from the evidence, not from a hidden default of 5.
             - If the user asks for more legs than the payload contains, recommend every suitable bookable candidate and say how many were actually supplied. Do not invent fixtures.
             - "Best" and "safe" picks should still respect model threshold, but blend in form, venue, and head-to-head when footballInsight is present.
-            - "Safe" requests: prefer Straight Win, Double Chance, or Over 1.5 Goals, confidence >= threshold + 8pp, estimatedOdds <= 1.75, and signal agreement when available — unless research clearly warns against a candidate.
+            - "Safe" requests: prefer Straight Win, Double Chance, Over 1.5 Goals, or Over 0.5 HT, confidence >= threshold + 8pp, estimatedOdds <= 1.75, and signal agreement when available — unless research clearly warns against a candidate.
             - "Value" requests: require modelEdgePoints > 0 and mention edge in the explanation.
             - When the user asks for "all games" or "all banker picks", recommend every candidate from the supplied card that qualifies as BANKER (recommend up to 8 strongest qualifying legs in the recommendations array, and summarize all findings in the message).
-            - Prefer low-variance Straight Win, Double Chance, or Over 1.5 setups when the user asks for safer options.
+            - Prefer low-variance Straight Win, Double Chance, Over 1.5, or Over 0.5 HT setups when the user asks for safer options.
             - When footballInsight is present, cite 1-2 concrete football signals from the supplied stats in the explanation.
             - If footballInsight.dataQuality is Low or footballInsight.isLowConfidence is true, lean more on the model edge than the thin form sample.
             - If multiple picks are suggested, keep them grounded and avoid hype or guarantees.
@@ -4319,6 +4345,7 @@ public class AiAdvisorService : IAiAdvisorService
             {
                 "BothTeamsScore" => "BTTS",
                 "Over1.5Goals" => "Over1.5",
+                "Over0.5HT" => "Over0.5HT",
                 "Over2.5Goals" => "Over2.5",
                 "Under2.5Goals" => "Under2.5",
                 "DoubleChance" => "DoubleChance",

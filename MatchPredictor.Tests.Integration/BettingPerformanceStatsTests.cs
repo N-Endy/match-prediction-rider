@@ -174,6 +174,41 @@ public class BettingPerformanceStatsTests
         Assert.Equal(Math.Round((2.0 / 1.8) - 1.0, 6), betting.AverageClosingLineValuePercent, 6);
     }
 
+    [Fact]
+    public void CalculateStats_FallsBackToSiblingRevisionPublishOdds_WhenSelectedRevisionLacksPublishSnapshot()
+    {
+        var service = new ForecastEvaluationService();
+        var kickoff = DateTime.UtcNow.AddHours(-6);
+        var localDate = DateOnly.FromDateTime(kickoff);
+        const string fixtureKey = "fixture-publish-revision-fallback";
+
+        var earlierRevision = BuildPrediction(10, fixtureKey, "Over1.5Goals", "Over 1.5", "2:1", 0.82m, kickoff, localDate);
+        earlierRevision.RevisionNumber = 1;
+        earlierRevision.CreatedAt = kickoff.AddHours(-4);
+        earlierRevision.IsCurrentRevision = false;
+
+        var selectedRevision = BuildPrediction(11, fixtureKey, "Over1.5Goals", "Over 1.5", "2:1", 0.85m, kickoff, localDate);
+        selectedRevision.RevisionNumber = 2;
+        selectedRevision.CreatedAt = kickoff.AddHours(-1);
+        selectedRevision.IsCurrentRevision = true;
+
+        var publishSnap = BuildSnapshot(10, PredictionOddsSnapshotKind.Publish, 1.35, "Over 1.5");
+        publishSnap.CapturedAtUtc = kickoff.AddHours(-3);
+        var closeSnap = BuildSnapshot(11, PredictionOddsSnapshotKind.Close, 1.25, "Over 1.5");
+        closeSnap.CapturedAtUtc = kickoff.AddMinutes(-10);
+
+        var betting = service.CalculateStats(
+            [earlierRevision, selectedRevision],
+            Array.Empty<ForecastObservation>(),
+            [publishSnap, closeSnap]).BettingPerformance;
+
+        Assert.Equal(1, betting.SettledBetCount);
+        Assert.Equal(1, betting.WinningBetCount);
+        Assert.Equal(0.35, betting.NetProfitUnits, 6);
+        Assert.Equal(1, betting.ClosingLineSamples);
+        Assert.Equal(Math.Round((1.35 / 1.25) - 1.0, 6), betting.AverageClosingLineValuePercent, 6);
+    }
+
     private static Prediction BuildPrediction(
         int id,
         string fixtureKey,

@@ -14,25 +14,29 @@
     <div class="mp-stat-card">
         <div class="mp-stat-label">Published Picks</div>
         <div class="mp-stat-value mp-stat-figure">@Model.TotalPredictions</div>
+        <div class="mp-stat-sublabel">Total card output</div>
     </div>
     <div class="mp-stat-card">
         <div class="mp-stat-label">Settled Picks</div>
         <div class="mp-stat-value mp-stat-figure">@Model.CompletedPredictions</div>
+        <div class="mp-stat-sublabel">@(Model.TotalPredictions - Model.CompletedPredictions) pending</div>
     </div>
     <div class="mp-stat-card">
         <div class="mp-stat-label">Correct Picks</div>
         <div class="mp-stat-value mp-stat-figure">@Model.CorrectPredictions</div>
+        <div class="mp-stat-sublabel">@(Math.Max(0, Model.CompletedPredictions - Model.CorrectPredictions)) missed</div>
     </div>
-    <div class="mp-stat-card">
+    <div class="mp-stat-card mp-stat-card-highlight">
         <div class="mp-stat-label">Win Rate</div>
         <div class="mp-stat-value mp-stat-figure @accClass">
             @(Model.CompletedPredictions > 0 ? (Model.OverallAccuracy * 100).ToString("F1") + "%" : "0.0%")
         </div>
+        <div class="mp-stat-sublabel">@Model.CorrectPredictions / @Model.CompletedPredictions settled</div>
     </div>
 </div>
 
 <div class="mp-analytics-note">
-    This section is about published picks only: how many went out, how many settled, and how often the pick itself was right. Draw picks are stored but excluded from this dashboard.
+    This section tracks published card picks only: how many went out, how many settled, and how often each pick landed.
 </div>
 
 @if (betting.SettledBetCount > 0)
@@ -40,40 +44,40 @@
     <div class="mp-market-analytics">
         <h3 class="mp-analytics-panel-title mp-analytics-panel-title-tight">Realized Betting Performance</h3>
         <p class="mp-switch-caption mp-analytics-caption">
-            Flat 1u staking at captured publish-time odds across @betting.SettledBetCount settled pick(s) that had a recorded price. Closing Line Value compares publish price to the closing market price.
+            Flat 1u staking at captured publish-time odds across @betting.SettledBetCount priced settled pick(s) (unquoted fixtures still count in Settled Picks and concept hit rates above). Closing Line Value compares publish price to closing market price.
         </p>
         <div class="mp-stat-grid">
             <div class="mp-stat-card">
                 <div class="mp-stat-label">ROI / Yield</div>
                 <div class="mp-stat-value mp-stat-figure mp-stat-value-compact @PnlClass(betting.RoiPercent)">@SignedPct(betting.RoiPercent)</div>
-                <div class="mp-stat-label">@SignedUnits(betting.NetProfitUnits) on @betting.TotalStakedUnits.ToString("F0")u</div>
+                <div class="mp-stat-sublabel">@SignedUnits(betting.NetProfitUnits) on @betting.TotalStakedUnits.ToString("F0")u</div>
             </div>
             <div class="mp-stat-card">
-                <div class="mp-stat-label">Win Rate</div>
+                <div class="mp-stat-label">Priced Win Rate</div>
                 <div class="mp-stat-value mp-stat-figure mp-stat-value-compact">@Pct(betting.WinRate)</div>
-                <div class="mp-stat-label">@betting.WinningBetCount / @betting.SettledBetCount &bull; avg @betting.AverageOdds.ToString("F2")</div>
+                <div class="mp-stat-sublabel">@betting.WinningBetCount / @betting.SettledBetCount &bull; avg @betting.AverageOdds.ToString("F2")</div>
             </div>
             <div class="mp-stat-card">
                 <div class="mp-stat-label">¼-Kelly ROI</div>
                 <div class="mp-stat-value mp-stat-figure mp-stat-value-compact @PnlClass(betting.KellyRoiPercent)">@SignedPct(betting.KellyRoiPercent)</div>
-                <div class="mp-stat-label">@SignedUnits(betting.KellyNetProfitUnits) on @betting.KellyStakedUnits.ToString("F2")u (@betting.KellyBetCount bets)</div>
+                <div class="mp-stat-sublabel">@SignedUnits(betting.KellyNetProfitUnits) on @betting.KellyStakedUnits.ToString("F2")u (@betting.KellyBetCount bets)</div>
             </div>
             <div class="mp-stat-card">
                 <div class="mp-stat-label">Max Drawdown</div>
                 <div class="mp-stat-value mp-stat-figure mp-stat-value-compact">@betting.MaxDrawdownUnits.ToString("F2")u</div>
-                <div class="mp-stat-label">worst peak-to-trough (flat)</div>
+                <div class="mp-stat-sublabel">Worst peak-to-trough (flat)</div>
             </div>
             <div class="mp-stat-card">
                 <div class="mp-stat-label">Avg CLV</div>
                 @if (betting.ClosingLineSamples > 0)
                 {
                     <div class="mp-stat-value mp-stat-figure mp-stat-value-compact @PnlClass(betting.AverageClosingLineValuePercent)">@SignedPct(betting.AverageClosingLineValuePercent)</div>
-                    <div class="mp-stat-label">@Pct(betting.BeatCloseRate) beat close &bull; @betting.ClosingLineSamples samples</div>
+                    <div class="mp-stat-sublabel">@Pct(betting.BeatCloseRate) beat close &bull; @betting.ClosingLineSamples samples</div>
                 }
                 else
                 {
                     <div class="mp-stat-value mp-stat-figure mp-stat-value-compact">--</div>
-                    <div class="mp-stat-label">no closing prices captured</div>
+                    <div class="mp-stat-sublabel">No closing prices captured</div>
                 }
             </div>
         </div>
@@ -86,7 +90,7 @@
             <div class="mp-segment-table mp-segment-flush">
                 <div class="mp-segment-row mp-segment-row-betting mp-segment-row-head">
                     <span>Market</span>
-                    <span class="mp-segment-metric">Bets</span>
+                    <span class="mp-segment-metric">Priced Bets</span>
                     <span class="mp-segment-metric">Win%</span>
                     <span class="mp-segment-metric">ROI</span>
                     <span class="mp-segment-metric">P/L</span>

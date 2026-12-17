@@ -278,21 +278,31 @@ public class ForecastEvaluationService : IForecastEvaluationService
         var bets = new List<BetRecord>();
         foreach (var prediction in completedPredictions)
         {
-            if (!snapshotsByPrediction.TryGetValue(prediction.Id, out var ownSnapshots))
+            var hasOwnSnapshots = snapshotsByPrediction.TryGetValue(prediction.Id, out var ownSnapshots);
+            var identity = (BuildPredictionFixtureKey(prediction), prediction.PredictionCategory);
+            var hasFixtureSnapshots = snapshotsByFixtureMarket.TryGetValue(identity, out var fixtureSnapshots);
+
+            if (!hasOwnSnapshots && !hasFixtureSnapshots)
             {
                 continue;
             }
 
-            var publishOdds = ResolveSnapshotOdds(ownSnapshots, prediction, PredictionOddsSnapshotKind.Publish);
+            var publishOdds = hasOwnSnapshots
+                ? ResolveSnapshotOdds(ownSnapshots!, prediction, PredictionOddsSnapshotKind.Publish)
+                : null;
+            if (publishOdds is not > 1.0 && hasFixtureSnapshots)
+            {
+                publishOdds = ResolveFixtureMarketFallbackOdds(fixtureSnapshots!, prediction, PredictionOddsSnapshotKind.Publish);
+            }
+
             if (publishOdds is not > 1.0)
             {
                 continue;
             }
 
-            var identity = (BuildPredictionFixtureKey(prediction), prediction.PredictionCategory);
-            var closeSnapshots = snapshotsByFixtureMarket.TryGetValue(identity, out var fixtureSnapshots)
-                ? fixtureSnapshots
-                : ownSnapshots;
+            var closeSnapshots = hasFixtureSnapshots
+                ? fixtureSnapshots!
+                : ownSnapshots!;
             var closeOdds = ResolveSnapshotOdds(closeSnapshots, prediction, PredictionOddsSnapshotKind.Close);
             var won = IsPredictionCorrectForAnalytics(prediction);
             var modelProbability = prediction.ConfidenceScore.HasValue
@@ -413,6 +423,22 @@ public class ForecastEvaluationService : IForecastEvaluationService
         var preferred = matching.FirstOrDefault(snapshot =>
             OutcomesMatch(snapshot.Outcome, prediction.PredictedOutcome)) ?? matching[0];
         return preferred.DecimalOdds > 1.0 ? preferred.DecimalOdds : null;
+    }
+
+    private static double? ResolveFixtureMarketFallbackOdds(
+        IReadOnlyCollection<PredictionOddsSnapshot> snapshots,
+        Prediction prediction,
+        PredictionOddsSnapshotKind kind)
+    {
+        var preferred = snapshots
+            .Where(snapshot =>
+                snapshot.SnapshotKind == kind &&
+                snapshot.DecimalOdds > 1.0 &&
+                OutcomesMatch(snapshot.Outcome, prediction.PredictedOutcome))
+            .OrderByDescending(snapshot => snapshot.CapturedAtUtc)
+            .FirstOrDefault();
+
+        return preferred?.DecimalOdds;
     }
 
     private static double CalculateMaxDrawdown(IEnumerable<double> returns)

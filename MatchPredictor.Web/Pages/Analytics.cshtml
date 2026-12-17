@@ -72,6 +72,46 @@
             Diagnostics combine recent feature contributions, feed/model promotion state, and real-history backtest trend so regressions are visible before they reach the public card.
         </div>
 
+        @{
+            var populatedFeatureDiagnostics = Model.Last7DaysStats.FeatureDiagnostics
+                .Where(diagnostic => diagnostic.Contributions.Any())
+                .ToList();
+            var featureSampleCount7d = Model.Last7DaysStats.FeatureDiagnosticsTotalCount > 0
+                ? Model.Last7DaysStats.FeatureDiagnosticsTotalCount
+                : populatedFeatureDiagnostics.Count;
+            var totalBacktestRuns = Model.TotalBacktestRuns > 0
+                ? Model.TotalBacktestRuns
+                : Model.BacktestTrend.Count;
+        }
+
+        <div class="mp-stat-grid">
+            <div class="mp-stat-card">
+                <div class="mp-stat-label">Feature Samples (7d)</div>
+                <div class="mp-stat-value mp-stat-figure mp-stat-value-compact">@featureSampleCount7d.ToString("N0")</div>
+                <div class="mp-stat-sublabel">Settled with telemetry</div>
+            </div>
+            <div class="mp-stat-card">
+                <div class="mp-stat-label">Backtest Runs</div>
+                <div class="mp-stat-value mp-stat-figure mp-stat-value-compact">@totalBacktestRuns.ToString("N0")</div>
+                <div class="mp-stat-sublabel">Recorded walk-forwards</div>
+            </div>
+            <div class="mp-stat-card">
+                <div class="mp-stat-label">Promoted ML Models</div>
+                <div class="mp-stat-value mp-stat-figure mp-stat-value-compact">@Model.MarketMlProfiles.Count(profile => profile.IsPromoted)</div>
+                <div class="mp-stat-sublabel">Active champions</div>
+            </div>
+            <div class="mp-stat-card">
+                <div class="mp-stat-label">Shadow ML Challengers</div>
+                <div class="mp-stat-value mp-stat-figure mp-stat-value-compact">@Model.MarketMlProfiles.Count(profile => profile.IsShadow)</div>
+                <div class="mp-stat-sublabel">Evaluating live</div>
+            </div>
+            <div class="mp-stat-card">
+                <div class="mp-stat-label">Recommended Isotonic</div>
+                <div class="mp-stat-value mp-stat-figure mp-stat-value-compact">@Model.IsotonicProfiles.Values.Count(profile => profile.IsRecommended)</div>
+                <div class="mp-stat-sublabel">Cleared +0.0025 gate</div>
+            </div>
+        </div>
+
         @if (Model.LatestFeatureDrift is not null)
         {
             var drift = Model.LatestFeatureDrift;
@@ -449,41 +489,6 @@
             </div>
         </div>
 
-        @{
-            var populatedFeatureDiagnostics = Model.Last7DaysStats.FeatureDiagnostics
-                .Where(diagnostic => diagnostic.Contributions.Any())
-                .ToList();
-            var featureSampleCount7d = Model.Last7DaysStats.FeatureDiagnosticsTotalCount > 0
-                ? Model.Last7DaysStats.FeatureDiagnosticsTotalCount
-                : populatedFeatureDiagnostics.Count;
-            var totalBacktestRuns = Model.TotalBacktestRuns > 0
-                ? Model.TotalBacktestRuns
-                : Model.BacktestTrend.Count;
-        }
-
-        <div class="mp-stat-grid">
-            <div class="mp-stat-card">
-                <div class="mp-stat-label">Feature Samples (7d)</div>
-                <div class="mp-stat-value mp-stat-value-compact">@featureSampleCount7d.ToString("N0")</div>
-            </div>
-            <div class="mp-stat-card">
-                <div class="mp-stat-label">Backtest Runs</div>
-                <div class="mp-stat-value mp-stat-value-compact">@totalBacktestRuns.ToString("N0")</div>
-            </div>
-            <div class="mp-stat-card">
-                <div class="mp-stat-label">Promoted ML Models</div>
-                <div class="mp-stat-value mp-stat-value-compact">@Model.MarketMlProfiles.Count(profile => profile.IsPromoted)</div>
-            </div>
-            <div class="mp-stat-card">
-                <div class="mp-stat-label">Shadow ML Challengers</div>
-                <div class="mp-stat-value mp-stat-value-compact">@Model.MarketMlProfiles.Count(profile => profile.IsShadow)</div>
-            </div>
-            <div class="mp-stat-card">
-                <div class="mp-stat-label">Recommended Isotonic</div>
-                <div class="mp-stat-value mp-stat-value-compact">@Model.IsotonicProfiles.Values.Count(profile => profile.IsRecommended)</div>
-            </div>
-        </div>
-
         <div class="mp-category-stats mp-analytics-panel-gap">
             <h3 class="mp-analytics-panel-title">Recent Feature Contributions (7d Settled)</h3>
             @if (populatedFeatureDiagnostics.Any())
@@ -504,7 +509,7 @@
                         <div class="mp-cat-header">
                             <span class="mp-cat-name">@diagnostic.HomeTeam vs @diagnostic.AwayTeam · @diagnostic.MarketName</span>
                             <span class="mp-cat-details">
-                                @diagnostic.RawProbability.ToString("P0") → @diagnostic.CalibratedProbability.ToString("P1") calibrated
+                                @((diagnostic.RawProbability * 100).ToString("F0"))% → @((diagnostic.CalibratedProbability * 100).ToString("F1"))% calibrated
                                 <span class="mp-read-badge @hitClass">@hitLabel</span>
                             </span>
                         </div>
@@ -514,7 +519,7 @@
                         <div class="mp-read-strip mp-read-strip-spaced">
                             @foreach (var contribution in AnalyticsModel.SelectDisplayContributions(diagnostic, 5))
                             {
-                                <span class="mp-read-badge mp-read-badge-caution">@contribution.Group · @contribution.Label: @(contribution.Value?.ToString("0.000") ?? "--")</span>
+                                <span class="mp-telemetry-chip"><span>@contribution.Group · @contribution.Label</span><strong>@(contribution.Value?.ToString("0.000") ?? "--")</strong></span>
                             }
                         </div>
                     </div>
@@ -538,8 +543,8 @@
                             <span class="mp-cat-details">@run.SampleCount samples · @run.StakeableBetCount stakeable</span>
                         </div>
                         <div class="mp-read-strip">
-                            <span class="mp-read-badge mp-read-badge-strong">Brier @run.BrierScore.ToString("0.000")</span>
-                            <span class="mp-read-badge mp-read-badge-caution">ECE @run.ExpectedCalibrationError.ToString("0.000")</span>
+                            <span class="mp-telemetry-chip"><span>Brier</span><strong>@run.BrierScore.ToString("0.000")</strong></span>
+                            <span class="mp-telemetry-chip"><span>ECE</span><strong>@run.ExpectedCalibrationError.ToString("0.000")</strong></span>
                             <span class="mp-read-badge @(run.FlatStakeRoiPercent >= 0 ? "mp-read-badge-strong" : "mp-read-badge-avoid")">ROI @run.FlatStakeRoiPercent.ToString("+0.0;-0.0;0.0")%</span>
                             <span class="mp-read-badge @(run.AverageClvPercent >= 0 ? "mp-read-badge-strong" : "mp-read-badge-avoid")">CLV @run.AverageClvPercent.ToString("+0.0;-0.0;0.0")%</span>
                             <span class="mp-read-badge @(run.StakeableFlatStakeRoiPercent >= 0 ? "mp-read-badge-strong" : "mp-read-badge-avoid")">Stake ROI @run.StakeableFlatStakeRoiPercent.ToString("+0.0;-0.0;0.0")%</span>
@@ -566,7 +571,7 @@
                     <div class="mp-cat-header">
                         <span class="mp-cat-name">xG Feature Schema Readiness</span>
                         <span class="mp-read-badge @(xg.MayBumpFeatureSchema ? "mp-read-badge-strong" : "mp-read-badge-caution")">
-                            @(xg.MayBumpFeatureSchema ? "xG Ready" : "xG Gated") (@xg.XgCoverage.ToString("P1"), @xg.WithXg/@xg.SampleSize)
+                            @(xg.MayBumpFeatureSchema ? "xG Ready" : "xG Gated") (@((xg.XgCoverage * 100).ToString("F1"))%, @xg.WithXg/@xg.SampleSize)
                         </span>
                     </div>
                     <div class="mp-read-detail">@xg.Reason</div>
@@ -581,15 +586,18 @@
                 <div class="mp-category-row">
                     <div class="mp-cat-header">
                         <span class="mp-cat-name">Over 0.5 HT Auto-Promote Gate</span>
-                        <span class="mp-read-badge @htBadgeClass">
-                            @ht.EffectiveBadge (@ht.SettledSampleCount/@Over05HalfTimeReadinessResult.MinimumSettledSamples settled · @ht.DistinctDaysCount/@Over05HalfTimeReadinessResult.MinimumDistinctDays days · HT cov @ht.SettlementCoverageRate.ToString("P0"))
+                        <span class="mp-cat-details">
+                            <span class="mp-read-badge @htBadgeClass">@ht.EffectiveBadge</span>
+                            <span class="mp-telemetry-chip"><span>Settled</span><strong>@ht.SettledSampleCount/@Over05HalfTimeReadinessResult.MinimumSettledSamples</strong></span>
+                            <span class="mp-telemetry-chip"><span>Days</span><strong>@ht.DistinctDaysCount/@Over05HalfTimeReadinessResult.MinimumDistinctDays</strong></span>
+                            <span class="mp-telemetry-chip"><span>HT Cov</span><strong>@((ht.SettlementCoverageRate * 100).ToString("F0"))%</strong></span>
                         </span>
                     </div>
                     <div class="mp-read-detail">
                         @ht.Reason
                         @if (ht.SettledSampleCount > 0)
                         {
-                            <span> · Shadow Brier @ht.ShadowBrierScore.ToString("F4") (base @ht.BaselineBrierScore.ToString("F4")) · ECE @ht.ShadowEce.ToString("F3") · Hit @ht.ShadowThresholdHitRate.ToString("P1") (@ht.ShadowQualifyingSampleCount picks &ge; @ht.CandidateThreshold.ToString("P0"))</span>
+                            <span> · Shadow Brier @ht.ShadowBrierScore.ToString("F4") (base @ht.BaselineBrierScore.ToString("F4")) · ECE @ht.ShadowEce.ToString("F3") · Hit @((ht.ShadowThresholdHitRate * 100).ToString("F1"))% (@ht.ShadowQualifyingSampleCount picks &ge; @((ht.CandidateThreshold * 100).ToString("F0"))%)</span>
                         }
                     </div>
                 </div>
@@ -620,12 +628,12 @@
                             </span>
                         </div>
                         <div class="mp-read-strip">
-                            <span class="mp-read-badge mp-read-badge-caution">Base @profile.BaselineBrierScore.ToString("0.000")</span>
-                            <span class="mp-read-badge mp-read-badge-caution">Model @profile.CandidateBrierScore.ToString("0.000")</span>
+                            <span class="mp-telemetry-chip"><span>Base</span><strong>@profile.BaselineBrierScore.ToString("0.000")</strong></span>
+                            <span class="mp-telemetry-chip"><span>Model</span><strong>@profile.CandidateBrierScore.ToString("0.000")</strong></span>
                             <span class="mp-read-badge @(profile.Improvement > 0 ? "mp-read-badge-strong" : "mp-read-badge-avoid")">Holdout Delta @profile.Improvement.ToString("+0.000;-0.000;0.000")</span>
                             @if (profile.ShadowBrierScore.HasValue)
                             {
-                                <span class="mp-read-badge mp-read-badge-caution">Live Shadow Brier @profile.ShadowBrierScore.Value.ToString("0.000")</span>
+                                <span class="mp-telemetry-chip">Live Shadow Brier @profile.ShadowBrierScore.Value.ToString("0.000")</span>
                             }
                         </div>
                     </div>
@@ -657,8 +665,8 @@
                             </span>
                         </div>
                         <div class="mp-read-strip">
-                            <span class="mp-read-badge mp-read-badge-caution">Base @profile.BaselineBrierScore.ToString("0.000")</span>
-                            <span class="mp-read-badge mp-read-badge-caution">Iso @profile.ValidationBrierScore.ToString("0.000")</span>
+                            <span class="mp-telemetry-chip"><span>Base</span><strong>@profile.BaselineBrierScore.ToString("0.000")</strong></span>
+                            <span class="mp-telemetry-chip"><span>Iso</span><strong>@profile.ValidationBrierScore.ToString("0.000")</strong></span>
                             <span class="mp-read-badge @(profile.Improvement > 0 ? "mp-read-badge-strong" : "mp-read-badge-avoid")">Delta @profile.Improvement.ToString("+0.000;-0.000;0.000")</span>
                             <span class="mp-read-badge @(profile.Improvement > 0.0025 ? "mp-read-badge-strong" : "mp-read-badge-caution")">Threshold: &gt; +0.0025</span>
                         </div>
@@ -672,98 +680,112 @@
         </div>
     </section>
 
-    <section class="mp-guide-shell">
-        <div class="mp-glossary-header">
-            <h3>Quick Playbook</h3>
-            <p>Read the dashboard in this order so the numbers turn into a cleaner betting decision.</p>
-        </div>
-        <div class="mp-guide-grid">
-            <article class="mp-guide-card">
-                <span class="mp-guide-step">1</span>
-                <h4>Start with the read</h4>
-                <p><strong>Strong</strong> means the settled probabilities look well calibrated for this window. <strong>Caution</strong> means reduce stake size or wait for a larger sample. <strong>Avoid</strong> means skip or wait. These grades are not the same as published pick hit rate.</p>
-            </article>
-            <article class="mp-guide-card">
-                <span class="mp-guide-step">2</span>
-                <h4>Favor stronger environments</h4>
-                <p>League and calibrator segments tell you where the model is behaving best. Trust those environments before trusting a single eye-catching edge.</p>
-            </article>
-            <article class="mp-guide-card">
-                <span class="mp-guide-step">3</span>
-                <h4>Use process metrics, not hot streaks</h4>
-                <p>Positive CLV, lower Brier, and lower Log Loss are better signs of a repeatable edge than a short run of recent wins.</p>
-            </article>
-        </div>
-    </section>
+    <details class="mp-reference-drawer">
+        <summary class="mp-reference-summary">
+            <div class="mp-reference-summary-text">
+                <h3>Quick Playbook &amp; Metric Glossary</h3>
+                <p>How to read calibration grades, Brier decomposition, CLV, and promotion timelines.</p>
+            </div>
+            <div class="mp-reference-summary-right">
+                <span class="mp-telemetry-chip"><span>3 steps · 15 terms</span></span>
+                <span class="mp-reference-chevron" aria-hidden="true">▾</span>
+            </div>
+        </summary>
+        <div class="mp-reference-body">
+            <section class="mp-guide-shell">
+                <div class="mp-glossary-header">
+                    <h3>Quick Playbook</h3>
+                    <p>Read the dashboard in this order so the numbers turn into a cleaner betting decision.</p>
+                </div>
+                <div class="mp-guide-grid">
+                    <article class="mp-guide-card">
+                        <span class="mp-guide-step">1</span>
+                        <h4>Start with the read</h4>
+                        <p><strong>Strong</strong> means the settled probabilities look well calibrated for this window. <strong>Caution</strong> means reduce stake size or wait for a larger sample. <strong>Avoid</strong> means skip or wait. These grades are not the same as published pick hit rate.</p>
+                    </article>
+                    <article class="mp-guide-card">
+                        <span class="mp-guide-step">2</span>
+                        <h4>Favor stronger environments</h4>
+                        <p>League and calibrator segments tell you where the model is behaving best. Trust those environments before trusting a single eye-catching edge.</p>
+                    </article>
+                    <article class="mp-guide-card">
+                        <span class="mp-guide-step">3</span>
+                        <h4>Use process metrics, not hot streaks</h4>
+                        <p>Positive CLV, lower Brier, and lower Log Loss are better signs of a repeatable edge than a short run of recent wins.</p>
+                    </article>
+                </div>
+            </section>
 
-    <section class="mp-glossary-shell">
-        <div class="mp-glossary-header">
-            <h3>How To Read These Numbers</h3>
-            <p>The goal here is to make the page self-explanatory, not force you to already know forecasting jargon.</p>
+            <section class="mp-glossary-shell">
+                <div class="mp-glossary-header">
+                    <h3>How To Read These Numbers</h3>
+                    <p>The goal here is to make the page self-explanatory, not force you to already know forecasting jargon.</p>
+                </div>
+                <div class="mp-glossary-grid">
+                    <article class="mp-glossary-card">
+                        <h4>Published Picks</h4>
+                        <p>These are the bets that actually made it onto the card. Win rate here answers “how often did the published pick land?”</p>
+                    </article>
+                    <article class="mp-glossary-card">
+                        <h4>Forecast Calibration</h4>
+                        <p>This measures honesty of all generated probabilities, not card results. A 70% forecast should land near 70% over time across every active market. Strong published-pick win rates can sit next to mixed calibration if the full probability set is noisy.</p>
+                    </article>
+                    <article class="mp-glossary-card">
+                        <h4>Brier Score</h4>
+                        <p>Lower is better. It rewards both being correct and being honest about uncertainty.</p>
+                    </article>
+                    <article class="mp-glossary-card">
+                        <h4>Log Loss</h4>
+                        <p>Lower is better. It punishes overconfident wrong calls more heavily than Brier does, so it is a strong check on reckless forecasts.</p>
+                    </article>
+                    <article class="mp-glossary-card">
+                        <h4>Precision / Recall / F1</h4>
+                        <p>Published Picks reports how often the card was right as Win Rate. Forecast Calibration focuses on probability quality (Brier, ECE, Log Loss) rather than classifier-style precision/recall.</p>
+                    </article>
+                    <article class="mp-glossary-card">
+                        <h4>REL / RES / UNC</h4>
+                        <p><strong>Reliability</strong> should be low, <strong>Resolution</strong> should be high, and <strong>Uncertainty</strong> describes how noisy the market is in the first place.</p>
+                    </article>
+                    <article class="mp-glossary-card">
+                        <h4>Confidence Bands</h4>
+                        <p>These compare what the model predicted against what really happened in each probability bucket, such as 60-70% calls.</p>
+                    </article>
+                    <article class="mp-glossary-card">
+                        <h4>League / Calibrator Segments</h4>
+                        <p>These isolate where the model is strongest or weakest by competition and by the active calibrator tag, so underperforming cohorts are easier to spot.</p>
+                    </article>
+                    <article class="mp-glossary-card">
+                        <h4>Threshold Source</h4>
+                        <p><strong>Configured</strong> means the default setting is live. <strong>Tuned</strong> means a data-backed threshold has been promoted.</p>
+                    </article>
+                    <article class="mp-glossary-card">
+                        <h4>Calibrator Era</h4>
+                        <p>This shows how forecasts performed while a specific calibrator was live, such as Isotonic, Beta, or Bucket.</p>
+                    </article>
+                    <article class="mp-glossary-card">
+                        <h4>CLV</h4>
+                        <p>Closing Line Value compares the price you got at publish time to the closing market price. Positive CLV is usually a healthy sign of process quality.</p>
+                    </article>
+                    <article class="mp-glossary-card">
+                        <h4>ROI / Yield</h4>
+                        <p>Both tell you whether the strategy is making money per unit staked. Positive is good, but tiny values need a decent sample before you trust them.</p>
+                    </article>
+                    <article class="mp-glossary-card">
+                        <h4>Max Drawdown</h4>
+                        <p>This is the worst bankroll drop from a previous peak. It tells you how rough the ride can get even when the strategy is profitable overall.</p>
+                    </article>
+                    <article class="mp-glossary-card">
+                        <h4>Well Calibrated / Mixed / Poorly Calibrated</h4>
+                        <p>These labels describe probability quality, not card results. <strong>Well Calibrated</strong> means probabilities track outcomes closely. <strong>Mixed Calibration</strong> means the sample or alignment is in between. <strong>Poorly Calibrated</strong> means elevated ECE or log loss across all forecasts in that window. BTTS can be 14/19 on the card while calibration still flags mixed quality across all BTTS forecasts.</p>
+                    </article>
+                    <article class="mp-glossary-card">
+                        <h4>Promotion Timeline</h4>
+                        <p>This is the change log for live model decisions: when thresholds moved or calibrators got promoted.</p>
+                    </article>
+                </div>
+            </section>
         </div>
-        <div class="mp-glossary-grid">
-            <article class="mp-glossary-card">
-                <h4>Published Picks</h4>
-                <p>These are the bets that actually made it onto the card. Win rate here answers “how often did the published pick land?”</p>
-            </article>
-            <article class="mp-glossary-card">
-                <h4>Forecast Calibration</h4>
-                <p>This measures honesty of all generated probabilities, not card results. A 70% forecast should land near 70% over time. Every generated forecast is included except Draw. Strong published-pick win rates can sit next to mixed calibration if the full probability set is noisy.</p>
-            </article>
-            <article class="mp-glossary-card">
-                <h4>Brier Score</h4>
-                <p>Lower is better. It rewards both being correct and being honest about uncertainty.</p>
-            </article>
-            <article class="mp-glossary-card">
-                <h4>Log Loss</h4>
-                <p>Lower is better. It punishes overconfident wrong calls more heavily than Brier does, so it is a strong check on reckless forecasts.</p>
-            </article>
-            <article class="mp-glossary-card">
-                <h4>Precision / Recall / F1</h4>
-                <p>Published Picks reports how often the card was right as Win Rate. Forecast Calibration focuses on probability quality (Brier, ECE, Log Loss) rather than classifier-style precision/recall.</p>
-            </article>
-            <article class="mp-glossary-card">
-                <h4>REL / RES / UNC</h4>
-                <p><strong>Reliability</strong> should be low, <strong>Resolution</strong> should be high, and <strong>Uncertainty</strong> describes how noisy the market is in the first place.</p>
-            </article>
-            <article class="mp-glossary-card">
-                <h4>Confidence Bands</h4>
-                <p>These compare what the model predicted against what really happened in each probability bucket, such as 60-70% calls.</p>
-            </article>
-            <article class="mp-glossary-card">
-                <h4>League / Calibrator Segments</h4>
-                <p>These isolate where the model is strongest or weakest by competition and by the active calibrator tag, so underperforming cohorts are easier to spot.</p>
-            </article>
-            <article class="mp-glossary-card">
-                <h4>Threshold Source</h4>
-                <p><strong>Configured</strong> means the default setting is live. <strong>Tuned</strong> means a data-backed threshold has been promoted.</p>
-            </article>
-            <article class="mp-glossary-card">
-                <h4>Calibrator Era</h4>
-                <p>This shows how forecasts performed while a specific calibrator was live, such as Isotonic, Beta, or Bucket.</p>
-            </article>
-            <article class="mp-glossary-card">
-                <h4>CLV</h4>
-                <p>Closing Line Value compares the price you got at publish time to the closing market price. Positive CLV is usually a healthy sign of process quality.</p>
-            </article>
-            <article class="mp-glossary-card">
-                <h4>ROI / Yield</h4>
-                <p>Both tell you whether the strategy is making money per unit staked. Positive is good, but tiny values need a decent sample before you trust them.</p>
-            </article>
-            <article class="mp-glossary-card">
-                <h4>Max Drawdown</h4>
-                <p>This is the worst bankroll drop from a previous peak. It tells you how rough the ride can get even when the strategy is profitable overall.</p>
-            </article>
-            <article class="mp-glossary-card">
-                <h4>Well Calibrated / Mixed / Poorly Calibrated</h4>
-                <p>These labels describe probability quality, not card results. <strong>Well Calibrated</strong> means probabilities track outcomes closely. <strong>Mixed Calibration</strong> means the sample or alignment is in between. <strong>Poorly Calibrated</strong> means elevated ECE or log loss across all forecasts in that window. BTTS can be 14/19 on the card while calibration still flags mixed quality across all BTTS forecasts.</p>
-            </article>
-            <article class="mp-glossary-card">
-                <h4>Promotion Timeline</h4>
-                <p>This is the change log for live model decisions: when thresholds moved or calibrators got promoted.</p>
-            </article>
-        </div>
-    </section>
+    </details>
 </div>
 
 @section Scripts {
@@ -776,51 +798,72 @@
         overflow-x: clip;
     }
 
-    .mp-analytics-mode-tabs,
+    .mp-analytics-mode-tabs {
+        display: inline-flex;
+        gap: 0.3rem;
+        flex-wrap: wrap;
+        margin-bottom: 1rem;
+        padding: 0.3rem;
+        background: rgba(15, 23, 42, 0.72);
+        border: 1px solid var(--border-color);
+        border-radius: var(--radius-lg);
+        max-width: 100%;
+    }
+
     .mp-analytics-tabs {
         display: flex;
-        gap: 0.5rem;
+        gap: 0.45rem;
         flex-wrap: wrap;
-    }
-
-    .mp-analytics-mode-tabs {
-        margin-bottom: 1rem;
-    }
-
-    .mp-analytics-tabs {
-        margin-bottom: 2rem;
+        margin-bottom: 1.75rem;
         border-bottom: 1px solid var(--border-color);
-        padding-bottom: 1rem;
+        padding-bottom: 0.9rem;
     }
 
     .mp-analytics-tabs.mp-analytics-tabs-hidden {
         display: none;
     }
 
-    .mp-mode-btn,
-    .mp-tab-btn {
+    .mp-mode-btn {
         background: transparent;
-        border: 1px solid var(--border-color);
-        color: var(--text-muted);
-        padding: 0.5rem 1rem;
+        border: 1px solid transparent;
+        color: var(--text-secondary);
+        padding: 0.55rem 1.05rem;
         border-radius: var(--radius-md);
         cursor: pointer;
+        font-size: 0.88rem;
+        font-weight: 600;
+        transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+    }
+
+    .mp-tab-btn {
+        background: rgba(255, 255, 255, 0.02);
+        border: 1px solid var(--border-color);
+        color: var(--text-muted);
+        padding: 0.4rem 0.85rem;
+        border-radius: 999px;
+        cursor: pointer;
+        font-size: 0.82rem;
         font-weight: 500;
-        transition: all 0.2s ease;
+        transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
     }
 
     .mp-mode-btn:hover,
     .mp-tab-btn:hover {
-        background: rgba(255, 255, 255, 0.05);
-        color: white;
+        background: rgba(255, 255, 255, 0.06);
+        color: var(--text-primary);
     }
 
-    .mp-mode-btn.active,
+    .mp-mode-btn.active {
+        background: rgba(16, 185, 129, 0.14);
+        color: #ecfdf5;
+        border-color: rgba(16, 185, 129, 0.45);
+        box-shadow: 0 2px 10px rgba(16, 185, 129, 0.12);
+    }
+
     .mp-tab-btn.active {
-        background: var(--bg-card);
-        color: white;
-        border-color: rgba(13, 148, 136, 0.55);
-        box-shadow: 0 0 10px rgba(13, 148, 136, 0.12);
+        background: rgba(6, 182, 212, 0.14);
+        color: #ecfeff;
+        border-color: rgba(6, 182, 212, 0.45);
     }
 
     .mp-analytics-note {
@@ -1058,42 +1101,71 @@
         border: 1px solid rgba(244, 63, 94, 0.18);
     }
 
+    .mp-telemetry-chip {
+        display: inline-flex;
+        align-items: baseline;
+        gap: 0.35rem;
+        padding: 0.26rem 0.62rem;
+        border-radius: 999px;
+        background: rgba(15, 23, 42, 0.68);
+        border: 1px solid rgba(148, 163, 184, 0.18);
+        color: var(--text-secondary);
+        font-size: 0.74rem;
+        font-weight: 500;
+        line-height: 1.3;
+        font-variant-numeric: tabular-nums;
+        font-feature-settings: "tnum" 1;
+        max-width: 100%;
+    }
+
+    .mp-telemetry-chip strong {
+        color: var(--text-primary);
+        font-weight: 700;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
     .mp-stat-grid {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-        gap: 1.5rem;
-        margin-bottom: 2rem;
+        grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+        gap: 1rem;
+        margin-bottom: 1.75rem;
     }
 
     .mp-stat-card {
         background: var(--bg-card);
         border: 1px solid var(--border-color);
+        border-top: 2px solid rgba(148, 163, 184, 0.16);
         border-radius: var(--radius-lg);
-        padding: 1.5rem;
+        padding: 1.2rem 1.25rem;
         text-align: center;
         display: flex;
         flex-direction: column;
         justify-content: center;
-        gap: 0.5rem;
-        transition: transform 0.2s;
+        gap: 0.4rem;
+        transition: transform 0.18s ease, border-color 0.18s ease;
+    }
+
+    .mp-stat-card-highlight {
+        border-top-color: rgba(16, 185, 129, 0.55);
     }
 
     .mp-stat-card:hover {
         transform: translateY(-2px);
+        border-color: rgba(148, 163, 184, 0.22);
     }
 
     .mp-stat-value {
-        font-size: 2.5rem;
+        font-size: 2.25rem;
         font-weight: 700;
         margin: 0;
-        font-family: monospace;
-        line-height: 1;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        line-height: 1.05;
     }
 
     .mp-stat-figure {
         font-variant-numeric: tabular-nums;
         font-feature-settings: "tnum" 1;
-        min-height: 2.5rem;
+        min-height: 2.25rem;
         display: flex;
         align-items: center;
         justify-content: center;
@@ -1101,15 +1173,24 @@
     }
 
     .mp-stat-value-compact {
-        font-size: 2rem;
-        min-height: 2rem;
+        font-size: 1.85rem;
+        min-height: 1.9rem;
     }
 
     .mp-stat-label {
         color: var(--text-muted);
-        font-size: 0.9rem;
+        font-size: 0.76rem;
+        font-weight: 600;
         text-transform: uppercase;
-        letter-spacing: 0.05em;
+        letter-spacing: 0.06em;
+    }
+
+    .mp-stat-sublabel {
+        color: var(--text-secondary);
+        font-size: 0.76rem;
+        line-height: 1.35;
+        font-variant-numeric: tabular-nums;
+        font-feature-settings: "tnum" 1;
     }
 
     .acc-high {
@@ -1234,13 +1315,26 @@
     }
 
     .mp-switch-list {
+        position: relative;
         display: flex;
         flex-direction: column;
         gap: 0.85rem;
         max-height: 480px;
         overflow-y: auto;
+        padding-left: 1.25rem;
         padding-right: 0.25rem;
         scrollbar-width: thin;
+    }
+
+    .mp-switch-list::before {
+        content: "";
+        position: absolute;
+        left: 0.35rem;
+        top: 0.5rem;
+        bottom: 0.5rem;
+        width: 2px;
+        background: linear-gradient(180deg, rgba(16, 185, 129, 0.45), rgba(148, 163, 184, 0.14));
+        border-radius: 999px;
     }
 
     .mp-switch-list::-webkit-scrollbar {
@@ -1253,6 +1347,7 @@
     }
 
     .mp-switch-item {
+        position: relative;
         display: grid;
         grid-template-columns: 96px minmax(0, 1fr);
         gap: 1rem;
@@ -1260,6 +1355,25 @@
         border: 1px solid var(--border-color);
         border-radius: var(--radius-lg);
         padding: 1rem 1.1rem;
+        transition: border-color 0.18s ease, background 0.18s ease;
+    }
+
+    .mp-switch-item::before {
+        content: "";
+        position: absolute;
+        left: -1.16rem;
+        top: 1.25rem;
+        width: 10px;
+        height: 10px;
+        border-radius: 999px;
+        background: #10b981;
+        border: 2px solid var(--bg-primary);
+        box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.25);
+    }
+
+    .mp-switch-item:hover {
+        border-color: rgba(148, 163, 184, 0.22);
+        background: var(--bg-box-hover);
     }
 
     .mp-switch-time {
@@ -1461,6 +1575,51 @@
         font-feature-settings: "tnum" 1;
     }
 
+    .mp-decomp-drawer {
+        border: 1px solid rgba(148, 163, 184, 0.14);
+        border-radius: var(--radius-md);
+        background: rgba(15, 23, 42, 0.42);
+        overflow: hidden;
+    }
+
+    .mp-decomp-summary {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem;
+        padding: 0.62rem 0.8rem;
+        color: var(--text-secondary);
+        font-size: 0.78rem;
+        font-weight: 600;
+        cursor: pointer;
+        list-style: none;
+        user-select: none;
+        transition: color 0.15s ease, background 0.15s ease;
+    }
+
+    .mp-decomp-summary::-webkit-details-marker {
+        display: none;
+    }
+
+    .mp-decomp-summary:hover {
+        color: var(--text-primary);
+        background: rgba(255, 255, 255, 0.03);
+    }
+
+    .mp-decomp-chevron {
+        display: inline-block;
+        transition: transform 0.18s ease;
+        color: var(--text-muted);
+    }
+
+    .mp-decomp-drawer[open] .mp-decomp-chevron {
+        transform: rotate(180deg);
+    }
+
+    .mp-decomp-grid {
+        padding: 0 0.75rem 0.75rem;
+    }
+
     .mp-market-beta {
         background: rgba(255, 255, 255, 0.02);
         border: 1px solid rgba(255, 255, 255, 0.05);
@@ -1587,34 +1746,42 @@
         border-radius: var(--radius-md);
         background: rgba(255, 255, 255, 0.03);
         border: 1px solid rgba(255, 255, 255, 0.05);
+        transition: background 0.15s ease, border-color 0.15s ease;
+    }
+
+    .mp-segment-row:not(.mp-segment-row-head):hover {
+        background: rgba(255, 255, 255, 0.055);
+        border-color: rgba(148, 163, 184, 0.16);
     }
 
     .mp-segment-row-betting {
-        grid-template-columns: minmax(160px, 1.8fr) repeat(5, minmax(72px, 0.85fr));
+        grid-template-columns: minmax(160px, 1.8fr) repeat(5, minmax(76px, 0.85fr));
     }
 
     .mp-segment-row > *:first-child {
         position: sticky;
         left: 0;
         z-index: 2;
-        background: #1a1f2e;
-        padding-right: 0.5rem;
+        background: var(--bg-card);
+        padding-right: 0.6rem;
         border-right: 1px solid rgba(148, 163, 184, 0.12);
-        box-shadow: 4px 0 10px rgba(0, 0, 0, 0.45);
+        box-shadow: 4px 0 10px rgba(0, 0, 0, 0.35);
     }
 
     .mp-segment-row-head {
         background: transparent;
         border: none;
-        padding: 0 0 0.35rem;
+        padding: 0 0.75rem 0.35rem;
         color: var(--text-muted);
         text-transform: uppercase;
         letter-spacing: 0.05em;
         font-size: 0.7rem;
+        font-weight: 600;
     }
 
     .mp-segment-row-head > *:first-child {
-        background: #161b27;
+        background: var(--bg-secondary);
+        box-shadow: none;
         z-index: 3;
     }
 
@@ -1664,17 +1831,51 @@
     .mp-reliability-shell {
         display: flex;
         flex-direction: column;
-        gap: 0.65rem;
+        gap: 0.45rem;
+    }
+
+    .mp-reliability-plot {
+        display: grid;
+        grid-template-columns: 2.4rem minmax(0, 1fr);
+        gap: 0.45rem;
+        align-items: stretch;
+    }
+
+    .mp-reliability-yaxis {
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        align-items: flex-end;
+        padding: 0.25rem 0;
+        color: var(--text-muted);
+        font-size: 0.68rem;
+        font-variant-numeric: tabular-nums;
+    }
+
+    .mp-reliability-xaxis {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding-left: 2.85rem;
+        color: var(--text-muted);
+        font-size: 0.68rem;
+        font-variant-numeric: tabular-nums;
+    }
+
+    .mp-reliability-axis-label {
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        font-size: 0.65rem;
     }
 
     .mp-reliability-chart {
-        height: 230px;
+        height: 210px;
         border-radius: var(--radius-md);
         background:
             linear-gradient(rgba(148, 163, 184, 0.08) 1px, transparent 1px) 0 0 / 100% 25%,
             linear-gradient(90deg, rgba(148, 163, 184, 0.08) 1px, transparent 1px) 0 0 / 25% 100%,
             rgba(255, 255, 255, 0.02);
-        border: 1px solid rgba(255, 255, 255, 0.05);
+        border: 1px solid rgba(255, 255, 255, 0.06);
         padding: 0.35rem;
     }
 
@@ -1725,10 +1926,10 @@
 
     .mp-legend-swatch {
         display: inline-block;
-        width: 16px;
-        height: 16px;
+        width: 12px;
+        height: 12px;
         border-radius: 999px;
-        margin-right: 0.4rem;
+        margin-right: 0.35rem;
         vertical-align: middle;
     }
 
@@ -1740,10 +1941,88 @@
         background: #10b981;
     }
 
+    .mp-legend-swatch.ideal {
+        background: transparent;
+        border: 1.5px dashed rgba(148, 163, 184, 0.7);
+    }
+
+    .mp-reference-drawer {
+        margin-top: 2.25rem;
+        border: 1px solid var(--border-color);
+        border-radius: var(--radius-lg);
+        background: linear-gradient(180deg, rgba(26, 31, 46, 0.75), rgba(15, 23, 42, 0.5));
+        overflow: hidden;
+    }
+
+    .mp-reference-summary {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+        padding: 1.1rem 1.35rem;
+        cursor: pointer;
+        list-style: none;
+        user-select: none;
+        transition: background 0.18s ease;
+    }
+
+    .mp-reference-summary::-webkit-details-marker {
+        display: none;
+    }
+
+    .mp-reference-summary:hover {
+        background: rgba(255, 255, 255, 0.03);
+    }
+
+    .mp-reference-summary-text h3 {
+        margin: 0;
+        color: var(--text-primary);
+        font-size: 1rem;
+        font-weight: 600;
+    }
+
+    .mp-reference-summary-text p {
+        margin: 0.25rem 0 0;
+        color: var(--text-muted);
+        font-size: 0.84rem;
+        line-height: 1.45;
+    }
+
+    .mp-reference-summary-right {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.65rem;
+        flex-shrink: 0;
+    }
+
+    .mp-reference-chevron {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 1.85rem;
+        height: 1.85rem;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.05);
+        color: var(--text-secondary);
+        font-size: 0.9rem;
+        transition: transform 0.2s ease, background 0.2s ease;
+    }
+
+    .mp-reference-drawer[open] .mp-reference-chevron {
+        transform: rotate(180deg);
+        background: rgba(16, 185, 129, 0.14);
+        color: #34d399;
+    }
+
+    .mp-reference-body {
+        padding: 0 1.25rem 1.25rem;
+        border-top: 1px solid rgba(148, 163, 184, 0.1);
+    }
+
     .mp-guide-shell,
     .mp-glossary-shell {
-        margin-top: 2.25rem;
-        padding: 1.5rem;
+        margin-top: 1.25rem;
+        padding: 1.25rem;
         border-radius: var(--radius-lg);
     }
 
@@ -1840,6 +2119,13 @@
         border: 1px solid rgba(255, 255, 255, 0.06);
         border-radius: var(--radius-md);
         padding: 0.75rem 0.9rem;
+        transition: border-color 0.16s ease, background 0.16s ease;
+    }
+
+    .mp-diag-item:hover,
+    .mp-diag-item[open] {
+        border-color: rgba(16, 185, 129, 0.28);
+        background: rgba(255, 255, 255, 0.045);
     }
 
     .mp-diag-summary {
@@ -1959,13 +2245,37 @@
             display: inline-flex;
         }
 
-        .mp-analytics-mode-tabs,
+        .mp-analytics-mode-tabs {
+            display: flex;
+            width: 100%;
+            flex-wrap: nowrap;
+            overflow-x: auto;
+            -webkit-overflow-scrolling: touch;
+            scrollbar-width: none;
+            padding: 0.28rem;
+        }
+
         .mp-analytics-tabs {
             flex-wrap: nowrap;
             overflow-x: auto;
             -webkit-overflow-scrolling: touch;
             scrollbar-width: none;
-            padding-bottom: 0.35rem;
+            padding-bottom: 0.55rem;
+        }
+
+        .mp-reference-summary {
+            flex-direction: column;
+            align-items: flex-start;
+            padding: 0.95rem 1rem;
+        }
+
+        .mp-reference-summary-right {
+            width: 100%;
+            justify-content: space-between;
+        }
+
+        .mp-reference-body {
+            padding: 0 0.85rem 0.85rem;
         }
 
         .mp-analytics-mode-tabs::-webkit-scrollbar,

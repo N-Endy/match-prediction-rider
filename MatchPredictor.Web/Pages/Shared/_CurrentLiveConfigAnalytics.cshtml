@@ -22,6 +22,12 @@
     var excelPairs = ParseOpsPairs(Model.OpsQuality.ExcelFeedMessage).ToList();
     var sportyBetPairs = ParseOpsPairs(Model.OpsQuality.BetslipMatchRateMessage).ToList();
     var settlementPairs = ParseOpsPairs(Model.OpsQuality.SettlementMatchRateMessage).ToList();
+
+    string OpsBadgeClass(string? status) => status == "Success"
+        ? "mp-read-badge-strong"
+        : status == "Degraded"
+            ? "mp-read-badge-caution"
+            : "mp-read-badge-avoid";
 }
 
 <div class="mp-analytics-note">
@@ -36,9 +42,9 @@
                     <h4>Excel feed</h4>
                     <p>sports-ai.dev ingest health</p>
                 </div>
-                <strong class="@(Model.OpsQuality.ExcelFeedStatus == "Success" ? "acc-high" : Model.OpsQuality.ExcelFeedStatus == "Degraded" ? "acc-med" : "acc-low")">
+                <span class="mp-read-badge @OpsBadgeClass(Model.OpsQuality.ExcelFeedStatus)">
                     @Model.OpsQuality.ExcelFeedStatus
-                </strong>
+                </span>
             </div>
             @if (excelPairs.Any())
             {
@@ -60,9 +66,9 @@
                     <h4>SportyBet match rate</h4>
                     <p>SportyBet-listed leagues matched to live quotes</p>
                 </div>
-                <strong class="@(Model.OpsQuality.BetslipMatchRateStatus == "Success" ? "acc-high" : Model.OpsQuality.BetslipMatchRateStatus == "Degraded" ? "acc-med" : "acc-low")">
+                <span class="mp-read-badge @OpsBadgeClass(Model.OpsQuality.BetslipMatchRateStatus)">
                     @Model.OpsQuality.BetslipMatchRateStatus
-                </strong>
+                </span>
             </div>
             @if (sportyBetPairs.Any())
             {
@@ -84,9 +90,9 @@
                     <h4>Settlement match rate</h4>
                     <p>finished scores linked in settlement window</p>
                 </div>
-                <strong class="@(Model.OpsQuality.SettlementMatchRateStatus == "Success" ? "acc-high" : Model.OpsQuality.SettlementMatchRateStatus == "Degraded" ? "acc-med" : "acc-low")">
+                <span class="mp-read-badge @OpsBadgeClass(Model.OpsQuality.SettlementMatchRateStatus)">
                     @Model.OpsQuality.SettlementMatchRateStatus
-                </strong>
+                </span>
             </div>
             @if (settlementPairs.Any())
             {
@@ -182,17 +188,17 @@
                     <span>Beta Status</span>
                     @if (market.ActiveCalibrator == "1X2-Derived")
                     {
-                        <strong class="acc-high">1X2-Derived</strong>
+                        <span class="mp-read-badge mp-read-badge-strong">1X2-Derived</span>
                     }
                     else if (market.BetaValidationBrierScore.HasValue)
                     {
-                        <strong class="@(market.BetaRecommended ? "acc-high" : "acc-med")">
+                        <span class="mp-read-badge @(market.BetaRecommended ? "mp-read-badge-strong" : "mp-read-badge-caution")">
                             @(market.BetaRecommended ? "Promoted" : "Tracking")
-                        </strong>
+                        </span>
                     }
                     else
                     {
-                        <strong class="acc-low">Insufficient Data</strong>
+                        <span class="mp-read-badge mp-read-badge-avoid">Insufficient Data</span>
                     }
                 </div>
 
