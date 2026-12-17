@@ -3024,6 +3024,7 @@ a:hover {
   font-size: 0.8rem;
   font-weight: 600;
   cursor: pointer;
+  white-space: nowrap;
   transition: var(--transition);
 }
 
@@ -3112,7 +3113,8 @@ a:hover {
   line-height: 1.65;
   color: var(--text-primary);
   max-width: calc(100% - 48px);
-  word-break: break-word;
+  overflow-wrap: break-word;
+  word-break: normal;
   box-shadow: var(--shadow-sm);
 }
 
@@ -3500,6 +3502,8 @@ a:hover {
   padding: 0.15rem 0.5rem;
   border-radius: var(--radius-sm);
   color: #f1f5f9;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .mp-pill-edge {
@@ -3510,6 +3514,8 @@ a:hover {
   border: 1px solid rgba(16, 185, 129, 0.35);
   padding: 0.15rem 0.5rem;
   border-radius: var(--radius-sm);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .mp-action-meta-bar {
@@ -3631,6 +3637,7 @@ a:hover {
   background: rgba(6, 182, 212, 0.15);
   border: 1px solid rgba(6, 182, 212, 0.3);
   color: #22d3ee;
+  white-space: nowrap;
 }
 
 .mp-chat-insight-source {
@@ -3680,6 +3687,7 @@ a:hover {
   font-size: 0.76rem;
   font-weight: 600;
   cursor: pointer;
+  white-space: nowrap;
   transition: var(--transition);
 }
 
@@ -3749,6 +3757,7 @@ a:hover {
   font-size: 0.74rem;
   font-weight: 600;
   cursor: pointer;
+  white-space: nowrap;
   transition: var(--transition);
 }
 
@@ -3764,15 +3773,15 @@ a:hover {
 
 .mp-chat-action-compact .mp-action-card-header {
   align-items: center;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
 }
 
 .mp-action-header-main {
   display: flex;
   flex-direction: column;
-  gap: 0.3rem;
+  gap: 0.35rem;
   min-width: 0;
-  flex: 1;
+  flex: 1 1 220px;
 }
 
 .mp-pill-pick {
@@ -3781,8 +3790,10 @@ a:hover {
   background: rgba(14, 165, 233, 0.16);
   color: #38bdf8;
   border: 1px solid rgba(14, 165, 233, 0.35);
-  padding: 0.12rem 0.5rem;
+  padding: 0.15rem 0.55rem;
   border-radius: var(--radius-sm);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .mp-action-inline-probs {
@@ -3835,16 +3846,6 @@ a:hover {
   display: none;
 }
 
-@media (max-width: 640px) {
-  .mp-chat-action-compact .mp-action-card-header {
-    flex-wrap: wrap;
-  }
-
-  .mp-action-inline-probs {
-    margin-left: 0;
-  }
-}
-
 .mp-chat-action-score {
   margin-top: 0.35rem;
   font-size: 0.8rem;
@@ -3870,7 +3871,35 @@ a:hover {
 
 .mp-chat-working-slip-info {
   min-width: 0;
-  flex: 1;
+  flex: 1 1 220px;
+}
+
+.mp-chat-working-slip-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.45rem;
+}
+
+.mp-chat-working-slip-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  background: rgba(15, 23, 42, 0.65);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  padding: 0.16rem 0.55rem;
+  border-radius: var(--radius-full);
+  white-space: nowrap;
+}
+
+.mp-chat-working-slip-badge-odds {
+  font-family: ui-monospace, monospace;
+  color: #34d399;
+  border-color: rgba(16, 185, 129, 0.35);
+  background: rgba(16, 185, 129, 0.12);
 }
 
 .mp-book-btn-inline {
@@ -3902,9 +3931,167 @@ a:hover {
 
 .mp-chat-working-slip-stats {
   margin-top: 0.35rem;
-  font-size: 0.85rem;
-  line-height: 1.5;
-  color: var(--text-primary);
+  font-size: 0.82rem;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+@media (max-width: 640px) {
+  .mp-chat-topbar {
+    padding: 0.65rem 0.85rem;
+    gap: 0.5rem;
+  }
+
+  .mp-chat-topbar-left {
+    gap: 0.35rem;
+    min-width: 0;
+  }
+
+  .mp-chat-topbar-subtitle {
+    font-size: 0.72rem;
+  }
+
+  .mp-chat-btn-ghost {
+    padding: 0.4rem 0.7rem;
+    font-size: 0.76rem;
+  }
+
+  .mp-chat-messages {
+    padding: 0.85rem 0.65rem 5.5rem;
+    gap: 0.9rem;
+  }
+
+  .mp-chat-message {
+    gap: 0;
+  }
+
+  .mp-chat-avatar {
+    display: none;
+  }
+
+  .mp-chat-bubble {
+    max-width: 100%;
+    width: 100%;
+    padding: 0.9rem;
+    font-size: 0.9rem;
+    line-height: 1.55;
+  }
+
+  .mp-chat-user .mp-chat-bubble {
+    width: auto;
+    max-width: 88%;
+  }
+
+  .mp-chat-market-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+
+  .mp-chat-market-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .mp-chat-market-tab {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
+  .mp-chat-working-slip {
+    padding: 0.85rem;
+  }
+
+  .mp-chat-working-slip-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.75rem;
+  }
+
+  .mp-chat-working-slip-info {
+    flex: none;
+    width: 100%;
+  }
+
+  .mp-book-btn-inline {
+    width: 100%;
+    text-align: center;
+    min-height: 44px;
+    padding: 0.65rem 1rem;
+    font-size: 0.84rem;
+  }
+
+  .mp-chat-action-compact {
+    padding: 0.85rem;
+    gap: 0.55rem;
+  }
+
+  .mp-chat-action-compact .mp-action-card-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.6rem;
+  }
+
+  .mp-action-header-main {
+    flex: none;
+    width: 100%;
+    gap: 0.45rem;
+  }
+
+  .mp-action-teams {
+    font-size: 0.96rem;
+    line-height: 1.3;
+  }
+
+  .mp-chat-action .mp-add-cart-btn {
+    width: 100%;
+    justify-content: center;
+    min-height: 40px;
+    padding: 0.5rem 0.85rem;
+    font-size: 0.82rem;
+    align-self: stretch;
+  }
+
+  .mp-action-meta-bar {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.25rem;
+  }
+
+  .mp-action-inline-probs {
+    margin-left: 0;
+  }
+
+  .mp-chat-insight-toggle {
+    padding: 0.55rem 0.7rem;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+
+  .mp-chat-book-footer .mp-book-btn {
+    width: 100%;
+    min-height: 44px;
+  }
+
+  .mp-chat-dock {
+    padding: 0.6rem 0.65rem max(0.6rem, env(safe-area-inset-bottom));
+  }
+
+  .mp-chat-dock-footer {
+    display: none;
+  }
+
+  .mp-chat-scroll-bottom {
+    bottom: 84px;
+    right: auto;
+    left: 50%;
+    transform: translateX(-50%);
+  }
+
+  .mp-chat-scroll-bottom:hover {
+    transform: translateX(-50%) translateY(-2px);
+  }
 }
 
 .mp-chat-knowledge-list {

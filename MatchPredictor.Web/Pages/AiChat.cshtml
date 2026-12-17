@@ -387,6 +387,20 @@
         }
     }
 
+    function getMarketShortLabel(rawMarket) {
+        const key = (rawMarket || '').trim();
+        switch (key) {
+            case 'Over1.5': return 'Over 1.5';
+            case 'Over2.5': return 'Over 2.5';
+            case 'Under2.5': return 'Under 2.5';
+            case 'Over0.5HT': return 'Over 0.5 HT';
+            case 'BTTS': return 'BTTS';
+            case 'DoubleChance': return 'Double Chance';
+            case '1X2': return '1X2';
+            default: return key || 'Pick';
+        }
+    }
+
     function buildGroupedActionSection(rawActions) {
         const normalized = (rawActions || []).map(normalizeAction).filter(Boolean);
         const totalCount = normalized.length;
@@ -595,12 +609,13 @@
         leftTop.appendChild(pills);
         header.appendChild(leftTop);
 
-        // Inline "+ Add" button in top-right for rapid scanning & booking
+        // Inline "+ Add" button in top-right (desktop) / full-width CTA (mobile)
         if (action.canBook !== false) {
+            const btnLabel = `+ Add ${getMarketShortLabel(action.market)}`;
             const btn = document.createElement('button');
             btn.type = 'button';
             btn.className = 'mp-add-cart-btn mp-btn-sm';
-            btn.textContent = `+ Add ${action.market}`;
+            btn.textContent = btnLabel;
             btn.dataset.home = action.homeTeam || '';
             btn.dataset.away = action.awayTeam || '';
             btn.dataset.league = action.league || '';
@@ -624,7 +639,7 @@
                 btn.textContent = '✓ Added';
                 btn.classList.add('mp-btn-added');
                 setTimeout(() => {
-                    btn.textContent = `+ Add ${action.market}`;
+                    btn.textContent = btnLabel;
                     btn.classList.remove('mp-btn-added');
                 }, 2500);
             });
@@ -784,24 +799,39 @@
         title.textContent = 'Working Slip';
         info.appendChild(title);
 
-        const stats = document.createElement('div');
-        stats.className = 'mp-chat-working-slip-stats';
         const countVal = Number(summary.count ?? summary.Count ?? 0);
         const bookableVal = Number(summary.bookableCount ?? summary.BookableCount ?? 0);
         const marketsVal = summary.markets ?? summary.Markets;
         const combinedOddsVal = summary.estimatedCombinedOdds ?? summary.EstimatedCombinedOdds;
-        const statParts = [
-            `${countVal} leg${countVal === 1 ? '' : 's'}`,
-            `${bookableVal} bookable`
-        ];
-        if (Array.isArray(marketsVal) && marketsVal.length > 0) {
-            statParts.push(marketsVal.join(', '));
-        }
+
+        const badges = document.createElement('div');
+        badges.className = 'mp-chat-working-slip-badges';
+
+        const legsBadge = document.createElement('span');
+        legsBadge.className = 'mp-chat-working-slip-badge';
+        legsBadge.textContent = `${countVal} leg${countVal === 1 ? '' : 's'}`;
+        badges.appendChild(legsBadge);
+
+        const bookableBadge = document.createElement('span');
+        bookableBadge.className = 'mp-chat-working-slip-badge';
+        bookableBadge.textContent = `${bookableVal} bookable`;
+        badges.appendChild(bookableBadge);
+
         if (combinedOddsVal !== null && combinedOddsVal !== undefined && Number.isFinite(Number(combinedOddsVal)) && Number(combinedOddsVal) > 0) {
-            statParts.push(`~${Number(combinedOddsVal).toFixed(2)} combined odds`);
+            const oddsBadge = document.createElement('span');
+            oddsBadge.className = 'mp-chat-working-slip-badge mp-chat-working-slip-badge-odds';
+            oddsBadge.textContent = `~${Number(combinedOddsVal).toFixed(2)} odds`;
+            badges.appendChild(oddsBadge);
         }
-        stats.textContent = statParts.join(' • ');
-        info.appendChild(stats);
+
+        info.appendChild(badges);
+
+        if (Array.isArray(marketsVal) && marketsVal.length > 0) {
+            const marketsLine = document.createElement('div');
+            marketsLine.className = 'mp-chat-working-slip-stats';
+            marketsLine.textContent = marketsVal.map(getMarketShortLabel).join(' · ');
+            info.appendChild(marketsLine);
+        }
         row.appendChild(info);
 
         if (bookableVal > 0) {
