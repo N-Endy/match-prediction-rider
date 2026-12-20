@@ -7,7 +7,23 @@ public static class IsotonicRegression
 {
     public sealed record Knot(double Input, double Output);
 
-    public static IReadOnlyList<Knot> Fit(IReadOnlyList<(double Input, bool Outcome, double Weight)> samples)
+    public const double DefaultTailPriorWeight = 5.0;
+    public const double DefaultMinOutputProbability = 0.02;
+    public const double DefaultMaxOutputProbability = 0.98;
+
+    public static IReadOnlyList<Knot> Fit(IReadOnlyList<(double Input, bool Outcome, double Weight)> samples) =>
+        FitRegularized(samples, priorWeight: 0.0, minOutput: 0.0, maxOutput: 1.0);
+
+    /// <summary>
+    /// Fits a monotone isotonic step curve with Empirical-Bayes shrinkage on each PAV block toward
+    /// the block's weighted mean input probability and clamps extreme tail outputs to prevent
+    /// degenerate 0.0/1.0 probabilities on sparse tails.
+    /// </summary>
+    public static IReadOnlyList<Knot> FitRegularized(
+        IReadOnlyList<(double Input, bool Outcome, double Weight)> samples,
+        double priorWeight = DefaultTailPriorWeight,
+        double minOutput = DefaultMinOutputProbability,
+        double maxOutput = DefaultMaxOutputProbability)
     {
         if (samples.Count == 0)
         {
@@ -16,7 +32,7 @@ public static class IsotonicRegression
 
         var ordered = samples
             .OrderBy(sample => sample.Input)
-            .Select(sample => (Input: sample.Input, Rate: sample.Outcome ? 1.0 : 0.0, Weight: Math.Max(sample.Weight, 1e-6)))
+            .Select(sample => (Input: Math.Clamp(sample.Input, 0.0, 1.0), Rate: sample.Outcome ? 1.0 : 0.0, Weight: Math.Max(sample.Weight, 1e-6)))
             .ToList();
 
         var values = ordered.Select(item => item.Rate).ToArray();
@@ -25,13 +41,57 @@ public static class IsotonicRegression
 
         PoolAdjacentViolators(values, weights);
 
+        if (priorWeight > 0.0)
+        {
+            var blockStarts = new List<int>();
+            var blockEnds = new List<int>();
+            var blockShrunkValues = new List<double>();
+            var blockTotalWeights = new List<double>();
+
+            var blockStart = 0;
+            for (var i = 1; i <= values.Length; i++)
+            {
+                if (i == values.Length || Math.Abs(values[i] - values[blockStart]) > 1e-9)
+                {
+                    var end = i - 1;
+                    var wSum = 0.0;
+                    var xWeightedSum = 0.0;
+                    for (var j = blockStart; j <= end; j++)
+                    {
+                        wSum += weights[j];
+                        xWeightedSum += inputs[j] * weights[j];
+                    }
+
+                    var meanInput = wSum > 0 ? xWeightedSum / wSum : inputs[blockStart];
+                    var shrunk = ((wSum * values[blockStart]) + (priorWeight * meanInput)) / (wSum + priorWeight);
+                    blockStarts.Add(blockStart);
+                    blockEnds.Add(end);
+                    blockShrunkValues.Add(shrunk);
+                    blockTotalWeights.Add(wSum + priorWeight);
+                    blockStart = i;
+                }
+            }
+
+            var blockValuesArray = blockShrunkValues.ToArray();
+            var blockWeightsArray = blockTotalWeights.ToArray();
+            PoolAdjacentViolators(blockValuesArray, blockWeightsArray);
+
+            for (var b = 0; b < blockStarts.Count; b++)
+            {
+                for (var j = blockStarts[b]; j <= blockEnds[b]; j++)
+                {
+                    values[j] = blockValuesArray[b];
+                }
+            }
+        }
+
         var knots = new List<Knot>();
         var start = 0;
         for (var i = 1; i <= values.Length; i++)
         {
             if (i == values.Length || Math.Abs(values[i] - values[start]) > 1e-9)
             {
-                var blockVal = Math.Clamp(values[start], 0.0, 1.0);
+                var blockVal = Math.Clamp(values[start], minOutput, maxOutput);
                 knots.Add(new Knot(inputs[start], blockVal));
                 var end = i - 1;
                 if (end > start && inputs[end] > inputs[start] + 1e-9)

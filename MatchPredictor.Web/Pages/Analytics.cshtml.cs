@@ -20,6 +20,8 @@ public class AnalyticsModel : PageModel
     public AnalyticsStats Last3DaysStats { get; set; } = new();
     public AnalyticsStats Last7DaysStats { get; set; } = new();
     public AnalyticsLiveConfigSnapshot CurrentLiveConfig { get; set; } = new();
+    public IReadOnlyDictionary<PredictionMarket, BetaCalibrationProfile> BetaProfiles { get; private set; }
+        = new Dictionary<PredictionMarket, BetaCalibrationProfile>();
     public IReadOnlyDictionary<PredictionMarket, IsotonicCalibrationProfile> IsotonicProfiles { get; private set; }
         = new Dictionary<PredictionMarket, IsotonicCalibrationProfile>();
     public IReadOnlyList<HistoricalBacktestSummary> BacktestTrend { get; private set; } = [];
@@ -176,6 +178,7 @@ public class AnalyticsModel : PageModel
         var thresholdProfiles = snapshot.ThresholdProfiles;
         var betaProfiles = snapshot.BetaProfiles;
         var recentPromotionHistory = snapshot.RecentPromotionHistory;
+        BetaProfiles = betaProfiles;
         IsotonicProfiles = snapshot.IsotonicProfiles;
         BacktestTrend = snapshot.BacktestTrend;
         TotalBacktestRuns = snapshot.TotalBacktestRuns > 0 ? snapshot.TotalBacktestRuns : snapshot.BacktestTrend.Count;
@@ -359,7 +362,14 @@ public class AnalyticsModel : PageModel
                     BetaRecommended = betaProfile?.IsRecommended ?? false,
                     BetaTrainingSampleCount = betaProfile?.TrainingSampleCount,
                     BetaValidationSampleCount = betaProfile?.ValidationSampleCount,
-                    BetaLastUpdated = betaProfile?.LastUpdated
+                    BetaLastUpdated = betaProfile?.LastUpdated,
+                    IsotonicBaselineBrierScore = isotonicProfile?.BaselineBrierScore,
+                    IsotonicValidationBrierScore = isotonicProfile?.ValidationBrierScore,
+                    IsotonicImprovement = isotonicProfile?.Improvement,
+                    IsotonicRecommended = isotonicProfile?.IsRecommended ?? false,
+                    IsotonicTrainingSampleCount = isotonicProfile?.TrainingSampleCount,
+                    IsotonicValidationSampleCount = isotonicProfile?.ValidationSampleCount,
+                    IsotonicLastUpdated = isotonicProfile?.LastUpdated
                 };
             })
             .ToList();

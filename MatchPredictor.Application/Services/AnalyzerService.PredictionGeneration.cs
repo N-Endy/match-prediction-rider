@@ -202,7 +202,6 @@ public partial class AnalyzerService
         RestoreLockedPredictionCurrents(candidateList, currentByKey, historicalByKey, nowUtc);
 
         var createdPredictions = new List<Prediction>();
-        var createdPairs = new List<(Prediction Prediction, PredictionCandidate Candidate)>();
         foreach (var existingRecord in currentPredictions.Where(prediction =>
                      touchedFixtureKeys.Contains(GetPredictionFixtureKey(prediction)) &&
                      !lockedFixtureKeys.Contains(GetPredictionFixtureKey(prediction))))
@@ -261,7 +260,6 @@ public partial class AnalyzerService
             };
 
             createdPredictions.Add(prediction);
-            createdPairs.Add((prediction, candidate));
             _dbContext.Predictions.Add(prediction);
         }
 
@@ -273,30 +271,6 @@ public partial class AnalyzerService
         }
 
         await _dbContext.SaveChangesAsync();
-
-        if (_marketPredictionModelService is not null)
-        {
-            foreach (var (prediction, candidate) in createdPairs)
-            {
-                if (candidate.ChallengerCalibratedProbability is double challengerProb)
-                {
-                    try
-                    {
-                        await _marketPredictionModelService.LogShadowPredictionAsync(
-                            prediction.Id,
-                            prediction.FixtureKey,
-                            candidate.Market,
-                            prediction.PredictedOutcome,
-                            (double)(prediction.ConfidenceScore ?? (decimal)candidate.CalibratedProbability),
-                            challengerProb);
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger.LogWarning(ex, "Failed to log shadow prediction for prediction {Id}.", prediction.Id);
-                    }
-                }
-            }
-        }
 
         return createdPredictions;
     }
@@ -353,6 +327,7 @@ public partial class AnalyzerService
         }
 
         var skippedLockedForecasts = 0;
+        var createdForecastPairs = new List<(ForecastObservation Observation, PredictionCandidate Candidate)>();
         foreach (var candidate in forecastList)
         {
             if (lockedFixtureKeys.Contains(GetCandidateFixtureKey(candidate)))
@@ -368,7 +343,7 @@ public partial class AnalyzerService
                 ? revisionNumber + 1
                 : 1;
 
-            _dbContext.ForecastObservations.Add(new ForecastObservation
+            var observation = new ForecastObservation
             {
                 Date = candidate.Date,
                 Time = candidate.Time,
@@ -400,7 +375,9 @@ public partial class AnalyzerService
                 IsLive = currentRecord?.IsLive ?? false,
                 IsSettled = currentRecord?.IsSettled ?? false,
                 SettledAt = currentRecord?.SettledAt
-            });
+            };
+            _dbContext.ForecastObservations.Add(observation);
+            createdForecastPairs.Add((observation, candidate));
         }
 
         if (skippedLockedForecasts > 0)
@@ -411,6 +388,37 @@ public partial class AnalyzerService
         }
 
         await _dbContext.SaveChangesAsync();
+
+        if (_marketPredictionModelService is not null)
+        {
+            var shadowRecords = createdForecastPairs
+                .Where(pair => pair.Candidate.ChallengerCalibratedProbability.HasValue && !pair.Observation.IsSettled)
+                .Select(pair => new ModelShadowEvaluation
+                {
+                    PredictionId = 0,
+                    ForecastObservationId = pair.Observation.Id,
+                    FixtureKey = pair.Observation.FixtureKey,
+                    Market = pair.Observation.Market,
+                    PredictedOutcome = pair.Observation.PredictedOutcome,
+                    ChampionCalibratedProbability = pair.Observation.CalibratedProbability,
+                    ChallengerCalibratedProbability = pair.Candidate.ChallengerCalibratedProbability!.Value,
+                    IsSettled = false,
+                    CapturedAtUtc = nowUtc
+                })
+                .ToList();
+
+            if (shadowRecords.Count > 0)
+            {
+                try
+                {
+                    await _marketPredictionModelService.LogShadowPredictionsBatchAsync(shadowRecords);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Failed to log {Count} batched shadow forecast evaluation(s).", shadowRecords.Count);
+                }
+            }
+        }
     }
 
     private async Task CapturePublishOddsSnapshotsAsync(

@@ -363,7 +363,9 @@ public class ApplicationDbContext : DbContext, IDataProtectionKeyContext
         modelBuilder.Entity<ModelShadowEvaluation>(entity =>
         {
             entity.HasIndex(e => new { e.PredictionId, e.Market });
+            entity.HasIndex(e => new { e.ForecastObservationId, e.Market });
             entity.HasIndex(e => new { e.IsSettled, e.CapturedAtUtc });
+            entity.HasIndex(e => new { e.Market, e.IsSettled, e.CapturedAtUtc });
         });
 
         modelBuilder.Entity<LeagueCalibrationProfile>(entity =>

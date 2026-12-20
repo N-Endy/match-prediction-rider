@@ -462,6 +462,11 @@ public sealed class OpenAiCompatibleChatCompletionsClient : IChatCompletionsClie
             body["max_output_tokens"] = maxTokens;
         }
 
+        if (!string.IsNullOrWhiteSpace(request.ReasoningEffort))
+        {
+            body["reasoning"] = new { effort = request.ReasoningEffort };
+        }
+
         return body;
     }
 

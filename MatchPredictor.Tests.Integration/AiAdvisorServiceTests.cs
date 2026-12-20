@@ -186,6 +186,68 @@ public class AiAdvisorServiceTests
     }
 
     [Fact]
+    public async Task SelectBankerPicksAsync_RetriesInJsonModeWithoutWebSearch_WhenOpenAiWebSearchReturnsEmpty()
+    {
+        await using var context = CreateContext();
+        // First call (OpenAI Responses API with web_search) returns empty output_text;
+        // Second call (direct JSON chat completions retry) returns valid banker picks.
+        var handler = new SequenceHttpMessageHandler(
+            JsonSerializer.Serialize(new { output_text = "" }),
+            BuildGroqResponse("""
+                {
+                  "picks": [
+                    { "predictionId": 501, "reason": "Strong home dominance and model alignment." },
+                    { "predictionId": 502, "reason": "High-tempo scoring matchup." }
+                  ],
+                  "riskNote": "AI-vetted via direct JSON fallback."
+                }
+                """));
+
+        var openAiConfig = new Dictionary<string, string?>
+        {
+            ["AiLlm:Provider"] = "openai",
+            ["AiLlm:ApiKey"] = "test-openai-key",
+            ["AiLlm:Model"] = "gpt-5-mini",
+            ["AiLlm:BaseUrl"] = "https://api.openai.com/v1/"
+        };
+
+        var service = CreateService(context, handler, llmConfig: openAiConfig);
+        var candidates = new List<BankerPickRequest>
+        {
+            new()
+            {
+                PredictionId = 501,
+                League = "Premier League",
+                HomeTeam = "Arsenal",
+                AwayTeam = "Everton",
+                Market = "1X2",
+                PredictedOutcome = "Home Win",
+                PredictionCategory = "StraightWin",
+                Confidence = 0.78m,
+                DecimalOdds = 1.65
+            },
+            new()
+            {
+                PredictionId = 502,
+                League = "Bundesliga",
+                HomeTeam = "Bayern Munich",
+                AwayTeam = "Augsburg",
+                Market = "Over2.5",
+                PredictedOutcome = "Over 2.5",
+                PredictionCategory = "Over2.5Goals",
+                Confidence = 0.76m,
+                DecimalOdds = 1.60
+            }
+        };
+
+        var result = await service.SelectBankerPicksAsync(candidates, 2.5, 6.0);
+
+        Assert.Equal(2, handler.CallCount);
+        Assert.Equal(2, result.Picks.Count);
+        Assert.Equal("AI-vetted via direct JSON fallback.", result.RiskNote);
+    }
+
+    [Fact]
     public async Task GetAdviceAsync_DeterministicFallback_LinesUpPicksWhenNoCountSpecified()
     {
         await using var context = CreateContext();

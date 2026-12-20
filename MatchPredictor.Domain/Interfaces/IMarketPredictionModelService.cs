@@ -31,5 +31,9 @@ public interface IMarketPredictionModelService
         double challengerProbability,
         CancellationToken ct = default);
 
+    Task LogShadowPredictionsBatchAsync(
+        IReadOnlyCollection<ModelShadowEvaluation> records,
+        CancellationToken ct = default) => Task.CompletedTask;
+
     Task EvaluateAndSettleShadowPredictionsAsync(CancellationToken ct = default);
 }

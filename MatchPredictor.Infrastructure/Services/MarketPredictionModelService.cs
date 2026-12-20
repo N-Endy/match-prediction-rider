@@ -16,11 +16,13 @@ namespace MatchPredictor.Infrastructure.Services;
 
 public sealed class MarketPredictionModelService : IMarketPredictionModelService
 {
+    internal const int CurrentBaselineVersion = 2;
     private const int MinimumTrainingSamples = 160;
     private const int MinimumHoldoutSamples = 50;
     private const double MinimumBrierImprovement = 0.0015;
+    private const double MinimumShadowHoldoutImprovement = -0.0005;
     private const double RecencyHalfLifeDays = 30.0;
-    private static readonly PredictionMarket[] Markets =
+    internal static readonly PredictionMarket[] Markets =
     [
         PredictionMarket.BothTeamsScore,
         PredictionMarket.Over25Goals,
@@ -28,6 +30,7 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
         PredictionMarket.HomeWin,
         PredictionMarket.AwayWin,
         PredictionMarket.Draw,
+        PredictionMarket.Over15Goals,
         PredictionMarket.Over05HalfTime
     ];
     internal static readonly string[] BaseFeatureColumns =
@@ -178,12 +181,23 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
         foreach (var market in Markets)
         {
             if (existingChampions.TryGetValue(market, out var activeChampion) &&
-                string.Equals(activeChampion.FeatureSchemaJson, _expectedFeatureSchemaJson, StringComparison.Ordinal))
+                string.Equals(activeChampion.FeatureSchemaJson, _expectedFeatureSchemaJson, StringComparison.Ordinal) &&
+                activeChampion.BaselineVersion >= CurrentBaselineVersion)
             {
                 // Keep the promoted champion in place so new challengers earn promotion
                 // through the shadow gate (100+ live settled predictions, p < 0.05).
                 nextProfiles.Add(CloneProfileForSave(activeChampion));
                 continue;
+            }
+
+            if (existingChampions.TryGetValue(market, out var outdatedChampion) &&
+                outdatedChampion.BaselineVersion < CurrentBaselineVersion)
+            {
+                _logger.LogInformation(
+                    "Re-evaluating champion ML model for {Market} because baseline version upgraded ({OldVersion} -> {NewVersion}).",
+                    market,
+                    outdatedChampion.BaselineVersion,
+                    CurrentBaselineVersion);
             }
 
             marketsToTrain.Add(market);
@@ -272,6 +286,7 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
                     CandidateBrierScore = candidateBrier,
                     Improvement = improvement,
                     IsPromoted = true,
+                    BaselineVersion = CurrentBaselineVersion,
                     FeatureSchemaJson = _expectedFeatureSchemaJson,
                     UpdatedAtUtc = DateTime.UtcNow
                 });
@@ -295,10 +310,11 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
         var retiredShadowCount = 0;
         foreach (var shadow in candidateShadows)
         {
-            if (!string.Equals(shadow.FeatureSchemaJson, _expectedFeatureSchemaJson, StringComparison.Ordinal))
+            if (!string.Equals(shadow.FeatureSchemaJson, _expectedFeatureSchemaJson, StringComparison.Ordinal) ||
+                shadow.BaselineVersion < CurrentBaselineVersion)
             {
                 _logger.LogWarning(
-                    "Retiring shadow ML model for {Market} because feature schema changed.",
+                    "Retiring shadow ML model for {Market} because feature schema or baseline version changed.",
                     shadow.Market);
                 retiredShadowCount++;
                 continue;
@@ -378,7 +394,12 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
         var featureSnapshotsByFixture = await LoadFeatureSnapshotLookupAsync(cutoff.AddDays(-30), cancellationToken);
         var matchContextsByFixture = await LoadMatchMarketContextLookupAsync(cutoff, cancellationToken);
         var ensembleWeights = await LoadEnsembleWeightsByMarketAsync(cancellationToken);
+        var activeChampionsByMarket = await _dbContext.MarketMlModelProfiles
+            .AsNoTracking()
+            .Where(p => p.IsPromoted)
+            .ToDictionaryAsync(p => p.Market, cancellationToken);
         var challengerProfiles = new List<MarketMlModelProfile>();
+        var rejectedShadowMarkets = new HashSet<PredictionMarket>();
 
         foreach (var market in targetMarkets)
         {
@@ -425,6 +446,23 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
             var candidateBrier = WeightedBrier(holdout, scored.Select(row => (double)row.Probability).ToList());
             var improvement = baselineBrier - candidateBrier;
 
+            var championCeilingExceeded = activeChampionsByMarket.TryGetValue(market, out var champ) &&
+                champ.BaselineVersion >= CurrentBaselineVersion &&
+                candidateBrier > champ.CandidateBrierScore + Math.Abs(MinimumShadowHoldoutImprovement);
+
+            if (improvement < MinimumShadowHoldoutImprovement || championCeilingExceeded)
+            {
+                rejectedShadowMarkets.Add(market);
+                _logger.LogInformation(
+                    "Skipping shadow challenger deployment for {Market}: holdout candidate Brier {Candidate:F4} vs baseline {Baseline:F4} (delta {Delta:+0.0000;-0.0000;0.0000}, floor {Floor:+0.0000;-0.0000;0.0000}).",
+                    market,
+                    candidateBrier,
+                    baselineBrier,
+                    improvement,
+                    MinimumShadowHoldoutImprovement);
+                continue;
+            }
+
             await using var stream = new MemoryStream();
             _mlContext.Model.Save(model, trainingView.Schema, stream);
 
@@ -439,23 +477,29 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
                 Improvement = improvement,
                 IsPromoted = false,
                 IsShadow = true,
+                BaselineVersion = CurrentBaselineVersion,
                 FeatureSchemaJson = _expectedFeatureSchemaJson,
                 UpdatedAtUtc = DateTime.UtcNow
             });
         }
 
-        var marketsToReplace = challengerProfiles.Select(p => p.Market).ToList();
+        var marketsToReplace = challengerProfiles.Select(p => p.Market)
+            .Concat(rejectedShadowMarkets)
+            .Distinct()
+            .ToList();
         var existingChallengers = await _dbContext.MarketMlModelProfiles
             .Where(p => p.IsShadow && marketsToReplace.Contains(p.Market))
             .ToListAsync(cancellationToken);
 
         // Preserve active shadow challengers that have not yet reached the promotion sample floor
-        // (and are under 30 days old with a matching feature schema) so weekly retraining does not
-        // starve lower-volume markets of promotion opportunities.
+        // (and are under 30 days old with a matching feature schema and baseline version) so weekly
+        // retraining does not starve lower-volume markets of promotion opportunities.
         var maxActiveShadowAge = TimeSpan.FromDays(30);
         var preservedMarkets = existingChallengers
             .Where(existing =>
+                !rejectedShadowMarkets.Contains(existing.Market) &&
                 existing.ShadowSampleCount < ModelPromotionGate.DefaultMinimumSampleCount &&
+                existing.BaselineVersion >= CurrentBaselineVersion &&
                 string.Equals(existing.FeatureSchemaJson, _expectedFeatureSchemaJson, StringComparison.Ordinal) &&
                 (DateTime.UtcNow - existing.UpdatedAtUtc) < maxActiveShadowAge)
             .Select(existing => existing.Market)
@@ -507,51 +551,95 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
         await _dbContext.SaveChangesAsync(ct);
     }
 
+    public async Task LogShadowPredictionsBatchAsync(
+        IReadOnlyCollection<ModelShadowEvaluation> records,
+        CancellationToken ct = default)
+    {
+        if (records.Count == 0)
+        {
+            return;
+        }
+
+        await _dbContext.ModelShadowEvaluations.AddRangeAsync(records, ct);
+        await _dbContext.SaveChangesAsync(ct);
+    }
+
     public async Task EvaluateAndSettleShadowPredictionsAsync(CancellationToken cancellationToken = default)
     {
         var unsettledEvals = await _dbContext.ModelShadowEvaluations
             .Where(e => !e.IsSettled)
             .ToListAsync(cancellationToken);
 
-        if (unsettledEvals.Count == 0)
+        if (unsettledEvals.Count > 0)
         {
-            return;
-        }
+            var forecastIds = unsettledEvals
+                .Where(e => e.ForecastObservationId.HasValue)
+                .Select(e => e.ForecastObservationId!.Value)
+                .Distinct()
+                .ToList();
+            var forecastsById = forecastIds.Count > 0
+                ? await _dbContext.ForecastObservations
+                    .AsNoTracking()
+                    .Where(f => forecastIds.Contains(f.Id))
+                    .ToDictionaryAsync(f => f.Id, cancellationToken)
+                : new Dictionary<int, ForecastObservation>();
 
-        var predIds = unsettledEvals.Select(e => e.PredictionId).Distinct().ToList();
-        var predictions = await _dbContext.Predictions
-            .AsNoTracking()
-            .Where(p => predIds.Contains(p.Id))
-            .ToDictionaryAsync(p => p.Id, cancellationToken);
+            var predIds = unsettledEvals
+                .Where(e => !e.ForecastObservationId.HasValue && e.PredictionId > 0)
+                .Select(e => e.PredictionId)
+                .Distinct()
+                .ToList();
+            var predictionsById = predIds.Count > 0
+                ? await _dbContext.Predictions
+                    .AsNoTracking()
+                    .Where(p => predIds.Contains(p.Id))
+                    .ToDictionaryAsync(p => p.Id, cancellationToken)
+                : new Dictionary<int, Prediction>();
 
-        var settledCount = 0;
-        foreach (var eval in unsettledEvals)
-        {
-            if (!predictions.TryGetValue(eval.PredictionId, out var prediction) ||
-                string.IsNullOrWhiteSpace(prediction.ActualOutcome) ||
-                prediction.IsLive)
+            var settledCount = 0;
+            foreach (var eval in unsettledEvals)
             {
-                continue;
+                bool? outcomeOccurred = null;
+                if (eval.ForecastObservationId.HasValue)
+                {
+                    if (forecastsById.TryGetValue(eval.ForecastObservationId.Value, out var forecast) &&
+                        forecast.IsSettled &&
+                        forecast.OutcomeOccurred.HasValue)
+                    {
+                        outcomeOccurred = forecast.OutcomeOccurred.Value;
+                    }
+                }
+                else if (eval.PredictionId > 0 &&
+                         predictionsById.TryGetValue(eval.PredictionId, out var prediction) &&
+                         !string.IsNullOrWhiteSpace(prediction.ActualOutcome) &&
+                         !prediction.IsLive)
+                {
+                    outcomeOccurred = string.Equals(prediction.ActualOutcome, eval.PredictedOutcome, StringComparison.OrdinalIgnoreCase);
+                }
+
+                if (!outcomeOccurred.HasValue)
+                {
+                    continue;
+                }
+
+                var outcomeVal = outcomeOccurred.Value ? 1.0 : 0.0;
+                eval.OutcomeOccurred = outcomeOccurred.Value;
+                eval.ChampionBrierLoss = Math.Pow(eval.ChampionCalibratedProbability - outcomeVal, 2);
+                eval.ChallengerBrierLoss = Math.Pow(eval.ChallengerCalibratedProbability - outcomeVal, 2);
+                eval.IsSettled = true;
+                eval.SettledAtUtc = DateTime.UtcNow;
+                settledCount++;
             }
 
-            var outcomeOccurred = string.Equals(prediction.ActualOutcome, eval.PredictedOutcome, StringComparison.OrdinalIgnoreCase);
-            var outcomeVal = outcomeOccurred ? 1.0 : 0.0;
-
-            eval.OutcomeOccurred = outcomeOccurred;
-            eval.ChampionBrierLoss = Math.Pow(eval.ChampionCalibratedProbability - outcomeVal, 2);
-            eval.ChallengerBrierLoss = Math.Pow(eval.ChallengerCalibratedProbability - outcomeVal, 2);
-            eval.IsSettled = true;
-            eval.SettledAtUtc = DateTime.UtcNow;
-            settledCount++;
+            if (settledCount > 0)
+            {
+                await _dbContext.SaveChangesAsync(cancellationToken);
+                _logger.LogInformation("Settled {Count} shadow model evaluations.", settledCount);
+            }
         }
 
-        if (settledCount > 0)
-        {
-            await _dbContext.SaveChangesAsync(cancellationToken);
-            _logger.LogInformation("Settled {Count} shadow model evaluations.", settledCount);
-        }
-
-        // Check promotion gates per market for the active shadow challenger generation.
+        // Always evaluate promotion gates per market for the active shadow challenger generation,
+        // even if no new rows were settled during this specific invocation.
         foreach (var market in Markets)
         {
             var shadowProfile = await _dbContext.MarketMlModelProfiles
@@ -562,7 +650,7 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
                 continue;
             }
 
-            var settledMarketEvals = await _dbContext.ModelShadowEvaluations
+            var rawSettledMarketEvals = await _dbContext.ModelShadowEvaluations
                 .AsNoTracking()
                 .Where(e =>
                     e.Market == market &&
@@ -571,8 +659,22 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
                     e.ChallengerBrierLoss.HasValue &&
                     e.CapturedAtUtc >= shadowProfile.UpdatedAtUtc)
                 .OrderByDescending(e => e.SettledAtUtc)
-                .Take(250)
+                .Take(1000)
                 .ToListAsync(cancellationToken);
+
+            // Deduplicate by (FixtureKey, PredictedOutcome) so multi-revision runs never double-count
+            // the same match in Wilcoxon significance testing.
+            var settledMarketEvals = rawSettledMarketEvals
+                .GroupBy(e => (
+                    FixtureKey: string.IsNullOrWhiteSpace(e.FixtureKey) ? $"id:{e.Id}" : e.FixtureKey.Trim().ToLowerInvariant(),
+                    Outcome: (e.PredictedOutcome ?? string.Empty).Trim().ToLowerInvariant()))
+                .Select(group => group
+                    .OrderByDescending(e => e.CapturedAtUtc)
+                    .ThenByDescending(e => e.Id)
+                    .First())
+                .OrderByDescending(e => e.SettledAtUtc)
+                .Take(250)
+                .ToList();
 
             if (settledMarketEvals.Count == 0)
             {
@@ -585,6 +687,7 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
             var gateResult = ModelPromotionGate.Evaluate(champLosses, challLosses);
 
             shadowProfile.ShadowSampleCount = gateResult.SampleCount;
+            shadowProfile.ShadowChampionBrierScore = gateResult.ChampionLoss;
             shadowProfile.ShadowBrierScore = gateResult.ChallengerLoss;
             shadowProfile.PromotionPValue = gateResult.PValue;
 
@@ -626,8 +729,10 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
         IsPromoted = source.IsPromoted,
         IsShadow = source.IsShadow,
         ShadowSampleCount = source.ShadowSampleCount,
+        ShadowChampionBrierScore = source.ShadowChampionBrierScore,
         ShadowBrierScore = source.ShadowBrierScore,
         PromotionPValue = source.PromotionPValue,
+        BaselineVersion = source.BaselineVersion,
         FeatureSchemaJson = source.FeatureSchemaJson,
         UpdatedAtUtc = source.UpdatedAtUtc
     };
@@ -704,15 +809,19 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
         return snapshot;
     }
 
-    private async Task<Dictionary<PredictionMarket, EnsembleWeightProfile>> LoadEnsembleWeightsByMarketAsync(CancellationToken cancellationToken)
+    internal async Task<Dictionary<PredictionMarket, EnsembleWeightProfile>> LoadEnsembleWeightsByMarketAsync(CancellationToken cancellationToken)
     {
+        // Strictly use Global-tier weights for global holdout baselines so league-tier-only rows
+        // (e.g. TopTier or Secondary with CalculatorWeight = 0) never distort global holdout evaluation.
         return (await _dbContext.EnsembleWeightProfiles
                 .AsNoTracking()
                 .ToListAsync(cancellationToken))
+            .Where(p => string.Equals(
+                LeagueEfficiencyTierClassifier.NormalizeTier(p.LeagueTier),
+                LeagueEfficiencyTierClassifier.Global,
+                StringComparison.OrdinalIgnoreCase))
             .GroupBy(p => p.Market)
-            .ToDictionary(
-                g => g.Key,
-                g => g.FirstOrDefault(p => p.LeagueTier == MatchPredictor.Domain.Helpers.LeagueEfficiencyTierClassifier.Global) ?? g.First());
+            .ToDictionary(g => g.Key, g => g.First());
     }
 
     internal async Task<Dictionary<string, List<FixtureFeatureSnapshot>>> LoadFeatureSnapshotLookupAsync(
@@ -1229,6 +1338,7 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
             nameof(PredictionMarket.HomeWin) => ("homeWin", false),
             nameof(PredictionMarket.AwayWin) => ("awayWin", false),
             nameof(PredictionMarket.Draw) => ("draw", false),
+            nameof(PredictionMarket.Over15Goals) => ("over15", false),
             nameof(PredictionMarket.Over05HalfTime) => ("over05Ht", false),
             _ => (string.Empty, false)
         };

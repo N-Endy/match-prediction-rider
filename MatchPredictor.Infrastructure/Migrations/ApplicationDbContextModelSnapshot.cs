@@ -1209,6 +1209,9 @@ namespace MatchPredictor.Infrastructure.Migrations
                     b.Property<double>("BaselineBrierScore")
                         .HasColumnType("double precision");
 
+                    b.Property<int>("BaselineVersion")
+                        .HasColumnType("integer");
+
                     b.Property<double>("CandidateBrierScore")
                         .HasColumnType("double precision");
 
@@ -1239,6 +1242,9 @@ namespace MatchPredictor.Infrastructure.Migrations
                         .HasColumnType("double precision");
 
                     b.Property<double?>("ShadowBrierScore")
+                        .HasColumnType("double precision");
+
+                    b.Property<double?>("ShadowChampionBrierScore")
                         .HasColumnType("double precision");
 
                     b.Property<double?>("ShadowLogLoss")
@@ -1812,6 +1818,9 @@ namespace MatchPredictor.Infrastructure.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<int?>("ForecastObservationId")
+                        .HasColumnType("integer");
+
                     b.Property<bool>("IsSettled")
                         .HasColumnType("boolean");
 
@@ -1833,9 +1842,13 @@ namespace MatchPredictor.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ForecastObservationId", "Market");
+
                     b.HasIndex("IsSettled", "CapturedAtUtc");
 
                     b.HasIndex("PredictionId", "Market");
+
+                    b.HasIndex("Market", "IsSettled", "CapturedAtUtc");
 
                     b.ToTable("ModelShadowEvaluations");
                 });

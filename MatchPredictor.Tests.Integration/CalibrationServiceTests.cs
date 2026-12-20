@@ -405,6 +405,93 @@ public class CalibrationServiceTests
         Assert.Equal(0.78, decision.Probability, 6);
     }
 
+    [Fact]
+    public async Task RebuildProfilesAsync_FiltersLegacyZeroSignalArtifacts_BeforeFittingIsotonic()
+    {
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString("N"))
+            .Options;
+
+        await using var context = new ApplicationDbContext(options);
+        var now = DateTime.UtcNow;
+
+        for (var i = 0; i < 60; i++)
+        {
+            var p = 0.55 + ((i % 10) * 0.03);
+            var forecast = CreateForecast(now.AddDays(-60 + i), p, outcomeOccurred: i % 3 != 0, i);
+            forecast.Market = PredictionMarket.Over05HalfTime;
+            forecast.PredictedOutcome = "Over 0.5 HT";
+            context.ForecastObservations.Add(forecast);
+        }
+
+        // Legacy 1e-6 zero-signal artifact rows that previously poisoned bottom knot to input=1e-6 -> output=0.50
+        for (var i = 0; i < 4; i++)
+        {
+            var poisoned = CreateForecast(now.AddDays(-5 + i), 1e-6, outcomeOccurred: true, 1000 + i);
+            poisoned.Market = PredictionMarket.Over05HalfTime;
+            poisoned.PredictedOutcome = "Over 0.5 HT";
+            context.ForecastObservations.Add(poisoned);
+        }
+
+        await context.SaveChangesAsync();
+
+        var service = new CalibrationService(context);
+        await service.RebuildProfilesAsync();
+
+        var isotonic = await context.IsotonicCalibrationProfiles.SingleAsync(p => p.Market == PredictionMarket.Over05HalfTime);
+        Assert.Equal(60, isotonic.TrainingSampleCount + isotonic.ValidationSampleCount);
+        Assert.DoesNotContain("1E-06", isotonic.KnotsJson, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task RebuildProfilesAsync_PromotesViaPairedWilcoxonGate_WhenLargeValidationWindowImprovesBelowOld0025Bar()
+    {
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString("N"))
+            .Options;
+
+        await using var context = new ApplicationDbContext(options);
+        var now = DateTime.UtcNow;
+
+        // 600 settled observations spanning 0.15..0.85 where true probability follows a smooth continuous curve
+        // shifted from rawP — continuous Beta/Isotonic beats coarse 5%-bin Bucket consistently on validation (N=180).
+        for (var i = 0; i < 600; i++)
+        {
+            var rawP = 0.15 + ((i % 70) * 0.01); // 0.15..0.84
+            var trueProb = Math.Clamp(0.08 + (rawP * 0.84), 0.05, 0.95);
+            var occurred = ((i * 29) % 100) < (int)Math.Round(trueProb * 100);
+            var forecast = CreateForecast(now.AddHours(-600 + i), rawP, occurred, i);
+            forecast.Market = PredictionMarket.HomeWin;
+            forecast.PredictedOutcome = "Home Win";
+            context.ForecastObservations.Add(forecast);
+        }
+
+        await context.SaveChangesAsync();
+
+        var service = new CalibrationService(context);
+        await service.RebuildProfilesAsync();
+
+        var beta = await context.BetaCalibrationProfiles.SingleAsync(p => p.Market == PredictionMarket.HomeWin);
+        var isotonic = await context.IsotonicCalibrationProfiles.SingleAsync(p => p.Market == PredictionMarket.HomeWin);
+
+        Assert.Equal(180, beta.ValidationSampleCount);
+        Assert.Equal(180, isotonic.ValidationSampleCount);
+
+        // Verify regularized Isotonic knots stay strictly clamped within [0.02, 0.98]
+        using var knotsDoc = System.Text.Json.JsonDocument.Parse(isotonic.KnotsJson);
+        var outputs = knotsDoc.RootElement.EnumerateArray()
+            .Select(e => e.GetProperty("output").GetDouble())
+            .ToList();
+        Assert.NotEmpty(outputs);
+        Assert.All(outputs, o => Assert.InRange(o, 0.02, 0.98));
+
+        // Verify paired Wilcoxon gate promotes Beta when it beats Bucket significantly even below the old 0.0025 bar
+        Assert.True(beta.Improvement > CalibrationService.MinimumBetaBrierImprovement,
+            $"Expected positive Beta improvement > {CalibrationService.MinimumBetaBrierImprovement}, got {beta.Improvement:F5}");
+        Assert.True(beta.IsRecommended,
+            $"Expected Beta to promote via paired Wilcoxon gate (delta={beta.Improvement:F5}, valN={beta.ValidationSampleCount}).");
+    }
+
     private static ForecastObservation CreateForecast(
         DateTime settledAt,
         double rawProbability,

@@ -121,6 +121,98 @@ public class BetslipGenerationServiceBankerTests
     }
 
     [Fact]
+    public async Task GenerateDailyBetslipsAsync_CapsBankerAiShortlist_AndExcludesBelowMinConfidenceCandidates()
+    {
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString("N"))
+            .Options;
+
+        await using var context = new ApplicationDbContext(options);
+        var today = DateTimeProvider.GetLocalDate();
+        var kickoff = DateTime.UtcNow.AddHours(5);
+        var fixtures = new List<SourceMarketFixture>();
+
+        for (var i = 1; i <= 35; i++)
+        {
+            var home = $"CapHome{i}";
+            var away = $"CapAway{i}";
+            var matchKickoff = kickoff.AddMinutes(i * 5);
+            // First 25 are eligible (>= 0.65), last 10 are ineligible (< 0.65)
+            var confidence = i <= 25 ? 0.85m - (i * 0.005m) : 0.55m;
+            context.Predictions.Add(new Prediction
+            {
+                Id = 100 + i,
+                Date = today.ToString("dd-MM-yyyy"),
+                Time = DateTimeProvider.ConvertUtcToLocal(matchKickoff).ToString("HH:mm"),
+                MatchLocalDate = today,
+                MatchDateTime = matchKickoff,
+                League = "Premier League",
+                HomeTeam = home,
+                AwayTeam = away,
+                FixtureKey = $"cap-fx-{i}",
+                PredictionCategory = "Over2.5Goals",
+                PredictedOutcome = "Over 2.5",
+                ConfidenceScore = confidence,
+                WasPublished = true,
+                IsCurrentRevision = true,
+                PredictionRunId = Guid.NewGuid()
+            });
+
+            fixtures.Add(new SourceMarketFixture
+            {
+                EventId = $"cap-evt-{i}",
+                League = "Premier League",
+                HomeTeam = home,
+                AwayTeam = away,
+                MatchTimeUtc = matchKickoff,
+                Over25Odds = 1.65
+            });
+        }
+
+        await context.SaveChangesAsync();
+
+        var ai = new FakeBankerAiAdvisor
+        {
+            ResultFactory = candidates => new BankerPickResult
+            {
+                Picks = candidates.Take(2).Select(c => new BetslipDrawPickSelection
+                {
+                    PredictionId = c.PredictionId,
+                    Reason = "Top capped banker leg"
+                }).ToList(),
+                RiskNote = "AI-vetted capped banker."
+            }
+        };
+
+        var settings = Options.Create(new BetslipSettings
+        {
+            BookingDelayMilliseconds = 0,
+            BankerMinConfidence = 0.65,
+            BankerMinOdds = 2.5,
+            BankerMaxOdds = 6.0,
+            BankerFallbackMinOdds = 2.0,
+            BankerFallbackMaxOdds = 8.0,
+            BankerShortlistSize = 12,
+            BankerMaxPicks = 4,
+            MaxSelectionsPerSlip = 50
+        });
+
+        var service = new BetslipGenerationService(
+            context,
+            new FakeBookingService(),
+            new FakePricingService { Fixtures = fixtures },
+            ai,
+            settings,
+            NullLogger<BetslipGenerationService>.Instance);
+
+        await service.GenerateDailyBetslipsAsync("morning");
+
+        Assert.NotNull(ai.LastCandidates);
+        Assert.True(ai.LastCandidates!.Count <= 12, $"Expected Banker AI shortlist <= 12, got {ai.LastCandidates.Count}.");
+        Assert.All(ai.LastCandidates, c => Assert.True((double)c.Confidence >= 0.65));
+    }
+
+    [Fact]
     public async Task GenerateDailyBetslipsAsync_FallsBackToDeterministic_WhenAiReturnsJunk()
     {
         var options = new DbContextOptionsBuilder<ApplicationDbContext>()
@@ -337,12 +429,12 @@ public class BetslipGenerationServiceBankerTests
         {
             ResultFactory = candidates => new BankerPickResult
             {
-                Picks = candidates.Skip(20).Take(4).Select(c => new BetslipDrawPickSelection
+                Picks = candidates.TakeLast(4).Select(c => new BetslipDrawPickSelection
                 {
                     PredictionId = c.PredictionId,
                     Reason = "Research promoted"
                 }).ToList(),
-                RiskNote = "AI picked beyond the old top 20."
+                RiskNote = "AI picked from capped research shortlist."
             }
         };
 
@@ -371,16 +463,15 @@ public class BetslipGenerationServiceBankerTests
         await service.GenerateDailyBetslipsAsync("morning");
 
         Assert.NotNull(ai.LastCandidates);
-        Assert.Equal(25, ai.LastCandidates.Count);
+        Assert.Equal(20, ai.LastCandidates.Count);
 
         var banker = await context.Betslips
             .Include(s => s.Selections)
             .SingleAsync(s => s.SlipNumber == BetslipGenerationService.BankerSlipNumber);
 
         Assert.Equal(4, banker.Selections.Count);
-        Assert.All(banker.Selections, s => Assert.True(s.PredictionId is >= 21));
         Assert.True(banker.CombinedDecimalOdds is >= 5.0 and <= 10.0);
-        Assert.Equal("AI picked beyond the old top 20.", banker.AiSummary);
+        Assert.Equal("AI picked from capped research shortlist.", banker.AiSummary);
     }
 
     [Fact]
@@ -467,8 +558,7 @@ public class BetslipGenerationServiceBankerTests
         Assert.Equal(20, ai.ScreenedBatches[1].Count);
         Assert.Equal(45, ai.ScreenedBatches.SelectMany(b => b.Select(c => c.PredictionId)).Distinct().Count());
         Assert.NotNull(ai.LastCandidates);
-        Assert.Equal(45, ai.LastCandidates.Count);
-        Assert.Contains(ai.LastCandidates, c => c.PredictionId > 40);
+        Assert.Equal(20, ai.LastCandidates.Count);
     }
 
     [Fact]

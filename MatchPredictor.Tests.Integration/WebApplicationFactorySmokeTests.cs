@@ -300,8 +300,9 @@ public class WebApplicationFactorySmokeTests
         Assert.Contains("No settled Operations Tipster tickets in the 30d window yet.", html);
         Assert.Contains("120 settled live (p = 0.012)", html);
         Assert.Contains("42/100 settled live", html);
+        Assert.Contains("Live Champ Brier 0.190", html);
         Assert.Contains("Live Shadow Brier 0.182", html);
-        Assert.Contains("Threshold: &gt; +0.0025", html);
+        Assert.Contains("Gate: &gt; +0.00015 &amp; p &lt; 0.05", html);
         Assert.Contains("1X2-Derived", html);
         Assert.Contains("Threshold boost &#x2B;0.04, betslip penalty 15 (7d cooldown)", html);
         Assert.Contains("Dampened 0.5x", html);
@@ -624,6 +625,7 @@ public class WebApplicationFactorySmokeTests
                         IsPromoted = true,
                         IsShadow = false,
                         ShadowSampleCount = 120,
+                        ShadowChampionBrierScore = 0.190,
                         ShadowBrierScore = 0.182,
                         PromotionPValue = 0.012
                     },

@@ -777,21 +777,25 @@ public class AiAdvisorService : IAiAdvisorService
                 AiLlmSettingsResolver.OpenAiProvider,
                 StringComparison.Ordinal);
 
-            var systemPrompt =
+            var baseSystemPrompt =
                 "You are selecting the single high-stakes banker slip of the day. Users stake serious capital on it, so hit rate is paramount. " +
                 "Act as an adversarial betting risk auditor. Rank using calibrated confidence, supplied ResearchScore, and footballInsight " +
                 "(form, home/away splits, goal averages, head-to-head). " +
                 "Prefer picks where model and market signals align. When data shows defensive instability or fixture risk, demote the pick. " +
                 "Do not include draws. Use only the supplied predictionIds. Do not invent fixtures or odds. " +
-                "The decimal-odds product of your picks MUST land between the provided min and max. " +
-                (useWebSearch
-                    ? "You may use web_search for breaking team news (starting XI, key player injuries/suspensions, coach rotation, weather) " +
-                      "on fixtures you are considering as banker legs only. Search at most 8 times. " +
-                      "Specifically investigate whether key scorers or starting center-backs/goalkeepers are missing. " +
-                      "If search reveals rotation, injury doubts, or fixture congestion ahead of cup ties, DEMOTE the pick immediately. " +
-                      "When search was used, cite one concrete finding (e.g., 'Starting striker confirmed; opponent missing 2 defenders') in reason. "
-                    : string.Empty) +
+                "The decimal-odds product of your picks MUST land between the provided min and max. ";
+
+            var webSearchInstruction =
+                "You may use web_search for breaking team news (starting XI, key player injuries/suspensions, coach rotation, weather) " +
+                "on fixtures you are considering as banker legs only. Search at most 6 times. " +
+                "Specifically investigate whether key scorers or starting center-backs/goalkeepers are missing. " +
+                "If search reveals rotation, injury doubts, or fixture congestion ahead of cup ties, DEMOTE the pick immediately. " +
+                "When search was used, cite one concrete finding (e.g., 'Starting striker confirmed; opponent missing 2 defenders') in reason. ";
+
+            const string outputFormatInstruction =
                 "Respond with JSON only: {\"picks\":[{\"predictionId\":123,\"reason\":\"one short sentence\"}],\"riskNote\":\"one short risk caution\"}.";
+
+            var systemPrompt = baseSystemPrompt + (useWebSearch ? webSearchInstruction : string.Empty) + outputFormatInstruction;
 
             var userPrompt =
                 $"Select a banker combination from the candidates only. Odds product must be between {minOdds:0.##} and {maxOdds:0.##}.\n{payload}";
@@ -803,56 +807,87 @@ public class AiAdvisorService : IAiAdvisorService
                 ct,
                 jsonMode: !useWebSearch,
                 temperature: 0.15,
-                maxTokens: useWebSearch ? 4000 : 1500,
+                maxTokens: useWebSearch ? 6000 : 1500,
                 useWebSearch: useWebSearch,
-                timeoutSeconds: useWebSearch ? OpenAiCompatibleChatCompletionsClient.WebSearchTimeoutSeconds : null);
-
-            if (raw.StartsWith("❌", StringComparison.Ordinal) ||
-                raw.StartsWith("⏳", StringComparison.Ordinal) ||
-                raw.StartsWith("⚠️", StringComparison.Ordinal))
-            {
-                return empty;
-            }
-
-            var selectedIds = Domain.Helpers.BetslipDrawPickParser.ParsePredictionIds(raw, candidates.Count);
-            if (selectedIds.Count == 0)
-            {
-                return empty;
-            }
+                timeoutSeconds: useWebSearch ? OpenAiCompatibleChatCompletionsClient.WebSearchTimeoutSeconds : null,
+                reasoningEffort: useWebSearch ? "low" : null);
 
             var allowed = candidates.Select(c => c.PredictionId).ToHashSet();
-            var reasons = Domain.Helpers.BetslipDrawPickParser.ParseReasons(raw);
-            var picks = new List<BetslipDrawPickSelection>();
-            foreach (var predictionId in selectedIds)
-            {
-                if (!allowed.Contains(predictionId))
-                {
-                    continue;
-                }
+            var parsed = TryParseBankerPickResult(raw, candidates.Count, allowed);
 
-                picks.Add(new BetslipDrawPickSelection
-                {
-                    PredictionId = predictionId,
-                    Reason = reasons.GetValueOrDefault(predictionId, string.Empty)
-                });
+            if (parsed is null && useWebSearch)
+            {
+                _logger.LogWarning(
+                    "Banker web-search LLM call returned unusable output ({Preview}); retrying once in direct JSON mode without web search.",
+                    raw.Length > 120 ? raw[..120] : raw);
+
+                raw = await CompleteChatAsync(
+                    baseSystemPrompt + outputFormatInstruction,
+                    userPrompt,
+                    null,
+                    ct,
+                    jsonMode: true,
+                    temperature: 0.15,
+                    maxTokens: 1500,
+                    useWebSearch: false);
+
+                parsed = TryParseBankerPickResult(raw, candidates.Count, allowed);
             }
 
-            if (picks.Count == 0)
-            {
-                return empty;
-            }
-
-            return new BankerPickResult
-            {
-                Picks = picks,
-                RiskNote = Domain.Helpers.BetslipDrawPickParser.ParseRiskNote(raw) ?? string.Empty
-            };
+            return parsed ?? empty;
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Banker AI selection failed; caller will use deterministic composer.");
             return empty;
         }
+    }
+
+    private static BankerPickResult? TryParseBankerPickResult(
+        string raw,
+        int candidateCount,
+        HashSet<int> allowedPredictionIds)
+    {
+        if (string.IsNullOrWhiteSpace(raw) ||
+            raw.StartsWith("❌", StringComparison.Ordinal) ||
+            raw.StartsWith("⏳", StringComparison.Ordinal) ||
+            raw.StartsWith("⚠️", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var selectedIds = Domain.Helpers.BetslipDrawPickParser.ParsePredictionIds(raw, candidateCount);
+        if (selectedIds.Count == 0)
+        {
+            return null;
+        }
+
+        var reasons = Domain.Helpers.BetslipDrawPickParser.ParseReasons(raw);
+        var picks = new List<BetslipDrawPickSelection>();
+        foreach (var predictionId in selectedIds)
+        {
+            if (!allowedPredictionIds.Contains(predictionId))
+            {
+                continue;
+            }
+
+            picks.Add(new BetslipDrawPickSelection
+            {
+                PredictionId = predictionId,
+                Reason = reasons.GetValueOrDefault(predictionId, string.Empty)
+            });
+        }
+
+        if (picks.Count == 0)
+        {
+            return null;
+        }
+
+        return new BankerPickResult
+        {
+            Picks = picks,
+            RiskNote = Domain.Helpers.BetslipDrawPickParser.ParseRiskNote(raw) ?? string.Empty
+        };
     }
 
     public async Task<BankerPickResult> SelectRolloverPickAsync(

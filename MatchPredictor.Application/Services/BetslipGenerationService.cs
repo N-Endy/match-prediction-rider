@@ -782,11 +782,14 @@ public sealed class BetslipGenerationService : IBetslipGenerationService
             return null;
         }
 
-        var eligible = passers
+        var eligiblePassers = passers
+            .Where(p => (double)p.Candidate.Confidence >= settings.BankerMinConfidence)
+            .OrderByDescending(p => p.Candidate.ResearchScore ?? (double)p.Candidate.Confidence)
+            .ThenBy(p => p.Candidate.PredictionId)
+            .ToList();
+
+        var eligible = eligiblePassers
             .Select(p => p.Candidate)
-            .Where(c => (double)c.Confidence >= settings.BankerMinConfidence)
-            .OrderByDescending(c => c.ResearchScore ?? (double)c.Confidence)
-            .ThenBy(c => c.PredictionId)
             .ToList();
 
         if (eligible.Count == 0)
@@ -825,8 +828,18 @@ public sealed class BetslipGenerationService : IBetslipGenerationService
             return null;
         }
 
-        var signalByPredictionId = await LoadSignalSummariesAsync(passers.Select(p => p.Prediction).ToList());
-        var aiRequests = passers.Select(x =>
+        // Cap Banker AI shortlist (matching Rollover) strictly from eligible candidates so morning
+        // boards with 100+ live-quoted picks never blow LLM token/rate limits or leak ineligible IDs.
+        var shortlistSize = Math.Clamp(settings.BankerShortlistSize, 1, 30);
+        var deterministicIds = deterministic.Selections.Select(s => s.PredictionId).ToHashSet();
+        var shortlistPassers = eligiblePassers
+            .Where(p => deterministicIds.Contains(p.Candidate.PredictionId))
+            .Concat(eligiblePassers.Where(p => !deterministicIds.Contains(p.Candidate.PredictionId)))
+            .Take(shortlistSize)
+            .ToList();
+
+        var signalByPredictionId = await LoadSignalSummariesAsync(shortlistPassers.Select(p => p.Prediction).ToList());
+        var aiRequests = shortlistPassers.Select(x =>
         {
             signalByPredictionId.TryGetValue(x.Prediction.Id, out var signal);
             return new BankerPickRequest
@@ -881,7 +894,8 @@ public sealed class BetslipGenerationService : IBetslipGenerationService
             {
                 var aiPicksById = aiResult.Picks
                     .Where(p => !string.IsNullOrWhiteSpace(p.Reason))
-                    .ToDictionary(p => p.PredictionId, p => p.Reason);
+                    .GroupBy(p => p.PredictionId)
+                    .ToDictionary(g => g.Key, g => g.First().Reason);
 
                 var prioritizedEligible = eligible
                     .Select(c => aiPicksById.TryGetValue(c.PredictionId, out var reason)

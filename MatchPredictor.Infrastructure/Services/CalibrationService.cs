@@ -16,6 +16,11 @@ public class CalibrationService : ICalibrationService
     private const int RebuildWindowDays = 120;
     private const double RecencyHalfLifeDays = 30.0;
     private const double MaxLeagueLogitAdjustment = 0.25;
+    internal const double MinimumBetaBrierImprovement = 0.0001;
+    internal const double MinimumIsotonicBrierImprovement = 0.00015;
+    private const double SmallSampleFallbackBrierImprovement = 0.0025;
+    private const double MinValidInputProbability = 0.001;
+    private const double MaxValidInputProbability = 0.999;
     private static readonly PredictionMarket[] ActiveCalibrationMarkets =
     [
         PredictionMarket.BothTeamsScore,
@@ -142,7 +147,7 @@ public class CalibrationService : ICalibrationService
                 (p.SettledAt ?? p.CreatedAt) >= DateTime.UtcNow.AddDays(-RebuildWindowDays))
             .ToListAsync();
         var pointInTimeForecasts = PointInTimeBacktestingSelector.SelectForecasts(settledForecasts)
-            .Where(forecast => ActiveCalibrationMarkets.Contains(forecast.Market))
+            .Where(forecast => ActiveCalibrationMarkets.Contains(forecast.Market) && !IsZeroSignalArtifact(forecast))
             .ToList();
 
         var rebuiltProfiles = pointInTimeForecasts
@@ -346,7 +351,7 @@ public class CalibrationService : ICalibrationService
             return null;
         }
 
-        var trainingKnots = IsotonicRegression.Fit(training);
+        var trainingKnots = IsotonicRegression.FitRegularized(training);
         var trainingBucketProfiles = BuildTrainingBucketProfiles(training);
         var betaProfile = betaProfiles.FirstOrDefault(profile => profile.Market == market);
         // Fit Beta strictly on the 70% training split when evaluating out-of-sample against Isotonic
@@ -355,21 +360,35 @@ public class CalibrationService : ICalibrationService
             ? FitBetaCalibration(training)
             : ((double alpha, double beta, double gamma)?)null;
         var validationWeight = validation.Sum(item => item.Weight);
-        var baselineBrier = validationWeight <= 0
-            ? 0.0
-            : validation.Sum(item => SquaredError(
-                validationBetaParameters is { } betaParams
-                    ? ApplyBetaCalibration(item.RawProbability, betaParams.alpha, betaParams.beta, betaParams.gamma)
-                    : CalibrateWithBucket(item.RawProbability, trainingBucketProfiles),
-                item.Outcome) * item.Weight) / validationWeight;
-        var isotonicBrier = validationWeight <= 0
-            ? 0.0
-            : validation.Sum(item => SquaredError(
-                IsotonicRegression.Apply(item.RawProbability, trainingKnots),
-                item.Outcome) * item.Weight) / validationWeight;
+        var baselineLosses = new List<double>(validation.Count);
+        var isotonicLosses = new List<double>(validation.Count);
+        var weightedBaselineSum = 0.0;
+        var weightedIsotonicSum = 0.0;
+        foreach (var item in validation)
+        {
+            var baseProb = validationBetaParameters is { } betaParams
+                ? ApplyBetaCalibration(item.RawProbability, betaParams.alpha, betaParams.beta, betaParams.gamma)
+                : CalibrateWithBucket(item.RawProbability, trainingBucketProfiles);
+            var isoProb = IsotonicRegression.Apply(item.RawProbability, trainingKnots);
+            var baseLoss = SquaredError(baseProb, item.Outcome) * item.Weight;
+            var isoLoss = SquaredError(isoProb, item.Outcome) * item.Weight;
+            baselineLosses.Add(baseLoss);
+            isotonicLosses.Add(isoLoss);
+            weightedBaselineSum += baseLoss;
+            weightedIsotonicSum += isoLoss;
+        }
+
+        var baselineBrier = validationWeight <= 0 ? 0.0 : weightedBaselineSum / validationWeight;
+        var isotonicBrier = validationWeight <= 0 ? 0.0 : weightedIsotonicSum / validationWeight;
         var improvement = baselineBrier - isotonicBrier;
-        var shouldPromote = improvement > 0.0025 && isotonicBrier < baselineBrier;
-        var deployedKnots = IsotonicRegression.Fit(forecasts
+        var shouldPromote = ShouldPromoteCalibrator(
+            baselineLosses,
+            isotonicLosses,
+            improvement,
+            isotonicBrier,
+            baselineBrier,
+            MinimumIsotonicBrierImprovement);
+        var deployedKnots = IsotonicRegression.FitRegularized(forecasts
             .Select(forecast => (
                 RawProbability: GetCalibrationInput(forecast),
                 Outcome: forecast.OutcomeOccurred == true,
@@ -529,18 +548,32 @@ public class CalibrationService : ICalibrationService
         var trainingBucketProfiles = BuildTrainingBucketProfiles(training);
         var bestValidationParameters = FitBetaCalibration(training);
         var validationWeight = validation.Sum(item => item.Weight);
-        var baselineBrier = validationWeight <= 0
-            ? 0.0
-            : validation.Sum(item => SquaredError(
-                CalibrateWithBucket(item.RawProbability, trainingBucketProfiles),
-                item.Outcome) * item.Weight) / validationWeight;
-        var betaBrier = validationWeight <= 0
-            ? 0.0
-            : validation.Sum(item => SquaredError(
-                ApplyBetaCalibration(item.RawProbability, bestValidationParameters.alpha, bestValidationParameters.beta, bestValidationParameters.gamma),
-                item.Outcome) * item.Weight) / validationWeight;
+        var baselineLosses = new List<double>(validation.Count);
+        var betaLosses = new List<double>(validation.Count);
+        var weightedBaselineSum = 0.0;
+        var weightedBetaSum = 0.0;
+        foreach (var item in validation)
+        {
+            var baseProb = CalibrateWithBucket(item.RawProbability, trainingBucketProfiles);
+            var betaProb = ApplyBetaCalibration(item.RawProbability, bestValidationParameters.alpha, bestValidationParameters.beta, bestValidationParameters.gamma);
+            var baseLoss = SquaredError(baseProb, item.Outcome) * item.Weight;
+            var betaLoss = SquaredError(betaProb, item.Outcome) * item.Weight;
+            baselineLosses.Add(baseLoss);
+            betaLosses.Add(betaLoss);
+            weightedBaselineSum += baseLoss;
+            weightedBetaSum += betaLoss;
+        }
+
+        var baselineBrier = validationWeight <= 0 ? 0.0 : weightedBaselineSum / validationWeight;
+        var betaBrier = validationWeight <= 0 ? 0.0 : weightedBetaSum / validationWeight;
         var improvement = baselineBrier - betaBrier;
-        var shouldPromote = improvement > 0.0025 && betaBrier < baselineBrier;
+        var shouldPromote = ShouldPromoteCalibrator(
+            baselineLosses,
+            betaLosses,
+            improvement,
+            betaBrier,
+            baselineBrier,
+            MinimumBetaBrierImprovement);
         var deployedParameters = FitBetaCalibration(forecasts
             .Select(forecast => (
                 RawProbability: GetCalibrationInput(forecast),
@@ -717,6 +750,46 @@ public class CalibrationService : ICalibrationService
     /// The probability that calibration actually receives at inference time is the
     /// meta-corrected one. Legacy rows (before CorrectedProbability existed) fall back to raw.
     /// </summary>
+    private static bool ShouldPromoteCalibrator(
+        IReadOnlyList<double> baselineLosses,
+        IReadOnlyList<double> candidateLosses,
+        double improvement,
+        double candidateBrier,
+        double baselineBrier,
+        double minPairedImprovement)
+    {
+        if (candidateBrier >= baselineBrier)
+        {
+            return false;
+        }
+
+        if (baselineLosses.Count >= ModelPromotionGate.DefaultMinimumSampleCount)
+        {
+            if (improvement <= minPairedImprovement)
+            {
+                return false;
+            }
+
+            var gate = ModelPromotionGate.Evaluate(
+                baselineLosses,
+                candidateLosses,
+                minSamples: ModelPromotionGate.DefaultMinimumSampleCount,
+                alpha: ModelPromotionGate.DefaultAlpha);
+            return gate.ShouldPromote;
+        }
+
+        return improvement > SmallSampleFallbackBrierImprovement;
+    }
+
+    internal static bool IsZeroSignalArtifact(ForecastObservation forecast)
+    {
+        var input = GetCalibrationInput(forecast);
+        return double.IsNaN(input) ||
+               double.IsInfinity(input) ||
+               input <= MinValidInputProbability ||
+               input >= MaxValidInputProbability;
+    }
+
     private static double GetCalibrationInput(ForecastObservation forecast)
     {
         var input = forecast.CorrectedProbability > 0

@@ -185,16 +185,22 @@
 
             <div class="mp-market-beta">
                 <div class="mp-market-beta-header">
-                    <span>Beta Status</span>
+                    <span>Calibrator Status</span>
                     @if (market.ActiveCalibrator == "1X2-Derived")
                     {
                         <span class="mp-read-badge mp-read-badge-strong">1X2-Derived</span>
                     }
-                    else if (market.BetaValidationBrierScore.HasValue)
+                    else if (market.IsotonicRecommended)
                     {
-                        <span class="mp-read-badge @(market.BetaRecommended ? "mp-read-badge-strong" : "mp-read-badge-caution")">
-                            @(market.BetaRecommended ? "Promoted" : "Tracking")
-                        </span>
+                        <span class="mp-read-badge mp-read-badge-strong">Isotonic Live</span>
+                    }
+                    else if (market.BetaRecommended)
+                    {
+                        <span class="mp-read-badge mp-read-badge-strong">Beta Live</span>
+                    }
+                    else if (market.BetaValidationBrierScore.HasValue || market.IsotonicValidationBrierScore.HasValue)
+                    {
+                        <span class="mp-read-badge mp-read-badge-caution">Bucket Active</span>
                     }
                     else
                     {
@@ -208,25 +214,36 @@
                         Double Chance probabilities are algebraically derived from calibrated Home Win, Draw, and Away Win probabilities on the 1X2 simplex.
                     </p>
                 }
-                else if (market.BetaValidationBrierScore.HasValue)
+                else if (market.BetaValidationBrierScore.HasValue || market.IsotonicValidationBrierScore.HasValue)
                 {
                     <div class="mp-market-beta-grid">
-                        <span>Bucket @market.BetaBaselineBrierScore?.ToString("F3")</span>
-                        <span>Beta @market.BetaValidationBrierScore?.ToString("F3")</span>
-                        <span>Delta @market.BetaImprovement?.ToString("F3")</span>
-                        <span>Train @market.BetaTrainingSampleCount / Val @market.BetaValidationSampleCount</span>
+                        @if (market.BetaValidationBrierScore.HasValue)
+                        {
+                            <span>Bucket @market.BetaBaselineBrierScore?.ToString("F4")</span>
+                            <span>Beta @market.BetaValidationBrierScore?.ToString("F4") (@market.BetaImprovement?.ToString("+0.0000;-0.0000;0.0000"))</span>
+                        }
+                        @if (market.IsotonicValidationBrierScore.HasValue)
+                        {
+                            <span>Iso Base @market.IsotonicBaselineBrierScore?.ToString("F4")</span>
+                            <span>Isotonic @market.IsotonicValidationBrierScore?.ToString("F4") (@market.IsotonicImprovement?.ToString("+0.0000;-0.0000;0.0000"))</span>
+                        }
+                        @if (market.BetaTrainingSampleCount.HasValue)
+                        {
+                            <span>Train @market.BetaTrainingSampleCount / Val @market.BetaValidationSampleCount</span>
+                        }
                     </div>
-                    @if (market.BetaLastUpdated.HasValue)
+                    var reviewedAt = market.IsotonicLastUpdated ?? market.BetaLastUpdated;
+                    @if (reviewedAt.HasValue)
                     {
                         <p class="mp-market-beta-empty">
-                            Reviewed @market.BetaLastUpdated.Value.ToString("dd MMM yyyy")
+                            Reviewed @reviewedAt.Value.ToString("dd MMM yyyy")
                         </p>
                     }
                 }
                 else
                 {
                     <p class="mp-market-beta-empty">
-                        Beta is still being evaluated and needs more settled forecast history before it can safely replace Bucket.
+                        Beta and Isotonic calibrators need more settled forecast history before they can safely replace Bucket.
                     </p>
                 }
             </div>

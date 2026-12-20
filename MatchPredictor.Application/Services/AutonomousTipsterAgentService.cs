@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using MatchPredictor.Application.Prompts;
+using MatchPredictor.Domain.Helpers;
 using MatchPredictor.Domain.Interfaces;
 using MatchPredictor.Domain.Models;
 using MatchPredictor.Infrastructure.Services.Llm;
@@ -10,6 +11,9 @@ namespace MatchPredictor.Application.Services;
 
 public class AutonomousTipsterAgentService : IAutonomousTipsterAgentService
 {
+    public const int MinimumSettledTicketsForRoiSignal = 10;
+    public const int MaxPromptCandidates = 55;
+    public const int DeepBoardMinQualifyingFixtures = 15;
     private readonly IChatCompletionsClient _chatClient;
     private readonly ISportyBetBookingService _bookingService;
     private readonly ILogger<AutonomousTipsterAgentService> _logger;
@@ -72,8 +76,10 @@ public class AutonomousTipsterAgentService : IAutonomousTipsterAgentService
                 }
             }
 
-            // Build candidates payload
-            var candidatePayload = upcomingPredictions.Select(p =>
+            // Pre-curate a focused shortlist so weekend slates with 400-600 picks never drown the LLM
+            // in obscure lower-tier/high-risk fixtures or exceed token/timeout budgets.
+            var curatedPredictions = CuratePromptCandidates(upcomingPredictions, resolvedOddsLookup, MaxPromptCandidates);
+            var candidatePayload = curatedPredictions.Select(p =>
             {
                 var odds = resolvedOddsLookup.TryGetValue(p.Id, out var o) ? o : 1.70m;
                 var modelProb = p.ConfidenceScore ?? 0.50m;
@@ -85,6 +91,7 @@ public class AutonomousTipsterAgentService : IAutonomousTipsterAgentService
                     PredictionId = p.Id,
                     Fixture = $"{p.HomeTeam} vs {p.AwayTeam}",
                     League = p.League,
+                    LeagueTier = LeagueEfficiencyTierClassifier.Classify(p.League),
                     Kickoff = p.MatchLocalTime?.ToString("HH:mm", CultureInfo.InvariantCulture) ?? p.Time,
                     Market = FormatMarketCode(p.PredictionCategory),
                     Pick = p.PredictedOutcome ?? string.Empty,
@@ -99,19 +106,19 @@ public class AutonomousTipsterAgentService : IAutonomousTipsterAgentService
 
             var memorySection = episodicMemory is null
                 ? string.Empty
-                : $"\nSELF_AWARENESS_MEMORY (last {episodicMemory.WindowDays}d):\n{JsonSerializer.Serialize(episodicMemory)}\n";
+                : BuildSelfAwarenessMemorySection(episodicMemory);
 
             var userPrompt = $"""
 Date: {slateDate:yyyy-MM-dd}
-Total Board Fixtures: {totalFixturesOnDate} matches.{memorySection}
-Available Model-Analyzed Candidates ({candidatePayload.Count}):
+Total Board Fixtures: {totalFixturesOnDate} matches ({upcomingPredictions.Count} published picks; showing top {candidatePayload.Count} curated candidates).{memorySection}
+Curated Model-Analyzed Candidates ({candidatePayload.Count}):
 {JsonSerializer.Serialize(candidatePayload)}
 
 Instructions:
-1. Review the board volume, league distribution, value opportunities, and SELF_AWARENESS_MEMORY (avoid active cold pockets and high-risk flags in Pillar 1).
+1. Review the curated shortlist, league tiers, value edges, and SELF_AWARENESS_MEMORY (avoid active cold pockets and high-risk flags in Pillar 1).
 2. Assign SlateGrade (A, B, or C) with an executive tipster briefing and tactical watchout warnings.
-3. Determine the optimal portfolio: assemble between 1 and 3 high-conviction tickets.
-4. Total daily risk budget must be between 3.0% and 7.5% (recommended 5.0%, or lower if feature drift / recent ROI warns caution).
+3. Determine the optimal portfolio: assemble between 1 and 3 high-conviction tickets. On deep boards (>= 15 curated picks) without significant feature drift, prefer sizing down units (1.0-2.0u on Pillar 1) over issuing 0 tickets, especially when 30d settled ticket volume is below {MinimumSettledTicketsForRoiSignal}.
+4. Total daily risk budget must be between 3.0% and 7.5% (recommended 5.0%, or 3.0% when recent ROI with >= {MinimumSettledTicketsForRoiSignal} settled tickets warns caution).
 5. Return ONLY a valid JSON object adhering to the schema.
 """;
 
@@ -124,7 +131,7 @@ Instructions:
                 ],
                 JsonMode = true,
                 Temperature = 0.25,
-                TimeoutSeconds = 14
+                TimeoutSeconds = 30
             };
 
             ct.ThrowIfCancellationRequested();
@@ -262,6 +269,28 @@ Instructions:
                 return null;
             }
 
+            // Guard against a permanent 0-ticket capital-preservation death spiral on deep boards
+            // when there is no significant feature drift.
+            var hasFundedTicket = validatedTickets.Any(t => !t.IsPreserved && t.Legs.Count > 0);
+            if (!hasFundedTicket && episodicMemory?.HasSignificantFeatureDrift != true)
+            {
+                var qualifyingFixtures = upcomingPredictions
+                    .Where(p =>
+                        !string.Equals(p.RiskLevel, "high", StringComparison.OrdinalIgnoreCase) &&
+                        (p.ConfidenceScore ?? 0m) >= 0.62m)
+                    .Select(p => string.IsNullOrWhiteSpace(p.FixtureKey) ? $"{p.HomeTeam}_{p.AwayTeam}" : p.FixtureKey)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Count();
+
+                if (qualifyingFixtures >= DeepBoardMinQualifyingFixtures)
+                {
+                    _logger.LogWarning(
+                        "Autonomous AI Tipster returned 0 funded tickets on a deep board ({QualifyingFixtures} qualifying fixtures, no significant drift). Falling back to deterministic 3-pillar engine to prevent preservation lockout.",
+                        qualifyingFixtures);
+                    return null;
+                }
+            }
+
             var dailyRisk = Math.Clamp(parsed.RecommendedTotalDailyRiskPercent, 3.0m, 7.5m);
             var gradeBadgeColor = parsed.SlateGrade.Contains("GRADE A", StringComparison.OrdinalIgnoreCase) ? "#10b981" :
                                   parsed.SlateGrade.Contains("GRADE B", StringComparison.OrdinalIgnoreCase) ? "#38bdf8" : "#f59e0b";
@@ -292,6 +321,100 @@ Instructions:
             _logger.LogError(ex, "Exception during Autonomous Tipster Agent execution. Falling back to deterministic math engine.");
             return null;
         }
+    }
+
+    private static List<Prediction> CuratePromptCandidates(
+        IReadOnlyList<Prediction> upcomingPredictions,
+        IReadOnlyDictionary<int, decimal> resolvedOddsLookup,
+        int maxCount)
+    {
+        if (upcomingPredictions.Count <= maxCount)
+        {
+            return upcomingPredictions.ToList();
+        }
+
+        double ScoreCandidate(Prediction p)
+        {
+            var odds = resolvedOddsLookup.TryGetValue(p.Id, out var o) ? (double)o : 1.70;
+            var prob = (double)(p.ConfidenceScore ?? 0.50m);
+            var implied = odds > 1.0 ? 1.0 / odds : 0.50;
+            var edge = prob - implied;
+            var tierBonus = LeagueEfficiencyTierClassifier.Classify(p.League) switch
+            {
+                LeagueEfficiencyTierClassifier.TopTier => 0.14,
+                LeagueEfficiencyTierClassifier.Secondary => 0.07,
+                _ => 0.0
+            };
+            var riskPenalty = string.Equals(p.RiskLevel, "high", StringComparison.OrdinalIgnoreCase)
+                ? -0.25
+                : string.Equals(p.RiskLevel, "medium", StringComparison.OrdinalIgnoreCase)
+                    ? -0.04
+                    : 0.0;
+
+            return (prob * 0.65) + (edge * 1.40) + tierBonus + riskPenalty;
+        }
+
+        var ranked = upcomingPredictions
+            .OrderByDescending(ScoreCandidate)
+            .ThenBy(p => p.Id)
+            .ToList();
+
+        // Preserve market diversity (up to 12 per market first, then fill to maxCount)
+        var selected = new List<Prediction>(maxCount);
+        var selectedIds = new HashSet<int>();
+        var perMarketCount = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var pred in ranked)
+        {
+            if (selected.Count >= maxCount) break;
+            var category = pred.PredictionCategory ?? string.Empty;
+            var count = perMarketCount.GetValueOrDefault(category);
+            if (count >= 12) continue;
+
+            selected.Add(pred);
+            selectedIds.Add(pred.Id);
+            perMarketCount[category] = count + 1;
+        }
+
+        if (selected.Count < maxCount)
+        {
+            foreach (var pred in ranked)
+            {
+                if (selected.Count >= maxCount) break;
+                if (selectedIds.Add(pred.Id))
+                {
+                    selected.Add(pred);
+                }
+            }
+        }
+
+        return selected;
+    }
+
+    private static string BuildSelfAwarenessMemorySection(TipsterEpisodicMemoryDto memory)
+    {
+        var roiReliable = memory.TotalSettledTickets >= MinimumSettledTicketsForRoiSignal;
+        var payload = new
+        {
+            memory.WindowDays,
+            memory.TotalSettledTickets,
+            memory.TotalWonTickets,
+            RoiSampleReliable = roiReliable,
+            RoiGuidance = roiReliable
+                ? "Settled sample meets reliability floor; if ROI is negative, tighten unit sizing (1.0-2.0u) and focus on highest-conviction anchors."
+                : $"Small settled sample ({memory.TotalSettledTickets}/{MinimumSettledTicketsForRoiSignal} tickets). Treat ROI as noisy variance — do NOT invoke Capital Preservation solely due to recent ROI.",
+            memory.TotalUnitsWagered,
+            memory.TotalRealizedUnitsPnl,
+            memory.OverallRoiPercent,
+            memory.PillarBreakdown,
+            memory.EngineBreakdown,
+            memory.TopFailureTags,
+            memory.ActiveColdPockets,
+            memory.HasSignificantFeatureDrift,
+            memory.DriftSummary
+        };
+
+        return $"\nSELF_AWARENESS_MEMORY (last {memory.WindowDays}d):\n{JsonSerializer.Serialize(payload)}\n";
     }
 
     private static string SanitizeJsonResponse(string raw)

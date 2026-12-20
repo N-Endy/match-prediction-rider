@@ -257,4 +257,11 @@ public class LiveMarketConfigStat
     public int? BetaTrainingSampleCount { get; set; }
     public int? BetaValidationSampleCount { get; set; }
     public DateTime? BetaLastUpdated { get; set; }
+    public double? IsotonicBaselineBrierScore { get; set; }
+    public double? IsotonicValidationBrierScore { get; set; }
+    public double? IsotonicImprovement { get; set; }
+    public bool IsotonicRecommended { get; set; }
+    public int? IsotonicTrainingSampleCount { get; set; }
+    public int? IsotonicValidationSampleCount { get; set; }
+    public DateTime? IsotonicLastUpdated { get; set; }
 }

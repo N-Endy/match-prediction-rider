@@ -48,4 +48,28 @@ public class IsotonicRegressionTests
         Assert.Equal(0.25, IsotonicRegression.Apply(0.0, knots));
         Assert.Equal(0.75, IsotonicRegression.Apply(1.0, knots));
     }
+
+    [Fact]
+    public void FitRegularized_ShrinksThinTailsAndClampsOutputsWithinSafeBounds()
+    {
+        var samples = new List<(double Input, bool Outcome, double Weight)>();
+        // Simulate Draw market: probabilities between 0.05 and 0.45 with a single extreme-tail hit at 0.451
+        for (var i = 0; i < 60; i++)
+        {
+            var p = 0.05 + (i * 0.006);
+            samples.Add((p, i % 4 == 0, 1.0));
+        }
+        samples.Add((0.451, true, 1.0)); // Single tail hit that unregularized PAV maps to 1.0
+
+        var knots = IsotonicRegression.FitRegularized(samples);
+
+        Assert.NotEmpty(knots);
+        Assert.All(knots, k => Assert.InRange(k.Output, IsotonicRegression.DefaultMinOutputProbability, IsotonicRegression.DefaultMaxOutputProbability));
+        Assert.True(knots[^1].Output < 0.70, $"Expected regularized Draw tail < 0.70 instead of degenerate 1.0, got {knots[^1].Output:F3}");
+        for (var i = 1; i < knots.Count; i++)
+        {
+            Assert.True(knots[i].Output >= knots[i - 1].Output - 1e-9);
+            Assert.True(knots[i].Input >= knots[i - 1].Input - 1e-9);
+        }
+    }
 }

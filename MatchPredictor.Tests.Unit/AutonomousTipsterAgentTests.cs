@@ -397,6 +397,146 @@ public class AutonomousTipsterAgentTests
         Assert.Equal(0, bookingService.BookCallCount);
     }
 
+    [Fact]
+    public async Task ReasonAndComposeDossierAsync_CuratesLargeCandidatePool_AndMarksSmallSampleRoiUnreliable()
+    {
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var predictions = new List<Prediction>();
+        var odds = new Dictionary<int, decimal>();
+
+        for (var i = 1; i <= 80; i++)
+        {
+            predictions.Add(new Prediction
+            {
+                Id = i,
+                FixtureKey = $"fx-curate-{i}",
+                HomeTeam = $"Home{i}",
+                AwayTeam = $"Away{i}",
+                League = i <= 25 ? "England - Premier League" : "Regional Amateur Cup",
+                PredictionCategory = i % 2 == 0 ? "Over1.5Goals" : "StraightWin",
+                PredictedOutcome = i % 2 == 0 ? "Over 1.5" : "Home Win",
+                ConfidenceScore = i <= 25 ? 0.80m : 0.62m,
+                MatchLocalDate = today,
+                MatchDateTime = DateTime.UtcNow.AddHours(3)
+            });
+            odds[i] = 1.55m;
+        }
+
+        var llmResponse = new AutonomousSlateLlmResponse
+        {
+            SlateGrade = "GRADE B — SOLID DISCIPLINED SLATE",
+            ExecutiveBriefing = "Focused top-league anchors.",
+            TacticalWatchouts = "Small 3-ticket sample ROI ignored.",
+            RecommendedTotalDailyRiskPercent = 3.5m,
+            Tickets =
+            [
+                new AutonomousTicketLlmDto
+                {
+                    PillarKind = "Compounder",
+                    Title = "The Capital Compounder",
+                    AllocationPercent = 100m,
+                    RecommendedUnits = 2.0m,
+                    SelectedPredictionIds = [1, 2]
+                }
+            ]
+        };
+
+        var chatClient = new StubChatClient
+        {
+            IsConfigured = true,
+            ResultToReturn = new ChatCompletionsResult { Success = true, Content = JsonSerializer.Serialize(llmResponse) }
+        };
+        var smallSampleMemory = new StubEpisodicMemoryService(new TipsterEpisodicMemoryDto(
+            WindowDays: 30,
+            TotalSettledTickets: 3,
+            TotalWonTickets: 1,
+            TotalUnitsWagered: 5m,
+            TotalRealizedUnitsPnl: -1.88m,
+            OverallRoiPercent: -37.6,
+            PillarBreakdown: [],
+            EngineBreakdown: [],
+            TopFailureTags: [],
+            ActiveColdPockets: [],
+            HasSignificantFeatureDrift: false,
+            DriftSummary: null));
+
+        var agent = new AutonomousTipsterAgentService(
+            chatClient,
+            new StubBookingService(),
+            NullLogger<AutonomousTipsterAgentService>.Instance,
+            smallSampleMemory);
+
+        var dossier = await agent.ReasonAndComposeDossierAsync(today, predictions, odds, 120);
+
+        Assert.NotNull(dossier);
+        Assert.NotNull(chatClient.LastRequest);
+        Assert.Equal(30, chatClient.LastRequest!.TimeoutSeconds);
+        var userMsg = chatClient.LastRequest.Messages.Last().Content;
+        Assert.Contains($"showing top {AutonomousTipsterAgentService.MaxPromptCandidates} curated candidates", userMsg);
+        Assert.Contains("\"RoiSampleReliable\":false", userMsg);
+    }
+
+    [Fact]
+    public async Task ReasonAndComposeDossierAsync_ReturnsNullForFallback_WhenLlmPreservesZeroBetsOnDeepBoardWithoutDrift()
+    {
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var predictions = new List<Prediction>();
+        var odds = new Dictionary<int, decimal>();
+
+        for (var i = 1; i <= 20; i++)
+        {
+            predictions.Add(new Prediction
+            {
+                Id = 200 + i,
+                FixtureKey = $"fx-deep-{i}",
+                HomeTeam = $"DeepHome{i}",
+                AwayTeam = $"DeepAway{i}",
+                League = "England - Premier League",
+                PredictionCategory = "Over1.5Goals",
+                PredictedOutcome = "Over 1.5",
+                ConfidenceScore = 0.78m,
+                RiskLevel = "low",
+                MatchLocalDate = today,
+                MatchDateTime = DateTime.UtcNow.AddHours(3)
+            });
+            odds[200 + i] = 1.45m;
+        }
+
+        var preservedOnlyResponse = new AutonomousSlateLlmResponse
+        {
+            SlateGrade = "GRADE C — CONSERVATION SLATE",
+            ExecutiveBriefing = "Preserving capital due to -37.6% ROI.",
+            TacticalWatchouts = "Sitting out.",
+            RecommendedTotalDailyRiskPercent = 3.0m,
+            Tickets =
+            [
+                new AutonomousTicketLlmDto
+                {
+                    PillarKind = "Compounder",
+                    Title = "Capital Preservation — No Bet",
+                    IsPreserved = true,
+                    PreservationReason = "Negative 3-ticket ROI.",
+                    SelectedPredictionIds = []
+                }
+            ]
+        };
+
+        var chatClient = new StubChatClient
+        {
+            IsConfigured = true,
+            ResultToReturn = new ChatCompletionsResult { Success = true, Content = JsonSerializer.Serialize(preservedOnlyResponse) }
+        };
+        var agent = new AutonomousTipsterAgentService(
+            chatClient,
+            new StubBookingService(),
+            NullLogger<AutonomousTipsterAgentService>.Instance);
+
+        var dossier = await agent.ReasonAndComposeDossierAsync(today, predictions, odds, 100);
+
+        // Must return null so OperationsTipsterService falls back to deterministic 3-pillar engine
+        Assert.Null(dossier);
+    }
+
     private sealed class StubEpisodicMemoryService : ITipsterEpisodicMemoryService
     {
         private readonly TipsterEpisodicMemoryDto _memory;

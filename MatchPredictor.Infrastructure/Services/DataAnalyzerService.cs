@@ -1055,7 +1055,60 @@ public class DataAnalyzerService : IDataAnalyzerService
                 }
 
                 var correctedChallenger = _probabilityCorrectionService.ApplyCorrection(candidate.Market, blendedChallenger);
-                candidate.ChallengerCalibratedProbability = _calibrationService.Calibrate(candidate.Market, correctedChallenger, match.League?.Trim());
+                var calibratedChallenger = _calibrationService.Calibrate(candidate.Market, correctedChallenger, match.League?.Trim());
+
+                // Mirror Champion's bookmaker disagreement shrinkage so shadow evaluation is apples-to-apples.
+                if (_bookmakerShrinkageTuningService is not null &&
+                    bookmakerSignal is not null &&
+                    candidate.Market is not (PredictionMarket.DoubleChance or PredictionMarket.Over15Goals))
+                {
+                    var bkChallenger = GetMarketProbability(bookmakerSignal, candidate.Market);
+                    if (bkChallenger.HasValue && IsBttsNoOutcome(candidate.PredictedOutcome))
+                    {
+                        bkChallenger = Math.Clamp(1.0 - bkChallenger.Value, 0.0, 1.0);
+                    }
+
+                    calibratedChallenger = _bookmakerShrinkageTuningService.ApplyShrinkage(
+                        candidate.Market,
+                        calibratedChallenger,
+                        bkChallenger,
+                        hasSignificantDrift: false,
+                        out _,
+                        match.League);
+                }
+
+                candidate.ChallengerCalibratedProbability = Math.Clamp(calibratedChallenger, 0.0, 1.0);
+            }
+        }
+
+        // Normalize 1X2 challenger probabilities on the same simplex as Champion so 1X2 shadows
+        // are not penalized by unnormalized probabilities.
+        var homeCand = realizedCandidates.FirstOrDefault(c => c.Market == PredictionMarket.HomeWin);
+        var drawCand = realizedCandidates.FirstOrDefault(c => c.Market == PredictionMarket.Draw);
+        var awayCand = realizedCandidates.FirstOrDefault(c => c.Market == PredictionMarket.AwayWin);
+        if (homeCand is not null && drawCand is not null && awayCand is not null &&
+            (homeCand.ChallengerCalibratedProbability.HasValue ||
+             drawCand.ChallengerCalibratedProbability.HasValue ||
+             awayCand.ChallengerCalibratedProbability.HasValue))
+        {
+            var h = homeCand.ChallengerCalibratedProbability ?? homeCand.CalibratedProbability;
+            var d = drawCand.ChallengerCalibratedProbability ?? drawCand.CalibratedProbability;
+            var a = awayCand.ChallengerCalibratedProbability ?? awayCand.CalibratedProbability;
+            var simplexSum = h + d + a;
+            if (simplexSum > 0)
+            {
+                if (homeCand.ChallengerCalibratedProbability.HasValue)
+                {
+                    homeCand.ChallengerCalibratedProbability = Math.Clamp(h / simplexSum, 0.0, 1.0);
+                }
+                if (drawCand.ChallengerCalibratedProbability.HasValue)
+                {
+                    drawCand.ChallengerCalibratedProbability = Math.Clamp(d / simplexSum, 0.0, 1.0);
+                }
+                if (awayCand.ChallengerCalibratedProbability.HasValue)
+                {
+                    awayCand.ChallengerCalibratedProbability = Math.Clamp(a / simplexSum, 0.0, 1.0);
+                }
             }
         }
 

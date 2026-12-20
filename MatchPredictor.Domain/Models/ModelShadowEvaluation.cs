@@ -4,6 +4,7 @@ public class ModelShadowEvaluation
 {
     public long Id { get; set; }
     public int PredictionId { get; set; }
+    public int? ForecastObservationId { get; set; }
     public string FixtureKey { get; set; } = string.Empty;
     public PredictionMarket Market { get; set; }
     public string PredictedOutcome { get; set; } = string.Empty;

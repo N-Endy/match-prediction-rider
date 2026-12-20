@@ -562,7 +562,7 @@
         <div class="mp-category-stats mp-analytics-panel-gap">
             <h3 class="mp-analytics-panel-title">ML Promotion Status</h3>
             <p class="mp-read-detail" style="margin-bottom: 12px;">
-                Models are trained per-market on 180-day settled history. Initial champions bootstrap on holdout improvement (&ge; +0.0015), after which challengers run in shadow mode until reaching 100+ live settled predictions with statistically significant improvement (p &lt; 0.05).
+                Models are trained per-market on 180-day settled history against the Global ensemble baseline. Initial champions bootstrap on holdout improvement (&ge; +0.0015); challengers clearing the holdout floor (&ge; &minus;0.0005) run in live shadow mode across all forecasts until reaching 100+ distinct settled fixtures with statistically significant improvement (p &lt; 0.05).
             </p>
             @if (Model.XgFeatureReadiness is not null)
             {
@@ -628,12 +628,21 @@
                             </span>
                         </div>
                         <div class="mp-read-strip">
-                            <span class="mp-telemetry-chip"><span>Base</span><strong>@profile.BaselineBrierScore.ToString("0.000")</strong></span>
-                            <span class="mp-telemetry-chip"><span>Model</span><strong>@profile.CandidateBrierScore.ToString("0.000")</strong></span>
-                            <span class="mp-read-badge @(profile.Improvement > 0 ? "mp-read-badge-strong" : "mp-read-badge-avoid")">Holdout Delta @profile.Improvement.ToString("+0.000;-0.000;0.000")</span>
+                            <span class="mp-telemetry-chip"><span>Base</span><strong>@profile.BaselineBrierScore.ToString("0.0000")</strong></span>
+                            <span class="mp-telemetry-chip"><span>Model</span><strong>@profile.CandidateBrierScore.ToString("0.0000")</strong></span>
+                            <span class="mp-read-badge @(profile.Improvement > 0 ? "mp-read-badge-strong" : "mp-read-badge-avoid")">Holdout Delta @profile.Improvement.ToString("+0.0000;-0.0000;0.0000")</span>
+                            @if (profile.ShadowChampionBrierScore.HasValue)
+                            {
+                                <span class="mp-telemetry-chip">Live Champ Brier @profile.ShadowChampionBrierScore.Value.ToString("0.000")</span>
+                            }
                             @if (profile.ShadowBrierScore.HasValue)
                             {
                                 <span class="mp-telemetry-chip">Live Shadow Brier @profile.ShadowBrierScore.Value.ToString("0.000")</span>
+                            }
+                            @if (profile.ShadowChampionBrierScore.HasValue && profile.ShadowBrierScore.HasValue)
+                            {
+                                var liveDelta = profile.ShadowChampionBrierScore.Value - profile.ShadowBrierScore.Value;
+                                <span class="mp-read-badge @(liveDelta > 0 ? "mp-read-badge-strong" : "mp-read-badge-avoid")">Live Delta @liveDelta.ToString("+0.0000;-0.0000;0.0000")</span>
                             }
                         </div>
                     </div>
@@ -648,27 +657,40 @@
         <div class="mp-category-stats">
             <h3 class="mp-analytics-panel-title">Isotonic Calibration Profiles</h3>
             <p class="mp-read-detail" style="margin-bottom: 12px;">
-                Non-parametric step calibration. Requires holdout Brier improvement &gt; +0.0025 over the active baseline calibrator (Beta or Bucket) to be recommended for live promotion, preventing step-function overfitting on thin tails.
+                Tail-regularized non-parametric calibration (outputs clamped to [0.02, 0.98]). Evaluated nightly on a chronological 70/30 holdout split against the active baseline (Beta if promoted, else Bucket); requires paired Wilcoxon significance (p &lt; 0.05) and Brier improvement &gt; +0.00015 (or &gt; +0.0025 when N &lt; 100).
             </p>
             @if (Model.IsotonicProfiles.Any())
             {
                 @foreach (var profile in Model.IsotonicProfiles.Values.OrderBy(profile => profile.Market))
                 {
+                    var baselineName = Model.BetaProfiles.TryGetValue(profile.Market, out var betaProf) && betaProf.IsRecommended
+                        ? "Beta"
+                        : "Bucket";
+                    var isoStatusLabel = profile.IsRecommended
+                        ? "Recommended (Live)"
+                        : profile.Improvement > 0
+                            ? "Holdout Tracking"
+                            : "Below Baseline";
+                    var isoStatusClass = profile.IsRecommended
+                        ? "mp-read-badge-strong"
+                        : profile.Improvement > 0
+                            ? "mp-read-badge-caution"
+                            : "mp-read-badge-avoid";
                     <div class="mp-category-row">
                         <div class="mp-cat-header">
                             <span class="mp-cat-name">@profile.Market.ToDisplayName()</span>
                             <span class="mp-cat-details">
-                                <span class="mp-read-badge @(profile.IsRecommended ? "mp-read-badge-strong" : "mp-read-badge-caution")" style="margin-right: 4px;">
-                                    @(profile.IsRecommended ? "Recommended (Live)" : "Shadow (Evaluating)")
+                                <span class="mp-read-badge @isoStatusClass" style="margin-right: 4px;">
+                                    @isoStatusLabel
                                 </span>
                                 @profile.ValidationSampleCount validation
                             </span>
                         </div>
                         <div class="mp-read-strip">
-                            <span class="mp-telemetry-chip"><span>Base</span><strong>@profile.BaselineBrierScore.ToString("0.000")</strong></span>
-                            <span class="mp-telemetry-chip"><span>Iso</span><strong>@profile.ValidationBrierScore.ToString("0.000")</strong></span>
-                            <span class="mp-read-badge @(profile.Improvement > 0 ? "mp-read-badge-strong" : "mp-read-badge-avoid")">Delta @profile.Improvement.ToString("+0.000;-0.000;0.000")</span>
-                            <span class="mp-read-badge @(profile.Improvement > 0.0025 ? "mp-read-badge-strong" : "mp-read-badge-caution")">Threshold: &gt; +0.0025</span>
+                            <span class="mp-telemetry-chip"><span>Base (@baselineName)</span><strong>@profile.BaselineBrierScore.ToString("0.0000")</strong></span>
+                            <span class="mp-telemetry-chip"><span>Iso</span><strong>@profile.ValidationBrierScore.ToString("0.0000")</strong></span>
+                            <span class="mp-read-badge @(profile.Improvement > 0 ? "mp-read-badge-strong" : "mp-read-badge-avoid")">Delta @profile.Improvement.ToString("+0.0000;-0.0000;0.0000")</span>
+                            <span class="mp-read-badge @(profile.IsRecommended ? "mp-read-badge-strong" : "mp-read-badge-caution")">Gate: &gt; +0.00015 &amp; p &lt; 0.05</span>
                         </div>
                     </div>
                 }

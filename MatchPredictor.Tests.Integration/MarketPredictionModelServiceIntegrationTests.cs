@@ -133,6 +133,7 @@ public class MarketPredictionModelServiceIntegrationTests
             ShadowSampleCount = 140,
             ShadowBrierScore = 0.19,
             PromotionPValue = 0.008,
+            BaselineVersion = MarketPredictionModelService.CurrentBaselineVersion,
             FeatureSchemaJson = ExpectedBaseFeatureSchemaJson,
             UpdatedAtUtc = promotedAt
         });
@@ -148,6 +149,7 @@ public class MarketPredictionModelServiceIntegrationTests
             IsPromoted = false,
             IsShadow = true,
             ShadowSampleCount = 25,
+            BaselineVersion = MarketPredictionModelService.CurrentBaselineVersion,
             FeatureSchemaJson = ExpectedBaseFeatureSchemaJson,
             UpdatedAtUtc = promotedAt
         });
@@ -409,6 +411,7 @@ public class MarketPredictionModelServiceIntegrationTests
                 Improvement = 0.02,
                 IsPromoted = true,
                 IsShadow = false,
+                BaselineVersion = MarketPredictionModelService.CurrentBaselineVersion,
                 FeatureSchemaJson = ExpectedBaseFeatureSchemaJson,
                 UpdatedAtUtc = now.AddDays(-1)
             },
@@ -446,6 +449,193 @@ public class MarketPredictionModelServiceIntegrationTests
         Assert.DoesNotContain(await context.MarketMlModelProfiles.ToListAsync(), p => p.IsShadow && p.FeatureSchemaJson == "[\"OldSchemaColumn\"]");
         Assert.NotNull(retrainedMarkets);
         Assert.Contains(PredictionMarket.BothTeamsScore, retrainedMarkets!);
+        Assert.Contains(PredictionMarket.Over15Goals, retrainedMarkets!);
         Assert.Contains(PredictionMarket.Over05HalfTime, retrainedMarkets!);
+    }
+
+    [Fact]
+    public async Task LoadEnsembleWeightsByMarketAsync_IgnoresLeagueTierOnlyRows_WhenGlobalRowIsAbsent()
+    {
+        await using var context = CreateContext();
+        context.EnsembleWeightProfiles.AddRange(
+            new EnsembleWeightProfile
+            {
+                Market = PredictionMarket.HomeWin,
+                LeagueTier = "TopTier",
+                BookmakerWeight = 0.3,
+                CalculatorWeight = 0.0,
+                DixonColesWeight = 0.0,
+                MlWeight = 0.8
+            },
+            new EnsembleWeightProfile
+            {
+                Market = PredictionMarket.BothTeamsScore,
+                LeagueTier = "Global",
+                BookmakerWeight = 1.2,
+                CalculatorWeight = 0.6,
+                DixonColesWeight = 0.3,
+                MlWeight = 0.4
+            });
+        await context.SaveChangesAsync();
+
+        var service = new MarketPredictionModelService(context, NullLogger<MarketPredictionModelService>.Instance);
+        var weights = await service.LoadEnsembleWeightsByMarketAsync(CancellationToken.None);
+
+        Assert.False(weights.ContainsKey(PredictionMarket.HomeWin));
+        Assert.True(weights.ContainsKey(PredictionMarket.BothTeamsScore));
+        Assert.Equal("Global", weights[PredictionMarket.BothTeamsScore].LeagueTier);
+    }
+
+    [Fact]
+    public async Task RebuildProfilesAsync_ReEvaluatesChampion_WhenBaselineVersionIsOutdated()
+    {
+        await using var context = CreateContext();
+        context.MarketMlModelProfiles.Add(new MarketMlModelProfile
+        {
+            Market = PredictionMarket.HomeWin,
+            ModelBytes = [1, 2, 3],
+            TrainingSampleCount = 200,
+            HoldoutSampleCount = 60,
+            BaselineBrierScore = 0.2227,
+            CandidateBrierScore = 0.2139,
+            Improvement = 0.0088,
+            IsPromoted = true,
+            IsShadow = false,
+            BaselineVersion = 0, // Pre-fix phantom HomeWin champion
+            FeatureSchemaJson = ExpectedBaseFeatureSchemaJson,
+            UpdatedAtUtc = DateTime.UtcNow.AddDays(-5)
+        });
+        await context.SaveChangesAsync();
+
+        var service = new MarketPredictionModelService(
+            context,
+            NullLogger<MarketPredictionModelService>.Instance,
+            xgFeatureReadiness: null,
+            challengerRetrainOverride: (_, _) => Task.CompletedTask);
+
+        // No training rows exist in this in-memory DB, so re-evaluation drops the outdated phantom champion
+        // instead of blindly preserving it.
+        await service.RebuildProfilesAsync();
+
+        Assert.False(await context.MarketMlModelProfiles.AnyAsync(p => p.Market == PredictionMarket.HomeWin && p.IsPromoted));
+    }
+
+    [Fact]
+    public async Task EvaluateAndSettleShadowPredictionsAsync_SettlesForecastLinkedRows_DeduplicatesFixtures_AndRunsWhenNoUnsettledExist()
+    {
+        await using var context = CreateContext();
+        var trainedAt = new DateTime(2026, 12, 18, 0, 0, 0, DateTimeKind.Utc);
+
+        context.MarketMlModelProfiles.Add(new MarketMlModelProfile
+        {
+            Market = PredictionMarket.AwayWin,
+            ModelBytes = [1, 2, 3],
+            TrainingSampleCount = 200,
+            HoldoutSampleCount = 60,
+            BaselineBrierScore = 0.181,
+            CandidateBrierScore = 0.180,
+            Improvement = 0.001,
+            IsPromoted = false,
+            IsShadow = true,
+            BaselineVersion = MarketPredictionModelService.CurrentBaselineVersion,
+            FeatureSchemaJson = ExpectedBaseFeatureSchemaJson,
+            UpdatedAtUtc = trainedAt
+        });
+
+        // Two revisions for the SAME fixture linked via ForecastObservationId (PredictionId = 0, unpublished forecast)
+        var rev1 = new ForecastObservation
+        {
+            Id = 8001,
+            FixtureKey = "away-win-dup-fixture",
+            League = "Premier League",
+            HomeTeam = "Team A",
+            AwayTeam = "Team B",
+            Market = PredictionMarket.AwayWin,
+            PredictedOutcome = "Away Win",
+            RawProbability = 0.40,
+            CalibratedProbability = 0.40,
+            IsSettled = true,
+            OutcomeOccurred = true,
+            SettledAt = trainedAt.AddHours(6)
+        };
+        var rev2 = new ForecastObservation
+        {
+            Id = 8002,
+            FixtureKey = "away-win-dup-fixture",
+            League = "Premier League",
+            HomeTeam = "Team A",
+            AwayTeam = "Team B",
+            Market = PredictionMarket.AwayWin,
+            PredictedOutcome = "Away Win",
+            RawProbability = 0.42,
+            CalibratedProbability = 0.42,
+            IsSettled = true,
+            OutcomeOccurred = true,
+            SettledAt = trainedAt.AddHours(6)
+        };
+        context.ForecastObservations.AddRange(rev1, rev2);
+
+        context.ModelShadowEvaluations.AddRange(
+            new ModelShadowEvaluation
+            {
+                PredictionId = 0,
+                ForecastObservationId = rev1.Id,
+                FixtureKey = rev1.FixtureKey,
+                Market = PredictionMarket.AwayWin,
+                PredictedOutcome = "Away Win",
+                ChampionCalibratedProbability = 0.40,
+                ChallengerCalibratedProbability = 0.55,
+                IsSettled = false,
+                CapturedAtUtc = trainedAt.AddHours(1)
+            },
+            new ModelShadowEvaluation
+            {
+                PredictionId = 0,
+                ForecastObservationId = rev2.Id,
+                FixtureKey = rev2.FixtureKey,
+                Market = PredictionMarket.AwayWin,
+                PredictedOutcome = "Away Win",
+                ChampionCalibratedProbability = 0.42,
+                ChallengerCalibratedProbability = 0.60,
+                IsSettled = false,
+                CapturedAtUtc = trainedAt.AddHours(2)
+            });
+        await context.SaveChangesAsync();
+
+        var service = new MarketPredictionModelService(context, NullLogger<MarketPredictionModelService>.Instance);
+        await service.EvaluateAndSettleShadowPredictionsAsync();
+
+        var shadow = await context.MarketMlModelProfiles.SingleAsync(p => p.Market == PredictionMarket.AwayWin && p.IsShadow);
+        // Must deduplicate the two revisions for the same fixture to 1 distinct sample using rev2 (latest pre-kickoff)!
+        Assert.Equal(1, shadow.ShadowSampleCount);
+        Assert.Equal(Math.Pow(0.42 - 1.0, 2), shadow.ShadowChampionBrierScore.GetValueOrDefault(), 6);
+        Assert.Equal(Math.Pow(0.60 - 1.0, 2), shadow.ShadowBrierScore.GetValueOrDefault(), 6);
+
+        // Reset ShadowSampleCount to 0 and invoke again with ZERO unsettled rows -> must still re-run gate loop!
+        shadow.ShadowSampleCount = 0;
+        await context.SaveChangesAsync();
+
+        await service.EvaluateAndSettleShadowPredictionsAsync();
+        shadow = await context.MarketMlModelProfiles.SingleAsync(p => p.Market == PredictionMarket.AwayWin && p.IsShadow);
+        Assert.Equal(1, shadow.ShadowSampleCount);
+    }
+
+    [Fact]
+    public void Over15Goals_IsIncludedInMarkets_AndReadSignalParsesOver15()
+    {
+        Assert.Contains(PredictionMarket.Over15Goals, MarketPredictionModelService.Markets);
+
+        var json = JsonSerializer.Serialize(new
+        {
+            market = nameof(PredictionMarket.Over15Goals),
+            calculatorSignal = new { over15 = 0.81 },
+            statisticalSignal = new { over15 = 0.78 },
+            bookmakerSignal = new { over15 = 0.83 }
+        });
+
+        var signals = MarketPredictionModelService.ParseSignals(json, fallback: 0.50);
+        Assert.Equal(0.81, signals.Calculator, 4);
+        Assert.Equal(0.78, signals.Statistical.GetValueOrDefault(), 4);
+        Assert.Equal(0.83, signals.Bookmaker.GetValueOrDefault(), 4);
     }
 }
