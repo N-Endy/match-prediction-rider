@@ -8,6 +8,8 @@ namespace MatchPredictor.Infrastructure.Services;
 
 public sealed class TeamResolutionService : ITeamResolutionService
 {
+    private const string ManualConfirmSourceName = "ManualConfirm";
+
     private readonly ApplicationDbContext _dbContext;
 
     public TeamResolutionService(ApplicationDbContext dbContext)
@@ -20,6 +22,9 @@ public sealed class TeamResolutionService : ITeamResolutionService
         var aliases = await _dbContext.TeamAliases
             .AsNoTracking()
             .Where(alias => alias.NormalizedAlias != string.Empty)
+            .OrderByDescending(alias => alias.SourceName == ManualConfirmSourceName)
+            .ThenByDescending(alias => alias.CreatedAtUtc)
+            .ThenByDescending(alias => alias.Id)
             .ToListAsync(cancellationToken);
 
         var lookup = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -40,17 +45,25 @@ public sealed class TeamResolutionService : ITeamResolutionService
     public async Task SeedAliasesFromExistingDataAsync(CancellationToken cancellationToken = default)
     {
         var existingAliases = await _dbContext.TeamAliases
-            .Select(alias => new { alias.NormalizedAlias, alias.LeagueScope, alias.SourceName })
+            .AsNoTracking()
+            .Select(alias => new { alias.TeamId, alias.NormalizedAlias, alias.LeagueScope, alias.SourceName, alias.CreatedAtUtc, alias.Id })
             .ToListAsync(cancellationToken);
         var existingAliasKeys = existingAliases
             .Select(alias => BuildDuplicateKey(alias.NormalizedAlias, alias.LeagueScope, alias.SourceName))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         var existingTeams = await _dbContext.Teams.ToListAsync(cancellationToken);
+        var teamsById = existingTeams.ToDictionary(team => team.Id);
         var teamsByScopedName = existingTeams.ToDictionary(
             team => BuildDuplicateKey(team.NormalizedName, team.LeagueScope, string.Empty),
             team => team,
             StringComparer.OrdinalIgnoreCase);
+        var preferredTeamIdByScopedAlias = existingAliases
+            .OrderByDescending(alias => string.Equals(alias.SourceName, ManualConfirmSourceName, StringComparison.OrdinalIgnoreCase))
+            .ThenByDescending(alias => alias.CreatedAtUtc)
+            .ThenByDescending(alias => alias.Id)
+            .GroupBy(alias => BuildDuplicateKey(alias.NormalizedAlias, alias.LeagueScope, string.Empty), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.First().TeamId, StringComparer.OrdinalIgnoreCase);
 
         var candidates = await LoadAliasCandidatesAsync(cancellationToken);
         foreach (var candidate in candidates)
@@ -73,7 +86,13 @@ public sealed class TeamResolutionService : ITeamResolutionService
             }
 
             var teamKey = BuildDuplicateKey(normalizedAlias, leagueScope, string.Empty);
-            if (!teamsByScopedName.TryGetValue(teamKey, out var team))
+            Team? team = null;
+            if (preferredTeamIdByScopedAlias.TryGetValue(teamKey, out var preferredTeamId))
+            {
+                teamsById.TryGetValue(preferredTeamId, out team);
+            }
+
+            if (team is null && !teamsByScopedName.TryGetValue(teamKey, out team))
             {
                 team = new Team
                 {
@@ -152,8 +171,21 @@ public sealed class TeamResolutionService : ITeamResolutionService
 
         var team = await FindOrCreateTeamAsync(predictionTeamName, predictionNormalized, leagueScope, cancellationToken);
 
-        await EnsureAliasRowAsync(team, predictionTeamName, predictionNormalized, leagueScope, "ManualConfirm", cancellationToken);
-        await EnsureAliasRowAsync(team, scrapedTeamName, scrapedNormalized, leagueScope, "ManualConfirm", cancellationToken);
+        await EnsureAliasRowAsync(team, predictionTeamName, predictionNormalized, leagueScope, ManualConfirmSourceName, cancellationToken);
+        await EnsureAliasRowAsync(team, scrapedTeamName, scrapedNormalized, leagueScope, ManualConfirmSourceName, cancellationToken);
+
+        var conflictingAutoAliases = await _dbContext.TeamAliases
+            .Where(alias =>
+                alias.NormalizedAlias == scrapedNormalized &&
+                alias.LeagueScope == leagueScope &&
+                alias.TeamId != team.Id &&
+                alias.SourceName != ManualConfirmSourceName)
+            .ToListAsync(cancellationToken);
+
+        foreach (var conflict in conflictingAutoAliases)
+        {
+            conflict.TeamId = team.Id;
+        }
     }
 
     private async Task<Team> FindOrCreateTeamAsync(
@@ -203,15 +235,23 @@ public sealed class TeamResolutionService : ITeamResolutionService
         CancellationToken cancellationToken)
     {
         var boundSource = BoundSourceName(sourceName);
-        var exists = await _dbContext.TeamAliases.AnyAsync(
+        var existing = await _dbContext.TeamAliases.FirstOrDefaultAsync(
             alias =>
                 alias.NormalizedAlias == normalizedAlias &&
                 alias.LeagueScope == leagueScope &&
                 alias.SourceName == boundSource,
             cancellationToken);
 
-        if (exists)
+        if (existing is not null)
         {
+            if (existing.TeamId != team.Id)
+            {
+                existing.TeamId = team.Id;
+                existing.Team = team;
+                existing.Alias = BoundDisplayName(aliasDisplay);
+                existing.CreatedAtUtc = DateTime.UtcNow;
+            }
+
             return;
         }
 

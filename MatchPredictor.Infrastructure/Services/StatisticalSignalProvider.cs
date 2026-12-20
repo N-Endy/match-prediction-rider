@@ -424,6 +424,9 @@ public sealed class StatisticalSignalProvider : IStatisticalSignalProvider
     {
         return _db.TeamAliases
             .AsNoTracking()
+            .OrderByDescending(alias => alias.SourceName == "ManualConfirm")
+            .ThenByDescending(alias => alias.CreatedAtUtc)
+            .ThenByDescending(alias => alias.Id)
             .Select(alias => new
             {
                 alias.TeamId,

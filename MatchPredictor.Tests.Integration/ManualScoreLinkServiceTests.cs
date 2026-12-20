@@ -622,6 +622,103 @@ public class ManualScoreLinkServiceTests
         Assert.Contains(set.Candidates, candidate => candidate.SourceName == "AiScore" && candidate.SourceRowId == ai.Id);
     }
 
+    [Fact]
+    public async Task TeamResolution_ManualConfirmWinsLookup_UnifiesAutoAliases_AndSurvivesSeed()
+    {
+        await using var context = CreateContext();
+        var league = "Ukraine Persha Liga";
+        var leagueScope = TeamNameNormalizer.NormalizeLeagueScope(league);
+        var predNorm = TeamNameNormalizer.NormalizeAlias("Lokomotiv Kyiv");
+        var scrapedNorm = TeamNameNormalizer.NormalizeAlias("Lokomotyv Kyiv");
+
+        // Pre-seed two conflicting teams (the real production bug: ScoreFeed/AiScore created a separate TeamId)
+        var predTeam = new Team
+        {
+            Id = 100,
+            Name = "Lokomotiv Kyiv",
+            NormalizedName = predNorm,
+            LeagueScope = leagueScope,
+            CreatedAtUtc = DateTime.UtcNow.AddDays(-10)
+        };
+        var scrapedTeam = new Team
+        {
+            Id = 200,
+            Name = "Lokomotyv Kyiv",
+            NormalizedName = scrapedNorm,
+            LeagueScope = leagueScope,
+            CreatedAtUtc = DateTime.UtcNow.AddDays(-10)
+        };
+        context.Teams.AddRange(predTeam, scrapedTeam);
+        context.TeamAliases.AddRange(
+            new TeamAlias
+            {
+                TeamId = 100,
+                Alias = "Lokomotiv Kyiv",
+                NormalizedAlias = predNorm,
+                LeagueScope = leagueScope,
+                SourceName = "sports-ai.dev",
+                CreatedAtUtc = DateTime.UtcNow.AddDays(-9)
+            },
+            new TeamAlias
+            {
+                TeamId = 200,
+                Alias = "Lokomotyv Kyiv",
+                NormalizedAlias = scrapedNorm,
+                LeagueScope = leagueScope,
+                SourceName = "ScoreFeed",
+                CreatedAtUtc = DateTime.UtcNow.AddDays(-9)
+            });
+        await context.SaveChangesAsync();
+
+        var resolution = new TeamResolutionService(context);
+
+        // 1. Even if an older conflicting row exists alongside ManualConfirm, LoadAliasLookupAsync must prefer ManualConfirm
+        context.TeamAliases.Add(new TeamAlias
+        {
+            TeamId = 100,
+            Alias = "Lokomotyv Kyiv",
+            NormalizedAlias = scrapedNorm,
+            LeagueScope = leagueScope,
+            SourceName = "ManualConfirm",
+            CreatedAtUtc = DateTime.UtcNow.AddDays(-1)
+        });
+        await context.SaveChangesAsync();
+
+        var lookupBeforeUnify = await resolution.LoadAliasLookupAsync();
+        var scopedScrapedKey = TeamNameNormalizer.BuildAliasKey(scrapedNorm, leagueScope);
+        Assert.Equal(100, lookupBeforeUnify[scopedScrapedKey]);
+
+        // 2. EnsureManualConfirmAliasesAsync unifies the conflicting auto-seeded ScoreFeed alias to TeamId 100
+        await resolution.EnsureManualConfirmAliasesAsync(
+            "Lokomotiv Kyiv",
+            "Agrobiznes",
+            "Lokomotyv Kyiv",
+            "Agrobiznes",
+            league);
+
+        var scoreFeedAlias = await context.TeamAliases.SingleAsync(a =>
+            a.NormalizedAlias == scrapedNorm && a.SourceName == "ScoreFeed");
+        Assert.Equal(100, scoreFeedAlias.TeamId);
+
+        // 3. Subsequent SeedAliasesFromExistingDataAsync must attach new source rows to TeamId 100, not re-split to 200
+        context.AiScoreMatchScores.Add(new AiScoreMatchScore
+        {
+            MatchTime = DateTime.UtcNow.AddDays(-1),
+            League = league,
+            HomeTeam = "Lokomotyv Kyiv",
+            AwayTeam = "Agrobiznes",
+            Score = "1:0",
+            SourceEventId = "aiscore-loko-seed-check"
+        });
+        await context.SaveChangesAsync();
+
+        await resolution.SeedAliasesFromExistingDataAsync();
+
+        var aiScoreAlias = await context.TeamAliases.SingleAsync(a =>
+            a.NormalizedAlias == scrapedNorm && a.SourceName == "AiScore");
+        Assert.Equal(100, aiScoreAlias.TeamId);
+    }
+
     private static ScoreNearMissHint AssertSingleHint(
         IReadOnlyDictionary<int, ScoreNearMissHintSet> hints,
         int predictionId)
