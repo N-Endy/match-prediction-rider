@@ -134,4 +134,68 @@ public class BookmakerShrinkageTuningServiceTests
         // Stronger alpha (0.35) pulls TopTier closer to bookmaker (0.45) than Global fallback (0.10).
         Assert.True(topTierProb < secondaryProb);
     }
+
+    [Fact]
+    public async Task RebuildProfilesAsync_PromotesSparseDivergentSubset_AndReadsPreShrinkageProbability()
+    {
+        await using var context = CreateContext();
+        var baseTime = DateTime.UtcNow.AddDays(-60);
+
+        // 500 samples where only 6% (30 total -> ~9-12 in holdout; use 40 divergent -> ~12+ in holdout)
+        // diverge by > +10%, mimicking realistic production prevalence (~1-8%).
+        for (var i = 0; i < 500; i++)
+        {
+            var isDivergent = i % 10 == 0; // 50 divergent total -> 15 in 30% holdout
+            var bookmakerProb = 0.40;
+            var preShrinkageProb = isDivergent ? 0.72 : 0.42;
+            // Already-shrunk CalibratedProbability stored on ForecastObservation must NOT hide the true pre-shrinkage gap
+            var storedCalibratedProb = isDivergent ? 0.56 : 0.42;
+            // On divergent rows, true hit rate matches bookmaker (~33% here, well below 72%)
+            var outcome = isDivergent ? (i % 30 == 0) : (i % 5 < 2);
+
+            context.ForecastObservations.Add(new ForecastObservation
+            {
+                Market = PredictionMarket.HomeWin,
+                FixtureKey = $"sparse-shrink-{i}",
+                League = "England - Premier League",
+                MatchLocalDate = DateOnly.FromDateTime(baseTime.AddHours(i * 2)),
+                PredictedOutcome = "Home Win",
+                RawProbability = preShrinkageProb,
+                CorrectedProbability = preShrinkageProb,
+                CalibratedProbability = storedCalibratedProb,
+                OutcomeOccurred = outcome,
+                IsSettled = true,
+                IsCurrentRevision = true,
+                SettledAt = baseTime.AddHours(i * 2),
+                CreatedAt = baseTime.AddHours(i * 2 - 1),
+                FeatureContributionsJson = JsonSerializer.Serialize(new
+                {
+                    bookmakerSignal = new { homeWin = bookmakerProb },
+                    preShrinkageProbability = preShrinkageProb
+                })
+            });
+        }
+
+        await context.SaveChangesAsync();
+
+        var service = new BookmakerShrinkageTuningService(context, NullLogger<BookmakerShrinkageTuningService>.Instance);
+        await service.RebuildProfilesAsync();
+
+        var globalProfile = await context.DisagreementShrinkageProfiles
+            .SingleAsync(p => p.Market == PredictionMarket.HomeWin && p.LeagueTier == "Global");
+
+        Assert.True(globalProfile.IsPromoted);
+        Assert.True(globalProfile.CandidateHoldoutBrier < globalProfile.BaselineHoldoutBrier);
+
+        // Negative gap must NEVER be pushed upward even when significant feature drift is active
+        var conservativeProb = service.ApplyShrinkage(
+            PredictionMarket.HomeWin,
+            calibratedProbability: 0.40,
+            bookmakerProbability: 0.58,
+            hasSignificantDrift: true,
+            out var negativeGapApplied);
+
+        Assert.False(negativeGapApplied);
+        Assert.Equal(0.40, conservativeProb, 6);
+    }
 }

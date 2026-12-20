@@ -105,4 +105,120 @@ public class TipsterEpisodicMemoryServiceTests
         Assert.NotEmpty(memory.PillarBreakdown);
         Assert.NotEmpty(memory.EngineBreakdown);
     }
+
+    [Fact]
+    public async Task SettlePendingOperationsTicketsAsync_ResolvesSupersededRevisions_AndVoidsStaleLiveLegs()
+    {
+        await using var db = CreateContext();
+        var oldSlateDate = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-5);
+
+        // Superseded prediction (IsCurrentRevision=false, unsettled) vs settled current sibling
+        db.Predictions.AddRange(
+            new Prediction
+            {
+                Id = 950,
+                FixtureKey = "fx-superseded",
+                HomeTeam = "Rijeka",
+                AwayTeam = "Lokomotiva",
+                League = "HNL",
+                MatchLocalDate = oldSlateDate,
+                Date = oldSlateDate.ToString("dd-MM-yyyy"),
+                Time = "17:00",
+                PredictionCategory = "StraightWin",
+                PredictedOutcome = "Home Win",
+                IsCurrentRevision = false,
+                WasPublished = true
+            },
+            new Prediction
+            {
+                Id = 951,
+                FixtureKey = "fx-superseded",
+                HomeTeam = "Rijeka",
+                AwayTeam = "Lokomotiva",
+                League = "HNL",
+                MatchLocalDate = oldSlateDate,
+                Date = oldSlateDate.ToString("dd-MM-yyyy"),
+                Time = "17:00",
+                PredictionCategory = "StraightWin",
+                PredictedOutcome = "Home Win",
+                IsCurrentRevision = true,
+                WasPublished = true,
+                ActualScore = "2:0",
+                ActualOutcome = "Home Win"
+            },
+            new Prediction
+            {
+                Id = 952,
+                FixtureKey = "fx-stale-live",
+                HomeTeam = "Al Sulaibikhat",
+                AwayTeam = "Al Tadamon",
+                League = "Kuwait Premier",
+                MatchLocalDate = oldSlateDate,
+                Date = oldSlateDate.ToString("dd-MM-yyyy"),
+                Time = "17:00",
+                PredictionCategory = "Over2.5Goals",
+                PredictedOutcome = "Over 2.5",
+                IsCurrentRevision = true,
+                WasPublished = true,
+                IsLive = true,
+                ActualScore = "0:0",
+                ActualOutcome = null
+            });
+
+        var dossier = new OperationsDossierRecord
+        {
+            SlateDate = oldSlateDate,
+            EngineMode = "Autonomous Reasoning Agent",
+            GeneratedAtUtc = DateTime.UtcNow.AddDays(-5)
+        };
+        var ticket = new OperationsTicketRecord
+        {
+            SlateDate = oldSlateDate,
+            PillarKind = OperationsPillarKind.Compounder,
+            Title = "Superseded + Stale Leg Ticket",
+            EngineMode = "Autonomous Reasoning Agent",
+            RecommendedUnits = 2.0m,
+            CombinedOdds = 3.20m,
+            Status = "Pending",
+            Legs =
+            [
+                new OperationsTicketLegRecord
+                {
+                    PredictionId = 950,
+                    FixtureKey = "fx-superseded",
+                    HomeTeam = "Rijeka",
+                    AwayTeam = "Lokomotiva",
+                    Market = "1X2",
+                    PredictedOutcome = "Home Win",
+                    Odds = 1.60m,
+                    Status = "Pending"
+                },
+                new OperationsTicketLegRecord
+                {
+                    PredictionId = 952,
+                    FixtureKey = "fx-stale-live",
+                    HomeTeam = "Al Sulaibikhat",
+                    AwayTeam = "Al Tadamon",
+                    Market = "Over 2.5",
+                    PredictedOutcome = "Over 2.5",
+                    Odds = 2.00m,
+                    Status = "Pending"
+                }
+            ]
+        };
+        dossier.Tickets.Add(ticket);
+        db.OperationsDossierRecords.Add(dossier);
+        await db.SaveChangesAsync();
+
+        var service = new TipsterEpisodicMemoryService(db, NullLogger<TipsterEpisodicMemoryService>.Instance);
+        var settled = await service.SettlePendingOperationsTicketsAsync();
+
+        Assert.Equal(1, settled);
+        var updatedTicket = await db.OperationsTicketRecords.Include(t => t.Legs).SingleAsync();
+        Assert.Equal("Won", updatedTicket.Status);
+        Assert.Equal("Won", updatedTicket.Legs.Single(l => l.PredictionId == 950).Status);
+        Assert.Equal("Void", updatedTicket.Legs.Single(l => l.PredictionId == 952).Status);
+        // Effective odds = 1.60 only (void leg excluded), PnL = 2.0 * (1.60 - 1.0) = +1.20u
+        Assert.Equal(1.20m, updatedTicket.RealizedUnitsPnl);
+    }
 }

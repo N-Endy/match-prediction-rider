@@ -33,6 +33,7 @@ public sealed class TipsterEpisodicMemoryService : ITipsterEpisodicMemoryService
         }
 
         var nowUtc = DateTime.UtcNow;
+        var staleVoidCutoffDate = DateTimeProvider.GetLocalDate().AddDays(-2);
         var predictionIds = pendingTickets
             .SelectMany(t => t.Legs)
             .Select(l => l.PredictionId)
@@ -45,6 +46,34 @@ public sealed class TipsterEpisodicMemoryService : ITipsterEpisodicMemoryService
                 .AsNoTracking()
                 .Where(p => predictionIds.Contains(p.Id))
                 .ToDictionaryAsync(p => p.Id, ct);
+
+        var unresolvedFixtureKeys = predictionsById.Values
+            .Where(p => !IsVoidOrPostponed(p) && !ForecastEvaluationService.IsPredictionCompletedForAnalytics(p))
+            .Select(p => p.FixtureKey)
+            .Where(k => !string.IsNullOrWhiteSpace(k))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var siblingPredictionsByKey = new Dictionary<string, Prediction>(StringComparer.OrdinalIgnoreCase);
+        if (unresolvedFixtureKeys.Count > 0)
+        {
+            var siblings = await _dbContext.Predictions
+                .AsNoTracking()
+                .Where(p => unresolvedFixtureKeys.Contains(p.FixtureKey))
+                .ToListAsync(ct);
+
+            foreach (var group in siblings.GroupBy(
+                         p => BuildPredictionSiblingKey(p.FixtureKey, p.PredictionCategory, p.PredictedOutcome),
+                         StringComparer.OrdinalIgnoreCase))
+            {
+                var best = group
+                    .OrderByDescending(p => ForecastEvaluationService.IsPredictionCompletedForAnalytics(p) || IsVoidOrPostponed(p))
+                    .ThenByDescending(p => p.IsCurrentRevision)
+                    .ThenByDescending(p => p.Id)
+                    .First();
+                siblingPredictionsByKey[group.Key] = best;
+            }
+        }
 
         var settledTickets = 0;
 
@@ -61,21 +90,38 @@ public sealed class TipsterEpisodicMemoryService : ITipsterEpisodicMemoryService
 
             foreach (var leg in ticket.Legs.Where(l => l.Status == "Pending"))
             {
-                if (!predictionsById.TryGetValue(leg.PredictionId, out var prediction))
+                predictionsById.TryGetValue(leg.PredictionId, out var prediction);
+                if (prediction is not null &&
+                    !IsVoidOrPostponed(prediction) &&
+                    !ForecastEvaluationService.IsPredictionCompletedForAnalytics(prediction) &&
+                    !string.IsNullOrWhiteSpace(prediction.FixtureKey))
                 {
-                    continue;
+                    var siblingKey = BuildPredictionSiblingKey(
+                        prediction.FixtureKey,
+                        prediction.PredictionCategory,
+                        prediction.PredictedOutcome);
+                    if (siblingPredictionsByKey.TryGetValue(siblingKey, out var sibling) &&
+                        (ForecastEvaluationService.IsPredictionCompletedForAnalytics(sibling) || IsVoidOrPostponed(sibling)))
+                    {
+                        prediction = sibling;
+                    }
                 }
 
-                if (IsVoidOrPostponed(prediction))
+                if (prediction is not null && IsVoidOrPostponed(prediction))
                 {
                     leg.Status = "Void";
                     leg.SettledAtUtc = nowUtc;
                 }
-                else if (ForecastEvaluationService.IsPredictionCompletedForAnalytics(prediction))
+                else if (prediction is not null && ForecastEvaluationService.IsPredictionCompletedForAnalytics(prediction))
                 {
                     leg.Status = ForecastEvaluationService.IsPredictionCorrectForAnalytics(prediction)
                         ? "Won"
                         : "Lost";
+                    leg.SettledAtUtc = nowUtc;
+                }
+                else if (ticket.SlateDate <= staleVoidCutoffDate)
+                {
+                    leg.Status = "Void";
                     leg.SettledAtUtc = nowUtc;
                 }
             }
@@ -226,6 +272,9 @@ public sealed class TipsterEpisodicMemoryService : ITipsterEpisodicMemoryService
                 ? $"{latestDrift.TopDriftedFeature} PSI {latestDrift.MaxPsi:0.000}: {latestDrift.RecommendedAction}"
                 : null);
     }
+
+    private static string BuildPredictionSiblingKey(string fixtureKey, string category, string outcome) =>
+        $"{fixtureKey.Trim()}|{category.Trim()}|{outcome.Trim()}";
 
     private static bool IsVoidOrPostponed(Prediction prediction)
     {

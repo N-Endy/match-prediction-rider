@@ -196,6 +196,7 @@ public class ForecastEvaluationService : IForecastEvaluationService
             AppendContributionGroup(items, root, "modelOutputs", "Model");
             AppendContributionGroup(items, root, "bookmakerSignal", "Bookmaker");
             AppendContributionGroup(items, root, "statisticalSignal", "Statistical");
+            AppendContributionGroup(items, root, "calculatorSignal", "Calculator");
             if (root.TryGetProperty("mlSignal", out var mlProp) &&
                 mlProp.ValueKind == JsonValueKind.Number &&
                 mlProp.TryGetDouble(out var mlValue))

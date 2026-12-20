@@ -64,8 +64,11 @@ public class DixonColesModelTests
         Assert.Equal(1.0, prediction.HomeWin + prediction.Draw + prediction.AwayWin, 6);
         // Over + Under must sum to 1.
         Assert.Equal(1.0, prediction.Over25 + prediction.Under25, 6);
+        // Over 1.5 must be computed from the scoreline matrix and strictly exceed Over 2.5.
+        Assert.InRange(prediction.Over15, prediction.Over25, 1.0);
+        Assert.True(prediction.Over15 > prediction.Over25);
         Assert.All(
-            new[] { prediction.HomeWin, prediction.Draw, prediction.AwayWin, prediction.Over25, prediction.Btts },
+            new[] { prediction.HomeWin, prediction.Draw, prediction.AwayWin, prediction.Over25, prediction.Over15, prediction.Btts },
             value => Assert.InRange(value, 0.0, 1.0));
     }
 

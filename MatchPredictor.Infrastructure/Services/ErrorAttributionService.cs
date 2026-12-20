@@ -76,6 +76,7 @@ public sealed class ErrorAttributionService : IErrorAttributionService
         var todayLocal = DateTimeProvider.GetLocalDate();
         var sliceStart = todayLocal.AddDays(-SliceWindowDays);
         var repairedCount = await RepairCorruptedSignalAttributionsAsync(sliceStart, ct);
+        await BackfillMissingOddsAsync(sliceStart, ct);
         var recentAttributions = await _dbContext.PredictionErrorAttributions
             .AsNoTracking()
             .Where(item => item.MatchLocalDate >= sliceStart)
@@ -294,9 +295,10 @@ public sealed class ErrorAttributionService : IErrorAttributionService
                 .AsNoTracking()
                 .Where(p =>
                     (runIds.Count > 0 && runIds.Contains(p.PredictionRunId)) ||
-                    (p.IsCurrentRevision && fixtureKeys.Contains(p.FixtureKey)))
+                    (fixtureKeys.Count > 0 && fixtureKeys.Contains(p.FixtureKey)))
                 .ToListAsync(ct);
 
+        var predictionById = predictions.ToDictionary(p => p.Id);
         var predictionByRunKey = predictions
             .GroupBy(p => BuildPredictionLookupKey(p.PredictionRunId, p.FixtureKey, p.PredictionCategory, p.PredictedOutcome), StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
@@ -324,6 +326,22 @@ public sealed class ErrorAttributionService : IErrorAttributionService
             .Where(s => s.SnapshotKind == PredictionOddsSnapshotKind.Close)
             .GroupBy(s => s.PredictionId)
             .ToDictionary(g => g.Key, g => g.OrderByDescending(s => s.CapturedAtUtc).First().DecimalOdds);
+        var publishOddsByFixtureMarket = oddsSnapshots
+            .Where(s => s.SnapshotKind == PredictionOddsSnapshotKind.Publish && predictionById.ContainsKey(s.PredictionId))
+            .GroupBy(s =>
+            {
+                var p = predictionById[s.PredictionId];
+                return BuildFixtureMarketKey(p.FixtureKey, p.PredictionCategory, p.PredictedOutcome);
+            }, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.OrderBy(s => s.CapturedAtUtc).First().DecimalOdds, StringComparer.OrdinalIgnoreCase);
+        var closeOddsByFixtureMarket = oddsSnapshots
+            .Where(s => s.SnapshotKind == PredictionOddsSnapshotKind.Close && predictionById.ContainsKey(s.PredictionId))
+            .GroupBy(s =>
+            {
+                var p = predictionById[s.PredictionId];
+                return BuildFixtureMarketKey(p.FixtureKey, p.PredictionCategory, p.PredictedOutcome);
+            }, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(s => s.CapturedAtUtc).First().DecimalOdds, StringComparer.OrdinalIgnoreCase);
 
         var confirmedLineupFixtures = fixtureKeys.Count == 0
             ? []
@@ -352,15 +370,15 @@ public sealed class ErrorAttributionService : IErrorAttributionService
                     BuildPredictionLookupKey(forecast.PredictionRunId, forecast.FixtureKey, category, forecast.PredictedOutcome),
                     out matchedPrediction);
             }
-            matchedPrediction ??= predictionByFixtureKey.GetValueOrDefault(
-                BuildFixtureMarketKey(forecast.FixtureKey, category, forecast.PredictedOutcome));
+            var fixtureMarketKey = BuildFixtureMarketKey(forecast.FixtureKey, category, forecast.PredictedOutcome);
+            matchedPrediction ??= predictionByFixtureKey.GetValueOrDefault(fixtureMarketKey);
 
             double? publishOdds = matchedPrediction is not null && publishOddsByPrediction.TryGetValue(matchedPrediction.Id, out var pub)
                 ? pub
-                : null;
+                : (publishOddsByFixtureMarket.TryGetValue(fixtureMarketKey, out var siblingPub) ? siblingPub : null);
             double? closeOdds = matchedPrediction is not null && closeOddsByPrediction.TryGetValue(matchedPrediction.Id, out var cls)
                 ? cls
-                : null;
+                : (closeOddsByFixtureMarket.TryGetValue(fixtureMarketKey, out var siblingCls) ? siblingCls : null);
             var clvPercent = BetPricingMath.CalculateClosingLineValuePercent(publishOdds, closeOdds);
 
             var signals = ParseSignals(forecast);
@@ -571,7 +589,7 @@ public sealed class ErrorAttributionService : IErrorAttributionService
                 SampleCount = row.SampleCount,
                 HitRate = row.HitRate,
                 ExpectedProbability = 0.0,
-                CalibrationBias = 0.0,
+                CalibrationBias = row.MatchedBlendedBrierDelta ?? 0.0,
                 BrierScore = row.AverageBrierLoss,
                 FlatStakeRoiPercent = null,
                 AverageClvPercent = null,
@@ -807,7 +825,7 @@ public sealed class ErrorAttributionService : IErrorAttributionService
         void AddSignalRow(string name, Func<PredictionErrorAttribution, double?> lossSelector)
         {
             var valid = items
-                .Select(item => (item.OutcomeOccurred, Loss: lossSelector(item)))
+                .Select(item => (item.OutcomeOccurred, Loss: lossSelector(item), item.BlendedBrierLoss))
                 .Where(pair => pair.Loss.HasValue)
                 .ToList();
             if (valid.Count == 0)
@@ -815,11 +833,18 @@ public sealed class ErrorAttributionService : IErrorAttributionService
                 return;
             }
 
+            var avgLoss = valid.Average(pair => pair.Loss!.Value);
+            var matchedBlendedLoss = valid.Average(pair => pair.BlendedBrierLoss);
+            double? matchedDelta = string.Equals(name, "Blended", StringComparison.Ordinal)
+                ? null
+                : Math.Round(avgLoss - matchedBlendedLoss, 4);
+
             rows.Add(new SubModelLeaderboardRow(
                 SignalName: name,
                 SampleCount: valid.Count,
-                AverageBrierLoss: Math.Round(valid.Average(pair => pair.Loss!.Value), 4),
-                HitRate: Math.Round(valid.Average(pair => pair.OutcomeOccurred ? 1.0 : 0.0), 4)));
+                AverageBrierLoss: Math.Round(avgLoss, 4),
+                HitRate: Math.Round(valid.Average(pair => pair.OutcomeOccurred ? 1.0 : 0.0), 4),
+                MatchedBlendedBrierDelta: matchedDelta));
         }
 
         AddSignalRow("Blended", item => item.BlendedBrierLoss);
@@ -828,7 +853,10 @@ public sealed class ErrorAttributionService : IErrorAttributionService
         AddSignalRow("ML", item => item.MlBrierLoss);
         AddSignalRow("Calculator", item => item.CalculatorBrierLoss);
 
-        return rows.OrderBy(row => row.AverageBrierLoss).ToList();
+        return rows
+            .OrderBy(row => row.MatchedBlendedBrierDelta ?? 0.0)
+            .ThenBy(row => row.AverageBrierLoss)
+            .ToList();
     }
 
     private async Task ReplaceBiasSliceReportsAsync(
@@ -1142,6 +1170,122 @@ public sealed class ErrorAttributionService : IErrorAttributionService
         await _dbContext.SaveChangesAsync(ct);
         _logger.LogInformation("Repaired {Count} error attribution row(s) with uninitialized 0/1 sub-signal defaults.", corrupted.Count);
         return corrupted.Count;
+    }
+
+    private async Task<int> BackfillMissingOddsAsync(DateOnly sliceStart, CancellationToken ct)
+    {
+        var missingOddsRows = await _dbContext.PredictionErrorAttributions
+            .Where(item =>
+                item.MatchLocalDate >= sliceStart &&
+                (item.PublishDecimalOdds == null || item.CloseDecimalOdds == null))
+            .ToListAsync(ct);
+
+        if (missingOddsRows.Count == 0)
+        {
+            return 0;
+        }
+
+        var fixtureKeys = missingOddsRows
+            .Select(item => item.FixtureKey)
+            .Where(key => !string.IsNullOrWhiteSpace(key))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (fixtureKeys.Count == 0)
+        {
+            return 0;
+        }
+
+        var predictions = await _dbContext.Predictions
+            .AsNoTracking()
+            .Where(p => fixtureKeys.Contains(p.FixtureKey))
+            .Select(p => new { p.Id, p.FixtureKey, p.PredictionCategory, p.PredictedOutcome })
+            .ToListAsync(ct);
+
+        if (predictions.Count == 0)
+        {
+            return 0;
+        }
+
+        var predictionById = predictions.ToDictionary(p => p.Id);
+        var predictionIds = predictions.Select(p => p.Id).ToList();
+        var oddsSnapshots = await _dbContext.PredictionOddsSnapshots
+            .AsNoTracking()
+            .Where(s =>
+                predictionIds.Contains(s.PredictionId) &&
+                s.DecimalOdds > 1.0 &&
+                (s.SnapshotKind == PredictionOddsSnapshotKind.Publish || s.SnapshotKind == PredictionOddsSnapshotKind.Close))
+            .ToListAsync(ct);
+
+        if (oddsSnapshots.Count == 0)
+        {
+            return 0;
+        }
+
+        var publishByFixtureMarket = oddsSnapshots
+            .Where(s => s.SnapshotKind == PredictionOddsSnapshotKind.Publish && predictionById.ContainsKey(s.PredictionId))
+            .GroupBy(s =>
+            {
+                var p = predictionById[s.PredictionId];
+                return BuildFixtureMarketKey(p.FixtureKey, p.PredictionCategory, p.PredictedOutcome);
+            }, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.OrderBy(s => s.CapturedAtUtc).First().DecimalOdds, StringComparer.OrdinalIgnoreCase);
+
+        var closeByFixtureMarket = oddsSnapshots
+            .Where(s => s.SnapshotKind == PredictionOddsSnapshotKind.Close && predictionById.ContainsKey(s.PredictionId))
+            .GroupBy(s =>
+            {
+                var p = predictionById[s.PredictionId];
+                return BuildFixtureMarketKey(p.FixtureKey, p.PredictionCategory, p.PredictedOutcome);
+            }, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(s => s.CapturedAtUtc).First().DecimalOdds, StringComparer.OrdinalIgnoreCase);
+
+        var updatedCount = 0;
+        foreach (var row in missingOddsRows)
+        {
+            var key = BuildFixtureMarketKey(row.FixtureKey, row.Market.ToCategory(), row.PredictedOutcome);
+            var changed = false;
+
+            if (!row.PublishDecimalOdds.HasValue && publishByFixtureMarket.TryGetValue(key, out var siblingPub))
+            {
+                row.PublishDecimalOdds = siblingPub;
+                changed = true;
+            }
+
+            if (!row.CloseDecimalOdds.HasValue && closeByFixtureMarket.TryGetValue(key, out var siblingCls))
+            {
+                row.CloseDecimalOdds = siblingCls;
+                changed = true;
+            }
+
+            if (!changed)
+            {
+                continue;
+            }
+
+            row.ClvPercent = BetPricingMath.CalculateClosingLineValuePercent(row.PublishDecimalOdds, row.CloseDecimalOdds);
+            row.PrimaryFailureTag = ClassifyPrimaryFailureTag(
+                outcomeOccurred: row.OutcomeOccurred,
+                riskLevel: row.RiskLevelAtPublish,
+                recommendPublish: row.RecommendPublishAtPublish,
+                clvPercent: row.ClvPercent,
+                modelVsBookmakerGap: row.ModelVsBookmakerGap,
+                blendedLoss: row.BlendedBrierLoss,
+                bookmakerLoss: row.BookmakerBrierLoss,
+                statisticalLoss: row.StatisticalBrierLoss,
+                mlLoss: row.MlBrierLoss,
+                hasStatisticalSignal: row.StatisticalProbability.HasValue,
+                lineupAdjusted: row.LineupAdjustedAtPublish);
+            updatedCount++;
+        }
+
+        if (updatedCount > 0)
+        {
+            await _dbContext.SaveChangesAsync(ct);
+            _logger.LogInformation("Backfilled sibling-revision publish/close odds on {Count} error attribution row(s).", updatedCount);
+        }
+
+        return updatedCount;
     }
 
     private static bool IsBttsNoOutcome(string? outcome)

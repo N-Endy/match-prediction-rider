@@ -10,7 +10,8 @@ public sealed record SubModelLeaderboardRow(
     string SignalName,
     int SampleCount,
     double AverageBrierLoss,
-    double HitRate);
+    double HitRate,
+    double? MatchedBlendedBrierDelta = null);
 
 public sealed record PipelineLayerBrierRow(
     string StageName,

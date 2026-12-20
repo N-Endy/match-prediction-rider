@@ -15,7 +15,9 @@ public sealed class BookmakerShrinkageTuningService : IBookmakerShrinkageTuningS
     private const double RecencyHalfLifeDays = 30.0;
     private const int MinimumTrainingSamples = 80;
     private const int MinimumHoldoutSamples = 30;
-    private const double MinimumBrierImprovement = 0.0015;
+    private const int MinimumDivergentHoldoutSamples = 10;
+    private const double MinimumDivergentBrierImprovement = 0.0025;
+    private const double PromotionAlpha = ModelPromotionGate.DefaultAlpha;
     private const double DefaultDivergenceThreshold = 0.10;
     private const double DefaultDriftBonusAlpha = 0.10;
     private const double MaxEffectiveAlpha = 0.45;
@@ -122,7 +124,7 @@ public sealed class BookmakerShrinkageTuningService : IBookmakerShrinkageTuningS
 
         var effectiveDrift = hasSignificantDrift || IsSignificantDriftRecentlyActive();
         var gap = calibratedProbability - bookmakerProbability.Value;
-        if (gap <= profile.DivergenceThreshold && !effectiveDrift)
+        if (gap <= 0.0 || (gap <= profile.DivergenceThreshold && !effectiveDrift))
         {
             return calibratedProbability;
         }
@@ -244,8 +246,34 @@ public sealed class BookmakerShrinkageTuningService : IBookmakerShrinkageTuningS
 
         var baselineBrier = EvaluateHoldoutBrier(holdout, alpha: 0.0);
         var candidateBrier = EvaluateHoldoutBrier(holdout, bestAlpha);
-        var improvement = baselineBrier - candidateBrier;
-        var isPromoted = improvement >= MinimumBrierImprovement && candidateBrier < baselineBrier;
+
+        var divergentHoldout = holdout
+            .Where(s => (s.ModelProbability - s.BookmakerProbability) > DefaultDivergenceThreshold)
+            .ToList();
+
+        var isPromoted = false;
+        if (divergentHoldout.Count >= MinimumDivergentHoldoutSamples && candidateBrier < baselineBrier)
+        {
+            var baselineDivergentLosses = new List<double>(divergentHoldout.Count);
+            var candidateDivergentLosses = new List<double>(divergentHoldout.Count);
+
+            foreach (var sample in divergentHoldout)
+            {
+                var outcome = sample.Outcome ? 1.0 : 0.0;
+                var baseProb = ApplyToSample(sample, 0.0);
+                var candidateProb = ApplyToSample(sample, bestAlpha);
+                baselineDivergentLosses.Add(Math.Pow(baseProb - outcome, 2));
+                candidateDivergentLosses.Add(Math.Pow(candidateProb - outcome, 2));
+            }
+
+            var gate = ModelPromotionGate.Evaluate(
+                baselineDivergentLosses,
+                candidateDivergentLosses,
+                minSamples: MinimumDivergentHoldoutSamples,
+                alpha: PromotionAlpha);
+
+            isPromoted = gate.ShouldPromote && gate.Improvement >= MinimumDivergentBrierImprovement;
+        }
 
         return new DisagreementShrinkageProfile
         {
@@ -413,8 +441,13 @@ public sealed class BookmakerShrinkageTuningService : IBookmakerShrinkageTuningS
                 return null;
             }
 
+            var preShrinkage = ReadNumber(root, "preShrinkageProbability");
+            var modelProbability = preShrinkage is > 0.0 and < 1.0
+                ? preShrinkage.Value
+                : forecast.CalibratedProbability;
+
             return new ShrinkageSample(
-                ModelProbability: Math.Clamp(forecast.CalibratedProbability, 1e-6, 1.0 - 1e-6),
+                ModelProbability: Math.Clamp(modelProbability, 1e-6, 1.0 - 1e-6),
                 BookmakerProbability: Math.Clamp(bkProb.Value, 1e-6, 1.0 - 1e-6),
                 Outcome: forecast.OutcomeOccurred == true,
                 Weight: RecencyWeighting.CalculateWeight(forecast.SettledAt ?? forecast.CreatedAt, RecencyHalfLifeDays),

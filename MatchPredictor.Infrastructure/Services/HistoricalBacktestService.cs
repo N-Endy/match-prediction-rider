@@ -63,49 +63,101 @@ public sealed class HistoricalBacktestService : IHistoricalBacktestService
             .GroupBy(snapshot => snapshot.FixtureKey, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(group => group.Key, group => group.OrderBy(snapshot => snapshot.CapturedAtUtc).ToList(), StringComparer.OrdinalIgnoreCase);
 
-        var predictionRunIds = pointInTime
-            .Select(forecast => forecast.PredictionRunId)
-            .Where(id => id != Guid.Empty)
-            .Distinct()
-            .ToList();
-
-        var predictionOddsSnapshots = predictionRunIds.Count == 0
+        var predictionOddsSnapshots = fixtureKeys.Count == 0
             ? []
             : await (from s in _dbContext.PredictionOddsSnapshots.AsNoTracking()
-                     where predictionRunIds.Contains(s.PredictionRunId) &&
-                           s.SnapshotKind == PredictionOddsSnapshotKind.Publish
+                     where s.DecimalOdds > 1.0 &&
+                           (s.SnapshotKind == PredictionOddsSnapshotKind.Publish || s.SnapshotKind == PredictionOddsSnapshotKind.Close)
                      join p in _dbContext.Predictions.AsNoTracking() on s.PredictionId equals p.Id
+                     where fixtureKeys.Contains(p.FixtureKey)
                      select new
                      {
                          p.PredictionRunId,
                          p.FixtureKey,
                          p.PredictionCategory,
                          p.PredictedOutcome,
+                         s.SnapshotKind,
                          s.DecimalOdds,
-                         s.ImpliedProbability
+                         s.ImpliedProbability,
+                         s.CapturedAtUtc
                      })
                      .ToListAsync(cancellationToken);
 
-        var predictionOddsLookup = predictionOddsSnapshots
+        var publishOddsByRun = predictionOddsSnapshots
+            .Where(s => s.SnapshotKind == PredictionOddsSnapshotKind.Publish)
             .GroupBy(s => BuildForecastOddsKey(s.PredictionRunId, s.FixtureKey, s.PredictionCategory, s.PredictedOutcome), StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+            .ToDictionary(g => g.Key, g => g.OrderBy(x => x.CapturedAtUtc).First(), StringComparer.OrdinalIgnoreCase);
+
+        var publishOddsByFixtureMarket = predictionOddsSnapshots
+            .Where(s => s.SnapshotKind == PredictionOddsSnapshotKind.Publish)
+            .GroupBy(s => BuildFixtureMarketOddsKey(s.FixtureKey, s.PredictionCategory, s.PredictedOutcome), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.OrderBy(x => x.CapturedAtUtc).First(), StringComparer.OrdinalIgnoreCase);
+
+        var closeOddsByRun = predictionOddsSnapshots
+            .Where(s => s.SnapshotKind == PredictionOddsSnapshotKind.Close)
+            .GroupBy(s => BuildForecastOddsKey(s.PredictionRunId, s.FixtureKey, s.PredictionCategory, s.PredictedOutcome), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.CapturedAtUtc).First(), StringComparer.OrdinalIgnoreCase);
+
+        var closeOddsByFixtureMarket = predictionOddsSnapshots
+            .Where(s => s.SnapshotKind == PredictionOddsSnapshotKind.Close)
+            .GroupBy(s => BuildFixtureMarketOddsKey(s.FixtureKey, s.PredictionCategory, s.PredictedOutcome), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.CapturedAtUtc).First(), StringComparer.OrdinalIgnoreCase);
 
         var samples = pointInTime
             .Select(forecast =>
             {
                 marketSnapshotsByFixture.TryGetValue(forecast.FixtureKey, out var snapshots);
                 var orderedSnapshots = snapshots ?? [];
-                var oddsKey = BuildForecastOddsKey(forecast.PredictionRunId, forecast.FixtureKey, forecast.Market.ToCategory(), forecast.PredictedOutcome);
-                predictionOddsLookup.TryGetValue(oddsKey, out var directOddsSnapshot);
+                var category = forecast.Market.ToCategory();
+                var oddsKey = BuildForecastOddsKey(forecast.PredictionRunId, forecast.FixtureKey, category, forecast.PredictedOutcome);
+                var siblingKey = BuildFixtureMarketOddsKey(forecast.FixtureKey, category, forecast.PredictedOutcome);
 
-                var publishOdds = orderedSnapshots
-                    .Select(snapshot => ResolveDecimalOdds(snapshot, forecast.Market, forecast.PredictedOutcome))
-                    .FirstOrDefault(odds => odds is > 1.0)
-                    ?? (directOddsSnapshot?.DecimalOdds is > 1.0 ? directOddsSnapshot.DecimalOdds : null);
+                if (!publishOddsByRun.TryGetValue(oddsKey, out var directPublishSnapshot))
+                {
+                    publishOddsByFixtureMarket.TryGetValue(siblingKey, out directPublishSnapshot);
+                }
 
-                var closeOdds = orderedSnapshots
-                    .Select(snapshot => ResolveDecimalOdds(snapshot, forecast.Market, forecast.PredictedOutcome))
-                    .LastOrDefault(odds => odds is > 1.0);
+                if (!closeOddsByRun.TryGetValue(oddsKey, out var directCloseSnapshot))
+                {
+                    closeOddsByFixtureMarket.TryGetValue(siblingKey, out directCloseSnapshot);
+                }
+
+                var marketSnapshotsWithOdds = orderedSnapshots
+                    .Select(snapshot => (Snapshot: snapshot, Odds: ResolveDecimalOdds(snapshot, forecast.Market, forecast.PredictedOutcome)))
+                    .Where(item => item.Odds is > 1.0)
+                    .ToList();
+
+                double? publishOdds = null;
+                DateTime? publishCapturedAtUtc = null;
+                if (directPublishSnapshot is not null && directPublishSnapshot.DecimalOdds > 1.0)
+                {
+                    publishOdds = directPublishSnapshot.DecimalOdds;
+                    publishCapturedAtUtc = directPublishSnapshot.CapturedAtUtc;
+                }
+                else if (marketSnapshotsWithOdds.Count > 0)
+                {
+                    var closestBeforePublish = marketSnapshotsWithOdds
+                        .LastOrDefault(item => item.Snapshot.CapturedAtUtc <= forecast.CreatedAt);
+                    var selected = closestBeforePublish.Snapshot is not null
+                        ? closestBeforePublish
+                        : marketSnapshotsWithOdds[0];
+                    publishOdds = selected.Odds;
+                    publishCapturedAtUtc = selected.Snapshot.CapturedAtUtc;
+                }
+
+                double? closeOdds = null;
+                if (directCloseSnapshot is not null && directCloseSnapshot.DecimalOdds > 1.0)
+                {
+                    closeOdds = directCloseSnapshot.DecimalOdds;
+                }
+                else if (marketSnapshotsWithOdds.Count > 0)
+                {
+                    var latestMarket = marketSnapshotsWithOdds[^1];
+                    if (!publishCapturedAtUtc.HasValue || latestMarket.Snapshot.CapturedAtUtc > publishCapturedAtUtc.Value)
+                    {
+                        closeOdds = latestMarket.Odds;
+                    }
+                }
 
                 return new BacktestSample(
                     Probability: forecast.CalibratedProbability > 0 ? forecast.CalibratedProbability : forecast.RawProbability,
@@ -113,11 +165,16 @@ public sealed class HistoricalBacktestService : IHistoricalBacktestService
                     DecimalOdds: publishOdds,
                     CloseDecimalOdds: closeOdds,
                     DateUtc: forecast.MatchDateTime ?? forecast.SettledAt ?? forecast.CreatedAt,
-                    FairMarketProbability: ResolveFairMarketProbability(orderedSnapshots, forecast.Market, forecast.PredictedOutcome, publishOdds));
+                    FairMarketProbability: ResolveFairMarketProbability(
+                        orderedSnapshots,
+                        forecast.Market,
+                        forecast.PredictedOutcome,
+                        publishOdds,
+                        directPublishSnapshot?.ImpliedProbability));
             })
             .ToList();
 
-        var metrics = BacktestEvaluator.Evaluate(samples, betThreshold: 0.55);
+        var metrics = BacktestEvaluator.Evaluate(samples, betThreshold: 0.0);
         var stakeableSamples = samples
             .Where(sample =>
                 sample.FairMarketProbability is double marketProbability &&
@@ -125,7 +182,7 @@ public sealed class HistoricalBacktestService : IHistoricalBacktestService
             .ToList();
         var stakeableMetrics = stakeableSamples.Count == 0
             ? BacktestMetrics.Empty
-            : BacktestEvaluator.Evaluate(stakeableSamples, betThreshold: 0.55);
+            : BacktestEvaluator.Evaluate(stakeableSamples, betThreshold: 0.0);
         var summary = new HistoricalBacktestSummary
         {
             RunAtUtc = DateTime.UtcNow,
@@ -157,11 +214,15 @@ public sealed class HistoricalBacktestService : IHistoricalBacktestService
     private static string BuildForecastOddsKey(Guid runId, string fixtureKey, string category, string outcome) =>
         $"{runId}|{fixtureKey.Trim()}|{category.Trim()}|{outcome.Trim()}";
 
+    private static string BuildFixtureMarketOddsKey(string fixtureKey, string category, string outcome) =>
+        $"{fixtureKey.Trim()}|{category.Trim()}|{outcome.Trim()}";
+
     private static double? ResolveFairMarketProbability(
         IReadOnlyList<MarketOddsSnapshot> snapshots,
         PredictionMarket market,
         string? outcome,
-        double? publishOdds)
+        double? publishOdds,
+        double? directImpliedProbability = null)
     {
         var isBttsNo = IsBttsNo(outcome);
         var fair = snapshots
@@ -175,6 +236,7 @@ public sealed class HistoricalBacktestService : IHistoricalBacktestService
                 PredictionMarket.BothTeamsScore => isBttsNo ? snapshot.FairBttsNo : snapshot.FairBttsYes,
                 PredictionMarket.DoubleChance => ResolveDoubleChanceFairProbability(snapshot, outcome),
                 PredictionMarket.Over05HalfTime => snapshot.FairOver05Ht,
+                PredictionMarket.Over15Goals => null,
                 _ => null
             })
             .FirstOrDefault(probability => probability is > 0 and < 1);
@@ -182,6 +244,11 @@ public sealed class HistoricalBacktestService : IHistoricalBacktestService
         if (fair is > 0)
         {
             return fair;
+        }
+
+        if (directImpliedProbability is > 0 and < 1)
+        {
+            return directImpliedProbability;
         }
 
         return publishOdds is > 1.0 ? 1.0 / publishOdds.Value : null;

@@ -607,4 +607,149 @@ public class ErrorAttributionServiceTests
         Assert.True(await context.ColdPocketSuppressionProfiles.AnyAsync(p =>
             p.Market == PredictionMarket.BothTeamsScore && p.League == "algeria - ligue 1" && p.IsSuppressed));
     }
+
+    [Fact]
+    public async Task RunNightlyAttributionAsync_UsesSiblingRevisionOdds_AndRanksLeaderboardByMatchedDelta()
+    {
+        await using var context = CreateContext();
+        var today = DateTimeProvider.GetLocalDate();
+        var nowUtc = DateTime.UtcNow;
+        var run1 = Guid.NewGuid();
+        var run2 = Guid.NewGuid();
+
+        // Revision 1 has Publish odds; Revision 2 is the current revision with no Publish snapshot
+        context.Predictions.AddRange(
+            new Prediction
+            {
+                Id = 1001,
+                PredictionRunId = run1,
+                FixtureKey = "fx-sibling-odds",
+                MatchLocalDate = today.AddDays(-1),
+                Date = today.AddDays(-1).ToString("dd-MM-yyyy"),
+                Time = "18:00",
+                League = "Premier League",
+                HomeTeam = "Arsenal",
+                AwayTeam = "Chelsea",
+                PredictionCategory = "Over2.5Goals",
+                PredictedOutcome = "Over 2.5",
+                WasPublished = true,
+                IsCurrentRevision = false
+            },
+            new Prediction
+            {
+                Id = 1002,
+                PredictionRunId = run2,
+                FixtureKey = "fx-sibling-odds",
+                MatchLocalDate = today.AddDays(-1),
+                Date = today.AddDays(-1).ToString("dd-MM-yyyy"),
+                Time = "18:00",
+                League = "Premier League",
+                HomeTeam = "Arsenal",
+                AwayTeam = "Chelsea",
+                PredictionCategory = "Over2.5Goals",
+                PredictedOutcome = "Over 2.5",
+                WasPublished = true,
+                IsCurrentRevision = true
+            });
+
+        context.PredictionOddsSnapshots.AddRange(
+            new PredictionOddsSnapshot
+            {
+                PredictionId = 1001,
+                PredictionRunId = run1,
+                SnapshotKind = PredictionOddsSnapshotKind.Publish,
+                DecimalOdds = 2.00,
+                CapturedAtUtc = nowUtc.AddDays(-1).AddHours(-3)
+            },
+            new PredictionOddsSnapshot
+            {
+                PredictionId = 1001,
+                PredictionRunId = run1,
+                SnapshotKind = PredictionOddsSnapshotKind.Close,
+                DecimalOdds = 1.90,
+                CapturedAtUtc = nowUtc.AddDays(-1).AddHours(-1)
+            });
+
+        // Row 1: Bookmaker beats Blended (0.60 vs 0.80 on a miss => bk Brier 0.36 < blended 0.64)
+        context.ForecastObservations.Add(new ForecastObservation
+        {
+            Id = 1010,
+            PredictionRunId = run2,
+            FixtureKey = "fx-sibling-odds",
+            MatchLocalDate = today.AddDays(-1),
+            MatchDateTime = nowUtc.AddDays(-1),
+            League = "Premier League",
+            HomeTeam = "Arsenal",
+            AwayTeam = "Chelsea",
+            Market = PredictionMarket.Over25Goals,
+            PredictedOutcome = "Over 2.5",
+            RawProbability = 0.80,
+            CorrectedProbability = 0.80,
+            CalibratedProbability = 0.80,
+            OutcomeOccurred = false,
+            IsPublished = true,
+            IsSettled = true,
+            IsCurrentRevision = true,
+            CreatedAt = nowUtc.AddDays(-1),
+            SettledAt = nowUtc.AddHours(-12),
+            FeatureContributionsJson = JsonSerializer.Serialize(new
+            {
+                bookmakerSignal = new { over25 = 0.60 },
+                calculatorSignal = new { over25 = 0.78 }
+            })
+        });
+
+        // Rows 2-6: 5 easy Over 1.5 hits with NO Bookmaker signal (drags unmatched Blended Brier way down)
+        for (var i = 0; i < 5; i++)
+        {
+            context.ForecastObservations.Add(new ForecastObservation
+            {
+                Id = 1020 + i,
+                PredictionRunId = run2,
+                FixtureKey = $"fx-easy-o15-{i}",
+                MatchLocalDate = today.AddDays(-1),
+                MatchDateTime = nowUtc.AddDays(-1),
+                League = "Premier League",
+                HomeTeam = $"Home{i}",
+                AwayTeam = $"Away{i}",
+                Market = PredictionMarket.Over15Goals,
+                PredictedOutcome = "Over 1.5",
+                RawProbability = 0.90,
+                CorrectedProbability = 0.90,
+                CalibratedProbability = 0.90,
+                OutcomeOccurred = true,
+                IsPublished = true,
+                IsSettled = true,
+                IsCurrentRevision = true,
+                CreatedAt = nowUtc.AddDays(-1),
+                SettledAt = nowUtc.AddHours(-12),
+                FeatureContributionsJson = JsonSerializer.Serialize(new
+                {
+                    calculatorSignal = new { over15 = 0.90 }
+                })
+            });
+        }
+
+        await context.SaveChangesAsync();
+
+        var service = new ErrorAttributionService(context, NullLogger<ErrorAttributionService>.Instance);
+        await service.RunNightlyAttributionAsync();
+
+        var attributed = await context.PredictionErrorAttributions.SingleAsync(r => r.ForecastObservationId == 1010);
+        Assert.Equal(2.00, attributed.PublishDecimalOdds!.Value, 3);
+        Assert.Equal(1.90, attributed.CloseDecimalOdds!.Value, 3);
+        Assert.NotNull(attributed.ClvPercent);
+
+        var summary = await service.GetSelfAwarenessSummaryAsync(30);
+        var bookmakerRow = summary.SignalLeaderboard.Single(r => r.SignalName == "Bookmaker");
+        var blendedRow = summary.SignalLeaderboard.Single(r => r.SignalName == "Blended");
+
+        Assert.NotNull(bookmakerRow.MatchedBlendedBrierDelta);
+        Assert.True(bookmakerRow.MatchedBlendedBrierDelta.Value < 0, "Bookmaker beat Blended on matched rows.");
+        Assert.Null(blendedRow.MatchedBlendedBrierDelta);
+        // Bookmaker must rank ahead of Blended despite higher unmatched raw Brier
+        Assert.True(
+            summary.SignalLeaderboard.ToList().IndexOf(bookmakerRow) <
+            summary.SignalLeaderboard.ToList().IndexOf(blendedRow));
+    }
 }

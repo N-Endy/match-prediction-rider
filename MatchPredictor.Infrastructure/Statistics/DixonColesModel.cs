@@ -191,7 +191,7 @@ public sealed class DixonColesModel
         var homePmf = PoissonPmfVector(lambda, max);
         var awayPmf = PoissonPmfVector(mu, max);
 
-        double homeWin = 0, draw = 0, awayWin = 0, over25 = 0, btts = 0, mass = 0;
+        double homeWin = 0, draw = 0, awayWin = 0, over25 = 0, over15 = 0, btts = 0, mass = 0;
 
         for (var h = 0; h <= max; h++)
         {
@@ -218,6 +218,11 @@ public sealed class DixonColesModel
                     awayWin += probability;
                 }
 
+                if (h + a >= 2)
+                {
+                    over15 += probability;
+                }
+
                 if (h + a >= 3)
                 {
                     over25 += probability;
@@ -242,7 +247,8 @@ public sealed class DixonColesModel
             Under25: Math.Clamp(1.0 - over, 0.0, 1.0),
             Draw: Math.Clamp(draw / mass, 0.0, 1.0),
             HomeWin: Math.Clamp(homeWin / mass, 0.0, 1.0),
-            AwayWin: Math.Clamp(awayWin / mass, 0.0, 1.0));
+            AwayWin: Math.Clamp(awayWin / mass, 0.0, 1.0),
+            Over15: Math.Clamp(over15 / mass, 0.0, 1.0));
     }
 
     public MatchProbabilities Predict(string homeTeam, string awayTeam, string? league)

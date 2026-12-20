@@ -89,7 +89,7 @@ public class AnalyticsModel : PageModel
         }
 
         var nonNull = diagnostic.Contributions.Where(c => c.Value.HasValue).ToList();
-        var groupPriority = new[] { "Model", "Bookmaker", "Statistical", "Market" };
+        var groupPriority = new[] { "Model", "Bookmaker", "Statistical", "Calculator", "Market" };
 
         void AddMatchingLabel(string label)
         {

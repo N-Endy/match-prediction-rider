@@ -108,7 +108,7 @@
             <div class="mp-stat-card">
                 <div class="mp-stat-label">Recommended Isotonic</div>
                 <div class="mp-stat-value mp-stat-figure mp-stat-value-compact">@Model.IsotonicProfiles.Values.Count(profile => profile.IsRecommended)</div>
-                <div class="mp-stat-sublabel">Cleared +0.0025 gate</div>
+                <div class="mp-stat-sublabel">Cleared Wilcoxon p &lt; 0.05</div>
             </div>
         </div>
 
@@ -177,21 +177,34 @@
                     <div class="mp-category-row">
                         <div class="mp-cat-header">
                             <span class="mp-cat-name">Sub-Model Brier Leaderboard</span>
-                            <span class="mp-cat-details">Lower Brier = sharper probability</span>
+                            <span class="mp-cat-details">Ranked by paired Brier delta vs Blended on matched rows</span>
                         </div>
                         <div class="mp-diag-metric-grid mp-diag-metric-grid-compact">
                             @foreach (var signal in awareness.SignalLeaderboard)
                             {
-                                var isTop = signal == awareness.SignalLeaderboard.First();
-                                var toneClass = isTop ? "mp-diag-tone-strong" : (signal.AverageBrierLoss >= 0.30 ? "mp-diag-tone-avoid" : "mp-diag-tone-caution");
+                                var toneClass = signal.MatchedBlendedBrierDelta.HasValue
+                                    ? (signal.MatchedBlendedBrierDelta.Value <= 0
+                                        ? "mp-diag-tone-strong"
+                                        : signal.MatchedBlendedBrierDelta.Value >= 0.015
+                                            ? "mp-diag-tone-avoid"
+                                            : "mp-diag-tone-caution")
+                                    : "mp-diag-tone-strong";
                                 <div class="mp-diag-metric-card @toneClass">
                                     <div class="mp-diag-metric-top">
                                         <span class="mp-diag-metric-title">@signal.SignalName</span>
                                         <span class="mp-diag-metric-sample">n=@signal.SampleCount</span>
                                     </div>
                                     <div class="mp-diag-metric-values">
-                                        <span>Brier <strong>@signal.AverageBrierLoss.ToString("0.000")</strong></span>
-                                        <span>Hit <strong>@signal.HitRate.ToString("P1")</strong></span>
+                                        <span>Brier <strong>@signal.AverageBrierLoss.ToString("0.0000")</strong></span>
+                                        <span>Hit <strong>@((signal.HitRate * 100).ToString("F1"))%</strong></span>
+                                        @if (signal.MatchedBlendedBrierDelta.HasValue)
+                                        {
+                                            <span>vs Blended <strong>@signal.MatchedBlendedBrierDelta.Value.ToString("+0.0000;-0.0000;0.0000")</strong></span>
+                                        }
+                                        else
+                                        {
+                                            <span><strong>Baseline</strong></span>
+                                        }
                                     </div>
                                 </div>
                             }
@@ -241,7 +254,7 @@
                                             <span class="mp-diag-metric-sample">n=@pocket.SampleCount</span>
                                         </div>
                                         <div class="mp-diag-metric-values">
-                                            <span>Hit <strong>@pocket.HitRate.ToString("P1")</strong> vs Exp <strong>@pocket.ExpectedProbability.ToString("P1")</strong></span>
+                                            <span>Hit <strong>@((pocket.HitRate * 100).ToString("F1"))%</strong> vs Exp <strong>@((pocket.ExpectedProbability * 100).ToString("F1"))%</strong></span>
                                             <span>Bias <strong>@pocket.CalibrationBias.ToString("+0.0%;-0.0%;0.0%")</strong>@(pocket.FlatStakeRoiPercent.HasValue ? $" · ROI {pocket.FlatStakeRoiPercent.Value:+0.0;-0.0;0.0}%" : "")</span>
                                         </div>
                                     </div>
@@ -271,7 +284,7 @@
                                             <span class="mp-diag-metric-sample">n=@band.SampleCount</span>
                                         </div>
                                         <div class="mp-diag-metric-values">
-                                            <span>Hit <strong>@band.HitRate.ToString("P1")</strong> vs Exp <strong>@band.ExpectedProbability.ToString("P1")</strong></span>
+                                            <span>Hit <strong>@((band.HitRate * 100).ToString("F1"))%</strong> vs Exp <strong>@((band.ExpectedProbability * 100).ToString("F1"))%</strong></span>
                                             <span>Bias <strong>@band.CalibrationBias.ToString("+0.0%;-0.0%;0.0%")</strong></span>
                                         </div>
                                     </div>
@@ -301,7 +314,7 @@
                                             <span class="mp-diag-metric-sample">n=@bucket.SampleCount</span>
                                         </div>
                                         <div class="mp-diag-metric-values">
-                                            <span>Hit <strong>@bucket.HitRate.ToString("P1")</strong></span>
+                                            <span>Hit <strong>@((bucket.HitRate * 100).ToString("F1"))%</strong></span>
                                             <span>Bias <strong>@bucket.CalibrationBias.ToString("+0.0%;-0.0%;0.0%")</strong>@(bucket.FlatStakeRoiPercent.HasValue ? $" · ROI {bucket.FlatStakeRoiPercent.Value:+0.0;-0.0;0.0}%" : "")</span>
                                         </div>
                                     </div>
@@ -331,7 +344,7 @@
                                             <span class="mp-diag-metric-sample">n=@risk.SampleCount</span>
                                         </div>
                                         <div class="mp-diag-metric-values">
-                                            <span>Hit <strong>@risk.HitRate.ToString("P1")</strong> · Brier <strong>@risk.BrierScore.ToString("0.000")</strong></span>
+                                            <span>Hit <strong>@((risk.HitRate * 100).ToString("F1"))%</strong> · Brier <strong>@risk.BrierScore.ToString("0.000")</strong></span>
                                             @if (risk.FlatStakeRoiPercent.HasValue)
                                             {
                                                 <span>ROI <strong>@risk.FlatStakeRoiPercent.Value.ToString("+0.0;-0.0;0.0")%</strong></span>
@@ -355,10 +368,10 @@
                             </div>
                             <div class="mp-read-strip">
                                 <span class="mp-read-badge @throttleDecision.BadgeCssClass">@throttleDecision.Label</span>
-                                <span class="mp-read-badge mp-read-badge-caution">Pre-Lineup Brier @lineupSlice.ExpectedProbability.ToString("0.000")</span>
-                                <span class="mp-read-badge mp-read-badge-caution">Post-Lineup Brier @lineupSlice.BrierScore.ToString("0.000")</span>
+                                <span class="mp-telemetry-chip"><span>Pre-Lineup Brier</span><strong>@lineupSlice.ExpectedProbability.ToString("0.0000")</strong></span>
+                                <span class="mp-telemetry-chip"><span>Post-Lineup Brier</span><strong>@lineupSlice.BrierScore.ToString("0.0000")</strong></span>
                                 <span class="mp-read-badge @(improved ? "mp-read-badge-strong" : "mp-read-badge-avoid")">
-                                    Brier Improvement @lineupSlice.CalibrationBias.ToString("+0.000;-0.000;0.000")
+                                    Brier Improvement @lineupSlice.CalibrationBias.ToString("+0.0000;-0.0000;0.0000")
                                 </span>
                             </div>
                         </div>
@@ -374,14 +387,19 @@
                             <div class="mp-read-strip">
                                 @foreach (var stage in awareness.LayerProgression)
                                 {
-                                    var stageBadge = !stage.DeltaFromPrevious.HasValue
-                                        ? "mp-read-badge-caution"
-                                        : stage.DeltaFromPrevious.Value <= 0
+                                    if (!stage.DeltaFromPrevious.HasValue)
+                                    {
+                                        <span class="mp-telemetry-chip"><span>@stage.StageName</span><strong>@stage.AverageBrier.ToString("0.0000")</strong> (n=@stage.SampleCount)</span>
+                                    }
+                                    else
+                                    {
+                                        var stageBadge = stage.DeltaFromPrevious.Value <= 0
                                             ? "mp-read-badge-strong"
                                             : "mp-read-badge-avoid";
-                                    <span class="mp-read-badge @stageBadge">
-                                        @stage.StageName: @stage.AverageBrier.ToString("0.0000")@(stage.DeltaFromPrevious.HasValue ? $" ({stage.DeltaFromPrevious.Value:+0.0000;-0.0000;0.0000})" : "") (n=@stage.SampleCount)
-                                    </span>
+                                        <span class="mp-read-badge @stageBadge">
+                                            @stage.StageName: @stage.AverageBrier.ToString("0.0000") (@stage.DeltaFromPrevious.Value.ToString("+0.0000;-0.0000;0.0000")) (n=@stage.SampleCount)
+                                        </span>
+                                    }
                                 }
                             </div>
                         </div>
@@ -397,8 +415,8 @@
                             <div class="mp-read-strip">
                                 @foreach (var tier in awareness.LeagueTierCoverage)
                                 {
-                                    <span class="mp-read-badge mp-read-badge-caution">
-                                        @tier.TierName: @tier.SampleCount (@tier.SharePercent.ToString("0.0")%)
+                                    <span class="mp-telemetry-chip">
+                                        <span>@tier.TierName</span><strong>@tier.SampleCount</strong> (@tier.SharePercent.ToString("0.0")%)
                                     </span>
                                 }
                             </div>
@@ -414,7 +432,7 @@
             <div class="mp-category-row">
                 <div class="mp-cat-header">
                     <span class="mp-cat-name">Bookmaker Disagreement Shrinkage</span>
-                    <span class="mp-cat-details">Holdout-gated pull toward market odds when divergence &gt; +10%</span>
+                    <span class="mp-cat-details">Wilcoxon-gated (p &lt; 0.05 on divergent picks) pull toward market when gap &gt; +10%</span>
                 </div>
                 @if (Model.ShrinkageProfiles.Any())
                 {
@@ -430,7 +448,7 @@
                                     <span class="mp-diag-metric-sample">@(sp.IsPromoted ? $"α={sp.ShrinkageAlpha:P0}" : "Inactive")</span>
                                 </div>
                                 <div class="mp-diag-metric-values">
-                                    <span>Holdout Brier <strong>@sp.BaselineHoldoutBrier.ToString("0.000")</strong> &rarr; <strong>@sp.CandidateHoldoutBrier.ToString("0.000")</strong></span>
+                                    <span>Holdout Brier <strong>@sp.BaselineHoldoutBrier.ToString("0.0000")</strong> &rarr; <strong>@sp.CandidateHoldoutBrier.ToString("0.0000")</strong></span>
                                 </div>
                             </div>
                         }
@@ -633,11 +651,11 @@
                             <span class="mp-read-badge @(profile.Improvement > 0 ? "mp-read-badge-strong" : "mp-read-badge-avoid")">Holdout Delta @profile.Improvement.ToString("+0.0000;-0.0000;0.0000")</span>
                             @if (profile.ShadowChampionBrierScore.HasValue)
                             {
-                                <span class="mp-telemetry-chip">Live Champ Brier @profile.ShadowChampionBrierScore.Value.ToString("0.000")</span>
+                                <span class="mp-telemetry-chip"><span>Live Champ Brier</span><strong>@profile.ShadowChampionBrierScore.Value.ToString("0.0000")</strong></span>
                             }
                             @if (profile.ShadowBrierScore.HasValue)
                             {
-                                <span class="mp-telemetry-chip">Live Shadow Brier @profile.ShadowBrierScore.Value.ToString("0.000")</span>
+                                <span class="mp-telemetry-chip"><span>Live Shadow Brier</span><strong>@profile.ShadowBrierScore.Value.ToString("0.0000")</strong></span>
                             }
                             @if (profile.ShadowChampionBrierScore.HasValue && profile.ShadowBrierScore.HasValue)
                             {
