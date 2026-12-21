@@ -2968,6 +2968,185 @@ namespace MatchPredictor.Infrastructure.Migrations
                     b.ToTable("ThresholdProfiles");
                 });
 
+            modelBuilder.Entity("MatchPredictor.Domain.Models.TwitterPromoTicketLegRecord", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("AwayTeam")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<decimal?>("BookmakerProbability")
+                        .HasPrecision(6, 4)
+                        .HasColumnType("numeric(6,4)");
+
+                    b.Property<decimal>("CalibratedProbability")
+                        .HasPrecision(6, 4)
+                        .HasColumnType("numeric(6,4)");
+
+                    b.Property<decimal>("DecimalOdds")
+                        .HasPrecision(10, 3)
+                        .HasColumnType("numeric(10,3)");
+
+                    b.Property<string>("FixtureKey")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<bool>("HasStatisticalSignal")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("HomeTeam")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<bool>("IsHotLeagueSlice")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("KickoffLocalLabel")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<DateTime?>("KickoffUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("League")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.Property<string>("MarketCategory")
+                        .IsRequired()
+                        .HasMaxLength(48)
+                        .HasColumnType("character varying(48)");
+
+                    b.Property<string>("PredictedOutcome")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<int>("PredictionId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("SettledAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("SettledScore")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)");
+
+                    b.Property<int>("TwitterPromoTicketId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PredictionId");
+
+                    b.HasIndex("Status");
+
+                    b.HasIndex("TwitterPromoTicketId");
+
+                    b.ToTable("TwitterPromoTicketLegs", (string)null);
+                });
+
+            modelBuilder.Entity("MatchPredictor.Domain.Models.TwitterPromoTicketRecord", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("BookedCount")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("BookingCode")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("BookingUrl")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<decimal>("CombinedOdds")
+                        .HasPrecision(10, 3)
+                        .HasColumnType("numeric(10,3)");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("DiagnosticsReceiptJson")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("EstimatedHitProbability")
+                        .HasPrecision(6, 4)
+                        .HasColumnType("numeric(6,4)");
+
+                    b.Property<bool>("IsPostedToTwitter")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("LegCount")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("PostedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("PreMatchTweetText")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal?>("RealizedUnitsPnl")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("numeric(10,2)");
+
+                    b.Property<DateTime?>("SettledAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("SkipReason")
+                        .HasMaxLength(400)
+                        .HasColumnType("character varying(400)");
+
+                    b.Property<DateOnly>("SlateDate")
+                        .HasColumnType("date");
+
+                    b.Property<string>("SlotKind")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Status");
+
+                    b.HasIndex("SlateDate", "SlotKind")
+                        .IsUnique();
+
+                    b.ToTable("TwitterPromoTickets", (string)null);
+                });
+
             modelBuilder.Entity("MatchPredictor.Domain.Models.UserActivityEvent", b =>
                 {
                     b.Property<int>("Id")
@@ -3132,6 +3311,17 @@ namespace MatchPredictor.Infrastructure.Migrations
                     b.Navigation("Team");
                 });
 
+            modelBuilder.Entity("MatchPredictor.Domain.Models.TwitterPromoTicketLegRecord", b =>
+                {
+                    b.HasOne("MatchPredictor.Domain.Models.TwitterPromoTicketRecord", "Ticket")
+                        .WithMany("Legs")
+                        .HasForeignKey("TwitterPromoTicketId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Ticket");
+                });
+
             modelBuilder.Entity("MatchPredictor.Domain.Models.Betslip", b =>
                 {
                     b.Navigation("Selections");
@@ -3155,6 +3345,11 @@ namespace MatchPredictor.Infrastructure.Migrations
             modelBuilder.Entity("MatchPredictor.Domain.Models.Team", b =>
                 {
                     b.Navigation("Aliases");
+                });
+
+            modelBuilder.Entity("MatchPredictor.Domain.Models.TwitterPromoTicketRecord", b =>
+                {
+                    b.Navigation("Legs");
                 });
 #pragma warning restore 612, 618
         }

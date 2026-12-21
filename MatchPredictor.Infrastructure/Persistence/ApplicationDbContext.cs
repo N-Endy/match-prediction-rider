@@ -53,6 +53,8 @@ public class ApplicationDbContext : DbContext, IDataProtectionKeyContext
     public DbSet<OperationsDossierRecord> OperationsDossierRecords => Set<OperationsDossierRecord>();
     public DbSet<OperationsTicketRecord> OperationsTicketRecords => Set<OperationsTicketRecord>();
     public DbSet<OperationsTicketLegRecord> OperationsTicketLegRecords => Set<OperationsTicketLegRecord>();
+    public DbSet<TwitterPromoTicketRecord> TwitterPromoTickets => Set<TwitterPromoTicketRecord>();
+    public DbSet<TwitterPromoTicketLegRecord> TwitterPromoTicketLegs => Set<TwitterPromoTicketLegRecord>();
     public DbSet<SportyBetCacheEntry> SportyBetCacheEntries => Set<SportyBetCacheEntry>();
     public DbSet<MarketPublishGateState> MarketPublishGateStates => Set<MarketPublishGateState>();
     public DbSet<EditorialArticle> EditorialArticles => Set<EditorialArticle>();
@@ -458,6 +460,47 @@ public class ApplicationDbContext : DbContext, IDataProtectionKeyContext
             entity.Property(e => e.Market).HasMaxLength(64);
             entity.Property(e => e.PredictedOutcome).HasMaxLength(64);
             entity.Property(e => e.Status).HasMaxLength(24);
+            entity.HasIndex(e => e.PredictionId);
+            entity.HasIndex(e => e.Status);
+        });
+
+        modelBuilder.Entity<TwitterPromoTicketRecord>(entity =>
+        {
+            entity.ToTable("TwitterPromoTickets");
+            entity.Property(e => e.SlotKind).HasMaxLength(32);
+            entity.Property(e => e.Title).HasMaxLength(120);
+            entity.Property(e => e.Status).HasMaxLength(24);
+            entity.Property(e => e.CombinedOdds).HasPrecision(10, 3);
+            entity.Property(e => e.EstimatedHitProbability).HasPrecision(6, 4);
+            entity.Property(e => e.BookingCode).HasMaxLength(32);
+            entity.Property(e => e.BookingUrl).HasMaxLength(256);
+            entity.Property(e => e.DiagnosticsReceiptJson).HasColumnType("TEXT");
+            entity.Property(e => e.PreMatchTweetText).HasColumnType("TEXT");
+            entity.Property(e => e.SkipReason).HasMaxLength(400);
+            entity.Property(e => e.RealizedUnitsPnl).HasPrecision(10, 2);
+            entity.HasIndex(e => new { e.SlateDate, e.SlotKind }).IsUnique();
+            entity.HasIndex(e => e.Status);
+            entity.HasMany(e => e.Legs)
+                .WithOne(l => l.Ticket)
+                .HasForeignKey(l => l.TwitterPromoTicketId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<TwitterPromoTicketLegRecord>(entity =>
+        {
+            entity.ToTable("TwitterPromoTicketLegs");
+            entity.Property(e => e.FixtureKey).HasMaxLength(200);
+            entity.Property(e => e.HomeTeam).HasMaxLength(120);
+            entity.Property(e => e.AwayTeam).HasMaxLength(120);
+            entity.Property(e => e.League).HasMaxLength(160);
+            entity.Property(e => e.KickoffLocalLabel).HasMaxLength(16);
+            entity.Property(e => e.MarketCategory).HasMaxLength(48);
+            entity.Property(e => e.PredictedOutcome).HasMaxLength(64);
+            entity.Property(e => e.DecimalOdds).HasPrecision(10, 3);
+            entity.Property(e => e.CalibratedProbability).HasPrecision(6, 4);
+            entity.Property(e => e.BookmakerProbability).HasPrecision(6, 4);
+            entity.Property(e => e.Status).HasMaxLength(24);
+            entity.Property(e => e.SettledScore).HasMaxLength(32);
             entity.HasIndex(e => e.PredictionId);
             entity.HasIndex(e => e.Status);
         });

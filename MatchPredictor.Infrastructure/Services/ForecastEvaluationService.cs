@@ -551,7 +551,7 @@ public class ForecastEvaluationService : IForecastEvaluationService
         };
     }
 
-    internal static bool IsPredictionCompletedForAnalytics(Prediction prediction)
+    public static bool IsPredictionCompletedForAnalytics(Prediction prediction)
     {
         if (prediction.IsLive && !HasStoredActualOutcome(prediction))
         {
@@ -561,7 +561,7 @@ public class ForecastEvaluationService : IForecastEvaluationService
         return ResolvePredictionActualOutcome(prediction) is not null;
     }
 
-    internal static bool IsPredictionCorrectForAnalytics(Prediction prediction)
+    public static bool IsPredictionCorrectForAnalytics(Prediction prediction)
     {
         if (string.Equals(prediction.PredictionCategory, "Over0.5HT", StringComparison.OrdinalIgnoreCase))
         {

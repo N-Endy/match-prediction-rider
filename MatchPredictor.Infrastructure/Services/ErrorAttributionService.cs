@@ -30,15 +30,18 @@ public sealed class ErrorAttributionService : IErrorAttributionService
     private readonly ApplicationDbContext _dbContext;
     private readonly ILogger<ErrorAttributionService> _logger;
     private readonly ITipsterEpisodicMemoryService? _tipsterEpisodicMemoryService;
+    private readonly ITwitterSlipCurationService? _twitterSlipCurationService;
 
     public ErrorAttributionService(
         ApplicationDbContext dbContext,
         ILogger<ErrorAttributionService> logger,
-        ITipsterEpisodicMemoryService? tipsterEpisodicMemoryService = null)
+        ITipsterEpisodicMemoryService? tipsterEpisodicMemoryService = null,
+        ITwitterSlipCurationService? twitterSlipCurationService = null)
     {
         _dbContext = dbContext ?? throw new ArgumentNullException(nameof(dbContext));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _tipsterEpisodicMemoryService = tipsterEpisodicMemoryService;
+        _twitterSlipCurationService = twitterSlipCurationService;
     }
 
     public async Task<int> RunNightlyAttributionAsync(CancellationToken ct = default)
@@ -95,6 +98,18 @@ public sealed class ErrorAttributionService : IErrorAttributionService
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "Operations ticket settlement failed during nightly attribution.");
+            }
+        }
+
+        if (_twitterSlipCurationService is not null)
+        {
+            try
+            {
+                await _twitterSlipCurationService.SettlePendingTicketsAsync(ct);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Twitter promo ticket settlement failed during nightly attribution.");
             }
         }
 

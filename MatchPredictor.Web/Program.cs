@@ -159,6 +159,7 @@ builder.Services.AddScoped<ISameGameMultiService, SameGameMultiService>();
 builder.Services.AddScoped<IBetslipGenerationService, BetslipGenerationService>();
 builder.Services.AddScoped<IAutonomousTipsterAgentService, AutonomousTipsterAgentService>();
 builder.Services.AddScoped<IOperationsTipsterService, OperationsTipsterService>();
+builder.Services.AddScoped<ITwitterSlipCurationService, TwitterSlipCurationService>();
 builder.Services.AddScoped<IManualScoreLinkService, ManualScoreLinkService>();
 builder.Services.AddScoped<IUserTrackingService, UserTrackingService>();
 builder.Services.AddScoped<IAiChatAuthTicketService, AiChatAuthTicketService>();

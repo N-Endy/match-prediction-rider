@@ -1,0 +1,919 @@
+@page "/Admin/TwitterStudio"
+@model MatchPredictor.Web.Pages.Admin.TwitterStudioModel
+@using MatchPredictor.Application.Helpers
+@using MatchPredictor.Domain.Models
+@using System.Globalization
+@{
+    ViewData["Title"] = "Twitter Slip Studio · Owner Cockpit";
+    ViewData["Robots"] = "noindex, nofollow";
+    var dateIso = Model.SelectedDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+    var ledger = Model.Studio.Ledger30d;
+    var funnel = Model.Studio.LatestFunnel;
+}
+
+@section Head {
+    <meta name="robots" content="noindex, nofollow" />
+    <style>
+        .mp-ts-container { padding-bottom: 3rem; }
+        .mp-ts-header {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: flex-start;
+            gap: 1.25rem;
+            padding: 1.5rem 0 1.25rem;
+            border-bottom: 1px solid var(--border-color);
+            margin-bottom: 1.5rem;
+        }
+        .mp-ts-eyebrow {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.5rem;
+            font-size: 0.72rem;
+            font-weight: 700;
+            letter-spacing: 0.1em;
+            text-transform: uppercase;
+            color: #10b981;
+            margin-bottom: 0.4rem;
+        }
+        .mp-ts-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #10b981;
+            display: inline-block;
+        }
+        .mp-ts-heading {
+            font-size: clamp(1.6rem, 2.8vw, 2.25rem);
+            font-weight: 800;
+            letter-spacing: -0.03em;
+            color: var(--text-primary);
+            margin: 0;
+        }
+        .mp-ts-lead {
+            color: var(--text-secondary);
+            font-size: 0.92rem;
+            max-width: 640px;
+            margin-top: 0.35rem;
+        }
+        .mp-ts-actions {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 0.65rem;
+        }
+        .mp-op-nav-switch {
+            display: inline-flex;
+            padding: 0.25rem;
+            border-radius: 6px;
+            background: #111827;
+            border: 1px solid var(--border-color);
+            gap: 0.25rem;
+        }
+        .mp-op-nav-pill {
+            padding: 0.38rem 0.85rem;
+            border-radius: 4px;
+            font-size: 0.8rem;
+            font-weight: 600;
+            color: var(--text-secondary);
+            text-decoration: none;
+            transition: background 0.15s ease, color 0.15s ease;
+        }
+        .mp-op-nav-pill:hover { color: var(--text-primary); }
+        .mp-op-nav-pill.active {
+            background: rgba(16, 185, 129, 0.18);
+            color: #10b981;
+            border: 1px solid rgba(16, 185, 129, 0.38);
+        }
+        .mp-ts-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.45rem;
+            padding: 0.55rem 1rem;
+            border-radius: 4px;
+            font-size: 0.82rem;
+            font-weight: 700;
+            cursor: pointer;
+            border: 1px solid transparent;
+            transition: transform 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+            text-decoration: none;
+        }
+        .mp-ts-btn:hover { transform: translateY(-1px); }
+        .mp-ts-btn-primary {
+            background: #10b981;
+            color: #052e16;
+        }
+        .mp-ts-btn-primary:hover { background: #34d399; color: #052e16; }
+        .mp-ts-btn-secondary {
+            background: #141b26;
+            color: var(--text-primary);
+            border-color: rgba(148, 163, 184, 0.24);
+        }
+        .mp-ts-btn-secondary:hover { border-color: #f59e0b; color: #f8fafc; }
+        .mp-ts-btn-amber {
+            background: rgba(245, 158, 11, 0.16);
+            color: #f59e0b;
+            border-color: rgba(245, 158, 11, 0.45);
+        }
+        .mp-ts-btn-amber:hover { background: rgba(245, 158, 11, 0.25); }
+        .mp-ts-btn.is-copied {
+            background: #10b981 !important;
+            color: #052e16 !important;
+            border-color: #10b981 !important;
+        }
+
+        /* Control Bar: Date + Brand/Handle */
+        .mp-ts-control-bar {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: center;
+            gap: 1rem;
+            padding: 0.9rem 1.15rem;
+            background: #0f1620;
+            border: 1px solid var(--border-color);
+            border-left: 3px solid #f59e0b;
+            border-radius: 4px;
+            margin-bottom: 1.25rem;
+        }
+        .mp-ts-control-group {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 0.75rem;
+        }
+        .mp-ts-label {
+            font-size: 0.74rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            color: var(--text-secondary);
+        }
+        .mp-ts-input {
+            background: #090d12;
+            border: 1px solid rgba(148, 163, 184, 0.25);
+            color: var(--text-primary);
+            padding: 0.42rem 0.7rem;
+            border-radius: 4px;
+            font-size: 0.85rem;
+            font-weight: 600;
+        }
+        .mp-ts-input:focus {
+            outline: none;
+            border-color: #10b981;
+        }
+        .mp-ts-brand-pill {
+            font-size: 0.78rem;
+            font-weight: 700;
+            padding: 0.35rem 0.65rem;
+            background: rgba(16, 185, 129, 0.12);
+            color: #10b981;
+            border: 1px solid rgba(16, 185, 129, 0.32);
+            border-radius: 3px;
+        }
+
+        /* Ledger & Funnel Strip */
+        .mp-ts-ledger-strip {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+            gap: 0.75rem;
+            margin-bottom: 1.25rem;
+        }
+        .mp-ts-kpi {
+            background: #0f1620;
+            border: 1px solid var(--border-color);
+            border-radius: 4px;
+            padding: 0.9rem 1rem;
+        }
+        .mp-ts-kpi-label {
+            font-size: 0.7rem;
+            font-weight: 700;
+            letter-spacing: 0.06em;
+            text-transform: uppercase;
+            color: var(--text-secondary);
+        }
+        .mp-ts-kpi-val {
+            font-size: 1.45rem;
+            font-weight: 800;
+            font-variant-numeric: tabular-nums;
+            color: var(--text-primary);
+            margin-top: 0.2rem;
+        }
+        .mp-ts-kpi-sub {
+            font-size: 0.74rem;
+            color: var(--text-muted);
+            margin-top: 0.15rem;
+        }
+        .mp-val-pos { color: #10b981; }
+        .mp-val-neg { color: #f43f5e; }
+        .mp-val-amber { color: #f59e0b; }
+
+        .mp-ts-funnel-bar {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 0.5rem 1rem;
+            padding: 0.75rem 1rem;
+            background: #0b111a;
+            border: 1px solid var(--border-color);
+            border-radius: 4px;
+            margin-bottom: 1.5rem;
+            font-size: 0.8rem;
+            color: var(--text-secondary);
+        }
+        .mp-ts-funnel-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.35rem;
+            font-variant-numeric: tabular-nums;
+        }
+        .mp-ts-funnel-chip strong { color: var(--text-primary); }
+        .mp-ts-funnel-chip.is-blocked strong { color: #f97316; }
+        .mp-ts-funnel-chip.is-clean strong { color: #10b981; }
+
+        /* Stacked Editorial Ticket Workspaces */
+        .mp-ts-workspace-list {
+            display: flex;
+            flex-direction: column;
+            gap: 1.75rem;
+            margin-bottom: 2.25rem;
+        }
+        .mp-ts-workspace {
+            background: #0f1620;
+            border: 1px solid var(--border-color);
+            border-left: 4px solid #10b981;
+            border-radius: 4px;
+            overflow: hidden;
+        }
+        .mp-ts-workspace.slot-SmartAcca { border-left-color: #f59e0b; }
+        .mp-ts-workspace.slot-ValueSingle { border-left-color: #f97316; }
+        .mp-ts-workspace.is-skipped { border-left-color: #64748b; }
+
+        .mp-ts-ws-head {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: center;
+            gap: 0.9rem;
+            padding: 1rem 1.25rem;
+            background: #0b1017;
+            border-bottom: 1px solid var(--border-color);
+        }
+        .mp-ts-ws-title-group {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 0.65rem;
+        }
+        .mp-ts-slot-tag {
+            font-size: 0.72rem;
+            font-weight: 800;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+            padding: 0.28rem 0.6rem;
+            border-radius: 3px;
+            background: rgba(16, 185, 129, 0.16);
+            color: #10b981;
+        }
+        .slot-SmartAcca .mp-ts-slot-tag { background: rgba(245, 158, 11, 0.16); color: #f59e0b; }
+        .slot-ValueSingle .mp-ts-slot-tag { background: rgba(249, 115, 22, 0.16); color: #f97316; }
+
+        .mp-ts-ws-odds {
+            font-size: 1.35rem;
+            font-weight: 800;
+            font-variant-numeric: tabular-nums;
+            color: var(--text-primary);
+        }
+        .mp-ts-status-pill {
+            font-size: 0.72rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            padding: 0.25rem 0.55rem;
+            border-radius: 3px;
+            border: 1px solid rgba(148, 163, 184, 0.25);
+            color: var(--text-secondary);
+        }
+        .mp-ts-status-pill.status-Won { background: rgba(16, 185, 129, 0.18); color: #10b981; border-color: rgba(16, 185, 129, 0.5); }
+        .mp-ts-status-pill.status-Lost { background: rgba(244, 63, 94, 0.16); color: #f43f5e; border-color: rgba(244, 63, 94, 0.45); }
+        .mp-ts-status-pill.status-Pending { background: rgba(245, 158, 11, 0.14); color: #f59e0b; border-color: rgba(245, 158, 11, 0.4); }
+
+        .mp-ts-ws-body {
+            display: grid;
+            grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+            gap: 1.25rem;
+            padding: 1.25rem;
+        }
+        @@media (max-width: 980px) {
+            .mp-ts-ws-body { grid-template-columns: 1fr; }
+        }
+
+        .mp-ts-receipt-bar {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.5rem;
+            margin-bottom: 0.9rem;
+        }
+        .mp-ts-receipt-chip {
+            font-size: 0.74rem;
+            font-weight: 600;
+            padding: 0.26rem 0.55rem;
+            background: #141c28;
+            border: 1px solid var(--border-color);
+            border-radius: 3px;
+            color: #cbd5e1;
+        }
+        .mp-ts-receipt-chip.is-green { border-color: rgba(16, 185, 129, 0.35); color: #10b981; }
+
+        .mp-ts-legs-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.84rem;
+            margin-bottom: 1rem;
+        }
+        .mp-ts-legs-table th {
+            text-align: left;
+            font-size: 0.68rem;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            color: var(--text-muted);
+            padding: 0.5rem 0.55rem;
+            border-bottom: 1px solid var(--border-color);
+        }
+        .mp-ts-legs-table td {
+            padding: 0.65rem 0.55rem;
+            border-bottom: 1px solid rgba(148, 163, 184, 0.08);
+            vertical-align: middle;
+        }
+        .mp-ts-leg-match { font-weight: 700; color: var(--text-primary); }
+        .mp-ts-leg-league { font-size: 0.74rem; color: var(--text-secondary); }
+        .mp-ts-leg-tags { display: inline-flex; gap: 0.3rem; margin-top: 0.2rem; flex-wrap: wrap; }
+        .mp-ts-mini-tag {
+            font-size: 0.65rem;
+            font-weight: 700;
+            padding: 0.1rem 0.35rem;
+            border-radius: 2px;
+            background: #172130;
+            color: #94a3b8;
+        }
+        .mp-ts-mini-tag.is-hot { background: rgba(245, 158, 11, 0.16); color: #f59e0b; }
+        .mp-ts-mini-tag.is-stat { background: rgba(16, 185, 129, 0.14); color: #10b981; }
+
+        .mp-ts-booking-box {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.75rem;
+            padding: 0.75rem 0.9rem;
+            background: rgba(245, 158, 11, 0.08);
+            border: 1px solid rgba(245, 158, 11, 0.35);
+            border-radius: 4px;
+            margin-bottom: 1rem;
+        }
+        .mp-ts-booking-code {
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            font-size: 1.15rem;
+            font-weight: 800;
+            letter-spacing: 0.08em;
+            color: #f8fafc;
+        }
+
+        .mp-ts-tweet-box {
+            display: flex;
+            flex-direction: column;
+            gap: 0.5rem;
+        }
+        .mp-ts-tweet-head {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 0.5rem;
+        }
+        .mp-ts-textarea {
+            width: 100%;
+            min-height: 155px;
+            background: #090d12;
+            border: 1px solid rgba(148, 163, 184, 0.24);
+            border-radius: 4px;
+            color: #f1f5f9;
+            padding: 0.75rem;
+            font-family: inherit;
+            font-size: 0.83rem;
+            line-height: 1.48;
+            resize: vertical;
+        }
+        .mp-ts-textarea:focus { outline: none; border-color: #10b981; }
+        .mp-ts-char-count { font-size: 0.72rem; font-variant-numeric: tabular-nums; color: var(--text-muted); }
+        .mp-ts-char-count.is-long { color: #f59e0b; }
+
+        /* Right column: Live Shareable PNG Card */
+        .mp-ts-card-dock {
+            display: flex;
+            flex-direction: column;
+            gap: 0.75rem;
+        }
+        .mp-ts-canvas-frame {
+            background: #070a0e;
+            border: 1px solid var(--border-color);
+            border-radius: 4px;
+            padding: 0.5rem;
+        }
+        .mp-ts-canvas {
+            width: 100%;
+            height: auto;
+            display: block;
+            border-radius: 2px;
+        }
+        .mp-ts-card-controls {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.5rem;
+        }
+        .mp-ts-mode-group {
+            display: inline-flex;
+            gap: 0.25rem;
+            background: #090d12;
+            padding: 0.2rem;
+            border: 1px solid var(--border-color);
+            border-radius: 4px;
+        }
+        .mp-ts-mode-btn {
+            background: transparent;
+            border: none;
+            color: var(--text-secondary);
+            font-size: 0.73rem;
+            font-weight: 700;
+            padding: 0.3rem 0.6rem;
+            border-radius: 3px;
+            cursor: pointer;
+        }
+        .mp-ts-mode-btn.active {
+            background: rgba(16, 185, 129, 0.2);
+            color: #10b981;
+        }
+
+        /* Weekly Recap & History */
+        .mp-ts-panel {
+            background: #0f1620;
+            border: 1px solid var(--border-color);
+            border-radius: 4px;
+            padding: 1.25rem;
+            margin-bottom: 1.5rem;
+        }
+        .mp-ts-panel-title {
+            font-size: 1rem;
+            font-weight: 800;
+            color: var(--text-primary);
+            margin-bottom: 0.75rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 0.75rem;
+            flex-wrap: wrap;
+        }
+        .mp-ts-slot-pills {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.6rem;
+            margin-bottom: 1rem;
+        }
+        .mp-ts-slot-stat {
+            padding: 0.45rem 0.75rem;
+            background: #090d12;
+            border: 1px solid var(--border-color);
+            border-radius: 3px;
+            font-size: 0.78rem;
+            font-variant-numeric: tabular-nums;
+        }
+        .mp-ts-table-wrap { overflow-x: auto; }
+        .mp-ts-empty {
+            text-align: center;
+            padding: 3rem 1.5rem;
+            background: #0f1620;
+            border: 1px dashed rgba(148, 163, 184, 0.25);
+            border-radius: 4px;
+            margin-bottom: 1.5rem;
+        }
+        .mp-ts-skip-note {
+            padding: 1.1rem 1.25rem;
+            color: var(--text-secondary);
+            font-size: 0.88rem;
+        }
+        @@media (prefers-reduced-motion: reduce) {
+            .mp-ts-btn { transition: none; }
+            .mp-ts-btn:hover { transform: none; }
+        }
+    </style>
+}
+
+<div class="mp-container mp-ts-container">
+    @if (!string.IsNullOrWhiteSpace(Model.StatusAlertMessage))
+    {
+        <div class="mp-alert @(Model.StatusAlertSuccess ? "mp-alert-success" : "mp-alert-danger")" style="margin-top: 1rem;">
+            <span>@(Model.StatusAlertSuccess ? "✓" : "⚠")</span>
+            <div>@Model.StatusAlertMessage</div>
+        </div>
+    }
+
+    <header class="mp-ts-header">
+        <div>
+            <div class="mp-ts-eyebrow">
+                <span class="mp-ts-dot"></span>
+                <span>OWNER COCKPIT · DIAGNOSTICS-GATED SOCIAL PROMOTION</span>
+            </div>
+            <h1 class="mp-ts-heading">Twitter Slip Studio</h1>
+            <p class="mp-ts-lead">
+                Curates Daily Safe (2x–3x), Smart Acca (5x–10x), and Value Single (2.2x–3.8x) using live 30d calibration, cold-pocket blocks, bookmaker alignment, and statistical backing — with auto-booked SportyBet codes and instant PNG cards.
+            </p>
+        </div>
+
+        <div class="mp-ts-actions">
+            <div class="mp-op-nav-switch">
+                <a href="/Admin/Operations" class="mp-op-nav-pill">AI Tipster Cockpit</a>
+                <a href="/Admin/Selections" class="mp-op-nav-pill">Synergy Hub</a>
+                <a href="/Admin/TwitterStudio" class="mp-op-nav-pill active">Twitter Studio</a>
+            </div>
+            <form method="post" asp-page-handler="Generate">
+                <input type="hidden" name="date" value="@dateIso" />
+                <button type="submit" class="mp-ts-btn mp-ts-btn-primary">
+                    <span>Generate &amp; Book Slate</span>
+                </button>
+            </form>
+            <form method="post" asp-page-handler="Settle">
+                <input type="hidden" name="date" value="@dateIso" />
+                <button type="submit" class="mp-ts-btn mp-ts-btn-secondary">
+                    <span>Settle Pending</span>
+                </button>
+            </form>
+        </div>
+    </header>
+
+    <!-- Date & Editable X Handle Brand Control Bar -->
+    <section class="mp-ts-control-bar" aria-label="Slate Date and Twitter Handle Settings">
+        <form method="get" class="mp-ts-control-group">
+            <label for="mpStudioDate" class="mp-ts-label">Slate Date</label>
+            <input type="date" id="mpStudioDate" name="date" value="@dateIso" class="mp-ts-input" />
+            <button type="submit" class="mp-ts-btn mp-ts-btn-secondary">Load</button>
+        </form>
+
+        <div class="mp-ts-control-group">
+            <span class="mp-ts-brand-pill">Site: @Model.Studio.DefaultBrandUrl</span>
+            <label for="mpTwitterHandleInput" class="mp-ts-label">Your X Handle (Saved Locally)</label>
+            <input type="text"
+                   id="mpTwitterHandleInput"
+                   class="mp-ts-input"
+                   placeholder="@@yourhandle (optional)"
+                   value="@Model.Studio.ConfiguredHandle"
+                   autocomplete="off" />
+        </div>
+    </section>
+
+    <!-- 30-Day Verified Ledger Strip -->
+    <section class="mp-ts-ledger-strip" aria-label="30-Day Twitter Ticket Performance">
+        <div class="mp-ts-kpi">
+            <div class="mp-ts-kpi-label">30d Record</div>
+            <div class="mp-ts-kpi-val">@ledger.WonCount-@ledger.LostCount</div>
+            <div class="mp-ts-kpi-sub">@ledger.PendingCount pending · @ledger.VoidCount void</div>
+        </div>
+        <div class="mp-ts-kpi">
+            <div class="mp-ts-kpi-label">Overall Win Rate</div>
+            <div class="mp-ts-kpi-val @(ledger.WinRatePercent >= 45m ? "mp-val-pos" : "")">@ledger.WinRatePercent.ToString("0.0", CultureInfo.InvariantCulture)%</div>
+            <div class="mp-ts-kpi-sub">Posted only: @ledger.PostedWonCount/@ledger.PostedSettledCount (@ledger.PostedWinRatePercent.ToString("0.0", CultureInfo.InvariantCulture)%)</div>
+        </div>
+        <div class="mp-ts-kpi">
+            <div class="mp-ts-kpi-label">Net Units (1u Flat)</div>
+            <div class="mp-ts-kpi-val @(ledger.NetUnitsPnl >= 0 ? "mp-val-pos" : "mp-val-neg")">@(ledger.NetUnitsPnl >= 0 ? "+" : "")@ledger.NetUnitsPnl.ToString("0.00", CultureInfo.InvariantCulture)u</div>
+            <div class="mp-ts-kpi-sub">ROI @(ledger.RoiPercent >= 0 ? "+" : "")@ledger.RoiPercent.ToString("0.0", CultureInfo.InvariantCulture)%</div>
+        </div>
+        <div class="mp-ts-kpi">
+            <div class="mp-ts-kpi-label">Active Win Streak</div>
+            <div class="mp-ts-kpi-val mp-val-amber">@ledger.CurrentWinStreak</div>
+            <div class="mp-ts-kpi-sub">Consecutive green tickets</div>
+        </div>
+    </section>
+
+    @if (funnel is not null)
+    {
+        <section class="mp-ts-funnel-bar" aria-label="Diagnostics Filter Audit Funnel">
+            <strong style="color:#f8fafc;">Diagnostics Audit (@Model.SelectedDate.ToString("dd MMM")):</strong>
+            <span class="mp-ts-funnel-chip">Scanned <strong>@funnel.TotalUpcomingPublished</strong></span>
+            <span class="mp-ts-funnel-chip is-blocked">Kickoff &lt;45m <strong>-@funnel.ExcludedKickoffSoon</strong></span>
+            <span class="mp-ts-funnel-chip is-blocked">Risk Blocked <strong>-@funnel.ExcludedRiskBlocked</strong></span>
+            <span class="mp-ts-funnel-chip is-blocked">Cold Pockets <strong>-@funnel.ExcludedColdPocket</strong></span>
+            <span class="mp-ts-funnel-chip is-blocked">Divergence &gt;9.5% <strong>-@funnel.ExcludedBookmakerDivergence</strong></span>
+            <span class="mp-ts-funnel-chip is-blocked">Neg Steam <strong>-@funnel.ExcludedNegativeSteam</strong></span>
+            <span class="mp-ts-funnel-chip is-blocked">Unpriced <strong>-@funnel.ExcludedUnpriced</strong></span>
+            <span class="mp-ts-funnel-chip is-clean">Clean Pool <strong>@funnel.CleanCandidatesAvailable</strong></span>
+        </section>
+    }
+
+    @if (Model.Studio.TodayTickets.Count == 0)
+    {
+        <div class="mp-ts-empty">
+            <h2 style="margin-bottom:0.5rem;">No Twitter tickets curated for @Model.Studio.SlateDateLabel</h2>
+            <p style="color:var(--text-secondary); margin-bottom:1.1rem;">
+                Click <strong>Generate &amp; Book Slate</strong> above to run the diagnostics-gated optimizer and book clean SportyBet codes.
+            </p>
+            <form method="post" asp-page-handler="Generate">
+                <input type="hidden" name="date" value="@dateIso" />
+                <button type="submit" class="mp-ts-btn mp-ts-btn-primary">Generate &amp; Book Today's 3 Tickets</button>
+            </form>
+        </div>
+    }
+    else
+    {
+        <section class="mp-ts-workspace-list" aria-label="Curated Tickets for Today">
+            @foreach (var ticket in Model.Studio.TodayTickets)
+            {
+                var receipt = TwitterStudioModel.ParseReceipt(ticket.DiagnosticsReceiptJson);
+                var isSkipped = string.Equals(ticket.Status, "Skipped", StringComparison.OrdinalIgnoreCase) || ticket.Legs.Count == 0;
+                var isLocked = ticket.IsPostedToTwitter || ticket.Status is "Won" or "Lost" or "Void";
+                var canvasId = $"mpSlipCanvas_{ticket.Id}";
+                var tweetId = $"mpTweetText_{ticket.Id}";
+                var winTweetId = $"mpWinTweetText_{ticket.Id}";
+                var counterId = $"mpTweetCount_{ticket.Id}";
+                var fileSlug = $"matchpredictor-{ticket.SlotKind.ToLowerInvariant()}-{dateIso}.png";
+
+                <article class="mp-ts-workspace slot-@ticket.SlotKind @(isSkipped ? "is-skipped" : "")">
+                    <div class="mp-ts-ws-head">
+                        <div class="mp-ts-ws-title-group">
+                            <span class="mp-ts-slot-tag">@TwitterPromoSlotKinds.ToDisplayName(ticket.SlotKind) · @TwitterPromoSlotKinds.ToTargetOddsBand(ticket.SlotKind)</span>
+                            @if (!isSkipped)
+                            {
+                                <span class="mp-ts-ws-odds">@ticket.CombinedOdds.ToString("0.00", CultureInfo.InvariantCulture)x</span>
+                                <span style="font-size:0.8rem; color:var(--text-secondary);">Est. Hit @(Math.Round(ticket.EstimatedHitProbability * 100m, 1).ToString("0.0", CultureInfo.InvariantCulture))%</span>
+                            }
+                            <span class="mp-ts-status-pill status-@ticket.Status">@ticket.Status</span>
+                            @if (ticket.IsPostedToTwitter)
+                            {
+                                <span class="mp-ts-status-pill status-Won">Posted · Locked</span>
+                            }
+                        </div>
+
+                        <div class="mp-ts-actions">
+                            @if (!isSkipped)
+                            {
+                                <form method="post" asp-page-handler="TogglePosted">
+                                    <input type="hidden" name="ticketId" value="@ticket.Id" />
+                                    <input type="hidden" name="date" value="@dateIso" />
+                                    <button type="submit" class="mp-ts-btn @(ticket.IsPostedToTwitter ? "mp-ts-btn-amber" : "mp-ts-btn-secondary")">
+                                        @(ticket.IsPostedToTwitter ? "Unmark Posted (Unlock)" : "Mark as Posted (Lock)")
+                                    </button>
+                                </form>
+                            }
+
+                            @if (!isLocked)
+                            {
+                                <form method="post" asp-page-handler="RegenerateSlot">
+                                    <input type="hidden" name="slotKind" value="@ticket.SlotKind" />
+                                    <input type="hidden" name="date" value="@dateIso" />
+                                    <button type="submit" class="mp-ts-btn mp-ts-btn-secondary">Regenerate Slot</button>
+                                </form>
+                            }
+                        </div>
+                    </div>
+
+                    @if (isSkipped)
+                    {
+                        <div class="mp-ts-skip-note">
+                            <strong>No Clean Play Today:</strong> @(ticket.SkipReason ?? "Diagnostics filters found insufficient clean fixtures to protect win rate.")
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="mp-ts-ws-body">
+                            <!-- Left Column: Legs + Booking Code + Tweet Copy -->
+                            <div>
+                                <div class="mp-ts-receipt-bar">
+                                    <span class="mp-ts-receipt-chip is-green">✓ 0 Cold Pockets</span>
+                                    <span class="mp-ts-receipt-chip is-green">✓ Max BK Gap @receipt.MaxBookmakerGapPercent.ToString("+0.0;-0.0;0.0", CultureInfo.InvariantCulture)%</span>
+                                    <span class="mp-ts-receipt-chip">@receipt.StatBackedLegCount/@ticket.LegCount Stat-Backed</span>
+                                    @if (receipt.HotSliceLegCount > 0)
+                                    {
+                                        <span class="mp-ts-receipt-chip" style="color:#f59e0b;">★ @receipt.HotSliceLegCount Hot-League</span>
+                                    }
+                                </div>
+
+                                <div class="mp-ts-booking-box">
+                                    <div>
+                                        <div class="mp-ts-label">SportyBet Code (@ticket.BookedCount/@ticket.LegCount booked)</div>
+                                        <div class="mp-ts-booking-code">@(string.IsNullOrWhiteSpace(ticket.BookingCode) ? "UNBOOKED" : ticket.BookingCode)</div>
+                                    </div>
+                                    <div class="mp-ts-actions">
+                                        @if (!string.IsNullOrWhiteSpace(ticket.BookingCode))
+                                        {
+                                            <button type="button" class="mp-ts-btn mp-ts-btn-amber" data-copy-text="@ticket.BookingCode">Copy Code</button>
+                                        }
+                                        @if (!string.IsNullOrWhiteSpace(ticket.BookingUrl))
+                                        {
+                                            <a href="@ticket.BookingUrl" target="_blank" rel="noopener noreferrer" class="mp-ts-btn mp-ts-btn-secondary">Open Slip ↗</a>
+                                        }
+                                    </div>
+                                </div>
+
+                                <table class="mp-ts-legs-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Time</th>
+                                            <th>Fixture</th>
+                                            <th>Pick</th>
+                                            <th>Model / BK</th>
+                                            <th>Odds</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach (var leg in ticket.Legs.OrderBy(l => l.KickoffUtc ?? DateTime.MaxValue))
+                                        {
+                                            <tr>
+                                                <td style="font-variant-numeric:tabular-nums; color:var(--text-secondary);">@leg.KickoffLocalLabel</td>
+                                                <td>
+                                                    <div class="mp-ts-leg-match">@leg.HomeTeam vs @leg.AwayTeam</div>
+                                                    <div class="mp-ts-leg-league">@leg.League</div>
+                                                    <div class="mp-ts-leg-tags">
+                                                        @if (leg.HasStatisticalSignal)
+                                                        {
+                                                            <span class="mp-ts-mini-tag is-stat">STAT</span>
+                                                        }
+                                                        @if (leg.IsHotLeagueSlice)
+                                                        {
+                                                            <span class="mp-ts-mini-tag is-hot">HOT SLICE</span>
+                                                        }
+                                                        @if (!string.IsNullOrWhiteSpace(leg.SettledScore))
+                                                        {
+                                                            <span class="mp-ts-mini-tag">@leg.Status · @leg.SettledScore</span>
+                                                        }
+                                                    </div>
+                                                </td>
+                                                <td><strong>@TwitterTweetFormatter.FormatShortPick(leg.MarketCategory, leg.PredictedOutcome)</strong></td>
+                                                <td style="font-variant-numeric:tabular-nums; font-size:0.78rem; color:var(--text-secondary);">
+                                                    @((leg.CalibratedProbability * 100m).ToString("0.0", CultureInfo.InvariantCulture))%
+                                                    @if (leg.BookmakerProbability.HasValue)
+                                                    {
+                                                        <span>/ @((leg.BookmakerProbability.Value * 100m).ToString("0.0", CultureInfo.InvariantCulture))%</span>
+                                                    }
+                                                </td>
+                                                <td style="font-variant-numeric:tabular-nums; font-weight:800;">@leg.DecimalOdds.ToString("0.00", CultureInfo.InvariantCulture)</td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+
+                                <div class="mp-ts-tweet-box">
+                                    <div class="mp-ts-tweet-head">
+                                        <span class="mp-ts-label">Pre-Match Tweet Copy</span>
+                                        <div style="display:flex; align-items:center; gap:0.65rem;">
+                                            <span id="@counterId" class="mp-ts-char-count"></span>
+                                            <button type="button" class="mp-ts-btn mp-ts-btn-primary" data-copy-target="@tweetId">Copy Tweet</button>
+                                        </div>
+                                    </div>
+                                    <textarea id="@tweetId"
+                                              class="mp-ts-textarea"
+                                              data-tweet-template="@ticket.PreMatchTweetText"
+                                              data-counter-target="@counterId">@ticket.PreMatchTweetText</textarea>
+                                </div>
+
+                                @if (ticket.Status == "Won")
+                                {
+                                    var wonTweet = Model.BuildWonRecapTweet(ticket);
+                                    <div class="mp-ts-tweet-box" style="margin-top:0.9rem;">
+                                        <div class="mp-ts-tweet-head">
+                                            <span class="mp-ts-label" style="color:#10b981;">GREEN TICKET ✅ Win Recap Tweet</span>
+                                            <button type="button" class="mp-ts-btn mp-ts-btn-primary" data-copy-target="@winTweetId">Copy Win Tweet</button>
+                                        </div>
+                                        <textarea id="@winTweetId"
+                                                  class="mp-ts-textarea"
+                                                  data-tweet-template="@wonTweet">@wonTweet</textarea>
+                                    </div>
+                                }
+                            </div>
+
+                            <!-- Right Column: Shareable PNG Card Preview & Export -->
+                            <div class="mp-ts-card-dock">
+                                <div class="mp-ts-card-controls">
+                                    <span class="mp-ts-label">Shareable PNG Card (@@2x HiDPI)</span>
+                                    @if (ticket.Status == "Won")
+                                    {
+                                        <div class="mp-ts-mode-group">
+                                            <button type="button" class="mp-ts-mode-btn" data-card-mode-toggle="@canvasId" data-mode="prematch">Pre-Match</button>
+                                            <button type="button" class="mp-ts-mode-btn active" data-card-mode-toggle="@canvasId" data-mode="won">Won Recap ✅</button>
+                                        </div>
+                                    }
+                                </div>
+
+                                <div class="mp-ts-canvas-frame">
+                                    <canvas id="@canvasId"
+                                            class="mp-ts-canvas"
+                                            data-card-mode="@(ticket.Status == "Won" ? "won" : "prematch")"
+                                            data-card-payload="@Model.SerializeCardPayload(ticket)"></canvas>
+                                </div>
+
+                                <div class="mp-ts-actions">
+                                    <button type="button"
+                                            class="mp-ts-btn mp-ts-btn-primary"
+                                            data-download-canvas="@canvasId"
+                                            data-filename="@fileSlug">Download PNG</button>
+                                    <button type="button"
+                                            class="mp-ts-btn mp-ts-btn-secondary"
+                                            data-copy-canvas="@canvasId"
+                                            data-filename="@fileSlug">Copy Image</button>
+                                </div>
+                            </div>
+                        </div>
+                    }
+                </article>
+            }
+        </section>
+    }
+
+    <!-- Weekly Verified Recap Tweet Generator -->
+    <section class="mp-ts-panel" aria-label="Weekly Verified Recap Generator">
+        <div class="mp-ts-panel-title">
+            <span>Weekly Verified Recap Tweet &amp; Per-Slot 30d Breakdown</span>
+            <button type="button" class="mp-ts-btn mp-ts-btn-primary" data-copy-target="mpWeeklyRecapTextarea">Copy Weekly Recap</button>
+        </div>
+
+        <div class="mp-ts-slot-pills">
+            @foreach (var slotStat in ledger.SlotBreakdown)
+            {
+                <div class="mp-ts-slot-stat">
+                    <strong>@slotStat.DisplayName:</strong>
+                    @slotStat.WonCount/@slotStat.SettledCount won (@slotStat.WinRatePercent.ToString("0.0", CultureInfo.InvariantCulture)%) ·
+                    <span class="@(slotStat.NetUnitsPnl >= 0 ? "mp-val-pos" : "mp-val-neg")">
+                        @(slotStat.NetUnitsPnl >= 0 ? "+" : "")@slotStat.NetUnitsPnl.ToString("0.00", CultureInfo.InvariantCulture)u
+                    </span>
+                </div>
+            }
+        </div>
+
+        <textarea id="mpWeeklyRecapTextarea"
+                  class="mp-ts-textarea"
+                  style="min-height:130px;"
+                  data-tweet-template="@Model.Studio.WeeklyRecapTweetText">@Model.Studio.WeeklyRecapTweetText</textarea>
+    </section>
+
+    <!-- 30-Day Ticket Ledger History -->
+    <section class="mp-ts-panel" aria-label="Recent Twitter Promo Ticket History">
+        <div class="mp-ts-panel-title">
+            <span>30-Day Twitter Ticket Ledger</span>
+            <span style="font-size:0.78rem; color:var(--text-secondary);">Every ticket auto-settles nightly · click any Won ticket to export a Green Ticket PNG</span>
+        </div>
+
+        @if (Model.Studio.RecentHistory.Count == 0)
+        {
+            <p style="color:var(--text-secondary); font-size:0.86rem;">No non-skipped Twitter promo tickets recorded in the last 30 days yet.</p>
+        }
+        else
+        {
+            <div class="mp-ts-table-wrap">
+                <table class="mp-ts-legs-table">
+                    <thead>
+                        <tr>
+                            <th>Date</th>
+                            <th>Slot</th>
+                            <th>Legs</th>
+                            <th>Odds</th>
+                            <th>Code</th>
+                            <th>Posted</th>
+                            <th>Status</th>
+                            <th>P&amp;L (1u)</th>
+                            <th>Card</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var h in Model.Studio.RecentHistory)
+                        {
+                            <tr>
+                                <td><a href="/Admin/TwitterStudio?date=@h.SlateDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)">@h.SlateDate.ToString("dd MMM", CultureInfo.InvariantCulture)</a></td>
+                                <td><strong>@TwitterPromoSlotKinds.ToDisplayName(h.SlotKind)</strong></td>
+                                <td>@h.LegCount</td>
+                                <td style="font-variant-numeric:tabular-nums; font-weight:700;">@h.CombinedOdds.ToString("0.00", CultureInfo.InvariantCulture)x</td>
+                                <td style="font-family:monospace;">@(string.IsNullOrWhiteSpace(h.BookingCode) ? "—" : h.BookingCode)</td>
+                                <td>@(h.IsPostedToTwitter ? "✓ Posted" : "Draft")</td>
+                                <td><span class="mp-ts-status-pill status-@h.Status">@h.Status</span></td>
+                                <td style="font-variant-numeric:tabular-nums;" class="@((h.RealizedUnitsPnl ?? 0m) >= 0 ? "mp-val-pos" : "mp-val-neg")">
+                                    @(h.RealizedUnitsPnl.HasValue ? $"{(h.RealizedUnitsPnl.Value >= 0 ? "+" : "")}{h.RealizedUnitsPnl.Value.ToString("0.00", CultureInfo.InvariantCulture)}u" : "—")
+                                </td>
+                                <td>
+                                    <button type="button"
+                                            class="mp-ts-btn mp-ts-btn-secondary"
+                                            style="padding:0.28rem 0.6rem; font-size:0.74rem;"
+                                            data-history-export="@Model.SerializeCardPayload(h)">
+                                        @(h.Status == "Won" ? "Win PNG" : "Card PNG")
+                                    </button>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+
+    <canvas id="mpHistoryExportCanvas" style="display:none;" aria-hidden="true"></canvas>
+</div>
+
+@section Scripts {
+    <script src="~/js/twitter-card-renderer.js" asp-append-version="true"></script>
+}

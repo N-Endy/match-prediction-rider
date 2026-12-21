@@ -57,10 +57,11 @@ public class AdminUsageBasicAuthMiddleware
             context.Items[AdminOperatorKeys.HttpContextItem] = true;
         }
 
-        // Allow /admin/selections and /admin/operations to pass through to dedicated passkey-gated PrivateSelectionsAuthAttribute
+        // Allow /admin/selections, /admin/operations, and /admin/twitterstudio to pass through to dedicated passkey-gated PrivateSelectionsAuthAttribute
         // which returns HTTP 404 for unauthenticated callers rather than prompting for Basic Auth.
         if (context.Request.Path.StartsWithSegments("/admin/selections", StringComparison.OrdinalIgnoreCase) ||
-            context.Request.Path.StartsWithSegments("/admin/operations", StringComparison.OrdinalIgnoreCase))
+            context.Request.Path.StartsWithSegments("/admin/operations", StringComparison.OrdinalIgnoreCase) ||
+            context.Request.Path.StartsWithSegments("/admin/twitterstudio", StringComparison.OrdinalIgnoreCase))
         {
             await _next(context);
             return;
