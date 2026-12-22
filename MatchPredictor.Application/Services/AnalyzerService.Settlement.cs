@@ -1480,6 +1480,14 @@ public partial class AnalyzerService
         string? halfTimeScore = null)
     {
         var settlementScore = ResolveNinetyMinuteSettlementScore(score, regularTimeScore);
+        if (IsVoidOrPostponedScore(settlementScore))
+        {
+            prediction.ActualScore = settlementScore;
+            prediction.IsLive = false;
+            prediction.ActualOutcome = null;
+            return;
+        }
+
         var sourceStillInPlay = isLive && !HasRegularTimeScore(regularTimeScore);
         var effectiveIsLive = DetermineEffectivePredictionIsLive(
             prediction,
@@ -1526,7 +1534,7 @@ public partial class AnalyzerService
 
     private void RepairPredictionOutcomeFromStoredScore(Prediction prediction, DateTime utcNow, DateOnly today)
     {
-        if (string.IsNullOrWhiteSpace(prediction.ActualScore))
+        if (string.IsNullOrWhiteSpace(prediction.ActualScore) || IsVoidOrPostponedScore(prediction.ActualScore))
         {
             return;
         }
@@ -1560,7 +1568,7 @@ public partial class AnalyzerService
 
     private void RepairForecastOutcomeFromStoredScore(ForecastObservation forecast, DateTime utcNow, DateOnly today)
     {
-        if (string.IsNullOrWhiteSpace(forecast.ActualScore))
+        if (string.IsNullOrWhiteSpace(forecast.ActualScore) || IsVoidOrPostponedScore(forecast.ActualScore))
         {
             return;
         }
@@ -1700,6 +1708,17 @@ public partial class AnalyzerService
         string? halfTimeScore = null)
     {
         var settlementScore = ResolveNinetyMinuteSettlementScore(score, regularTimeScore);
+        if (IsVoidOrPostponedScore(settlementScore))
+        {
+            forecast.ActualScore = settlementScore;
+            forecast.IsLive = false;
+            forecast.IsSettled = false;
+            forecast.OutcomeOccurred = null;
+            forecast.ActualOutcome = null;
+            forecast.SettledAt = null;
+            return;
+        }
+
         var sourceStillInPlay = isLive && !HasRegularTimeScore(regularTimeScore);
         var effectiveIsLive = DetermineEffectiveForecastIsLive(
             forecast,
@@ -2148,6 +2167,17 @@ public partial class AnalyzerService
 
         await _dbContext.SaveChangesAsync();
     }
+    private static bool IsVoidOrPostponedScore(string? score)
+    {
+        var normalized = (score ?? string.Empty).Trim().ToLowerInvariant();
+        return normalized is "postp." or "postp" or "postponed" or "pst"
+            or "susp." or "susp" or "suspended"
+            or "canc." or "canc" or "cancelled" or "canceled"
+            or "abandoned" or "abd" or "abd." or "aband."
+            or "int." or "int" or "interrupted"
+            or "void" or "awd" or "wo";
+    }
+
     private static string Norm(string? s) =>
         (s ?? "").Trim().ToLowerInvariant();
 
@@ -2584,6 +2614,18 @@ public partial class AnalyzerService
             SofaScoreMatchScore sofaScore => sofaScore.MatchTime,
             _ => existingMatchTime
         };
+
+        var existingIsVoid = IsVoidOrPostponedScore(existingScore);
+        var incomingIsVoid = IsVoidOrPostponedScore(incomingScoreValue);
+        if (existingIsVoid && !incomingIsVoid)
+        {
+            return true;
+        }
+
+        if (!existingIsVoid && incomingIsVoid)
+        {
+            return false;
+        }
 
         if (!existingIsLive && incomingIsLive)
         {

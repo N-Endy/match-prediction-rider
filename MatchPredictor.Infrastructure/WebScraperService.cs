@@ -204,6 +204,33 @@ public partial class WebScraperService : IWebScraperService
 
     public async Task<List<AiScoreMatchScore>> ScrapeAiScoreMatchScoresAsync()
     {
+        // ── Primary Secondary Source: LiveScore Public JSON Feed (free, no API key, no Cloudflare, FT + HT + Postp./Susp.) ──
+        if (ResolveLiveScoreFallbackEnabled(_configuration))
+        {
+            _aiScoreSourceHealthTracker.RecordAttempt("livescore");
+            try
+            {
+                var liveScoreMatches = await FetchFromLiveScoreAsync();
+                if (liveScoreMatches.Count > 0)
+                {
+                    var detail = $"Fetched {liveScoreMatches.Count} match(es) from LiveScore public feed.";
+                    _aiScoreSourceHealthTracker.RecordSuccess("livescore", liveScoreMatches.Count, detail);
+                    _logger.LogInformation("Scraped {Count} secondary match scores from LiveScore public feed.", liveScoreMatches.Count);
+                    return liveScoreMatches;
+                }
+
+                _aiScoreSourceHealthTracker.RecordEmpty("livescore", "LiveScore public feed returned 0 active/finished matches.");
+                _logger.LogWarning("LiveScore public feed returned 0 matches. Falling back to API-Football.");
+            }
+            catch (Exception ex)
+            {
+                _aiScoreSourceHealthTracker.RecordFailure("livescore", ex.Message);
+                _logger.LogWarning(ex, "LiveScore public feed fetch failed. Falling back to API-Football.");
+            }
+
+            return await FetchAndTrackApiFootballFallbackAsync("LiveScore unavailable.");
+        }
+
         if (_aiScoreSourceHealthTracker.IsInCooldown(DateTime.UtcNow, out var remaining))
         {
             _logger.LogWarning(
@@ -365,6 +392,58 @@ public partial class WebScraperService : IWebScraperService
             _logger.LogWarning(ex, "SofaScore targeted scraping failed.");
             return [];
         }
+    }
+
+    internal static bool ResolveLiveScoreFallbackEnabled(IConfiguration configuration)
+    {
+        var configured = configuration["ScrapingValues:EnableLiveScoreFallback"];
+        if (string.IsNullOrWhiteSpace(configured))
+        {
+            return true;
+        }
+
+        return !bool.TryParse(configured, out var enabled) || enabled;
+    }
+
+    private async Task<List<AiScoreMatchScore>> FetchFromLiveScoreAsync()
+    {
+        var baseUrl = (_configuration["ScrapingValues:LiveScoreBaseUrl"] ?? "https://prod-public-api.livescore.com").TrimEnd('/');
+        var utcToday = DateOnly.FromDateTime(DateTime.UtcNow);
+        var dates = new[] { utcToday.AddDays(-1), utcToday };
+
+        using var handler = new HttpClientHandler
+        {
+            AutomaticDecompression = System.Net.DecompressionMethods.GZip | System.Net.DecompressionMethods.Deflate | System.Net.DecompressionMethods.Brotli
+        };
+        using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(20) };
+        client.DefaultRequestHeaders.Add("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
+        client.DefaultRequestHeaders.Add("Accept", "application/json");
+
+        var allMatches = new List<AiScoreMatchScore>();
+        var seenEventIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var date in dates)
+        {
+            var url = $"{baseUrl}/v1/api/app/date/soccer/{date:yyyyMMdd}/0?countryCode=GB&locale=en";
+            using var response = await client.GetAsync(url);
+            if (!response.IsSuccessStatusCode)
+            {
+                _logger.LogWarning("LiveScore feed returned {StatusCode} for {Date}.", response.StatusCode, date);
+                continue;
+            }
+
+            var json = await response.Content.ReadAsStringAsync();
+            var parsed = LiveScoreFeedParser.ParseDateFeedJson(json);
+            foreach (var match in parsed)
+            {
+                if (string.IsNullOrWhiteSpace(match.SourceEventId) || seenEventIds.Add(match.SourceEventId))
+                {
+                    allMatches.Add(match);
+                }
+            }
+        }
+
+        return allMatches;
     }
 
     internal static bool ResolveSofaScoreFallbackEnabled(IConfiguration configuration)
@@ -882,10 +961,12 @@ public partial class WebScraperService : IWebScraperService
 
                 if (root.TryGetProperty("errors", out var errors))
                 {
-                    if (errors.ValueKind == System.Text.Json.JsonValueKind.Array && errors.GetArrayLength() > 0)
+                    if ((errors.ValueKind == System.Text.Json.JsonValueKind.Array && errors.GetArrayLength() > 0) ||
+                        (errors.ValueKind == System.Text.Json.JsonValueKind.Object && errors.EnumerateObject().Any()))
+                    {
+                        _logger.LogWarning("API-Football returned error payload for {Date}: {Errors}", queryDate, errors.GetRawText());
                         continue;
-                    if (errors.ValueKind == System.Text.Json.JsonValueKind.Object && errors.EnumerateObject().Any())
-                        continue;
+                    }
                 }
 
                 if (!root.TryGetProperty("response", out var fixtures) || fixtures.ValueKind != System.Text.Json.JsonValueKind.Array)
