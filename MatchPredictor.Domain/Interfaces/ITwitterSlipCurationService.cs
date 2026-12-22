@@ -14,5 +14,11 @@ public interface ITwitterSlipCurationService
 
     Task<TwitterPromoTicketRecord?> TogglePostedAsync(int ticketId, CancellationToken ct = default);
 
+    Task<TwitterPromoTicketRecord?> SettleLegManuallyAsync(
+        int legId,
+        string status,
+        string? settledScore = null,
+        CancellationToken ct = default);
+
     Task<int> SettlePendingTicketsAsync(CancellationToken ct = default);
 }

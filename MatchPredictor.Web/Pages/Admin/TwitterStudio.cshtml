@@ -357,6 +357,39 @@
         }
         .mp-ts-mini-tag.is-hot { background: rgba(245, 158, 11, 0.16); color: #f59e0b; }
         .mp-ts-mini-tag.is-stat { background: rgba(16, 185, 129, 0.14); color: #10b981; }
+        .mp-ts-mini-tag.is-void { background: rgba(148, 163, 184, 0.18); color: #cbd5e1; }
+        .mp-ts-mini-tag.is-lost { background: rgba(244, 63, 94, 0.16); color: #f43f5e; }
+
+        .mp-ts-leg-override {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 0.3rem;
+            margin-top: 0.45rem;
+        }
+        .mp-ts-score-input {
+            width: 58px;
+            background: #090d12;
+            border: 1px solid rgba(148, 163, 184, 0.24);
+            border-radius: 3px;
+            color: #f1f5f9;
+            font-size: 0.7rem;
+            padding: 0.18rem 0.35rem;
+        }
+        .mp-ts-leg-btn {
+            font-size: 0.66rem;
+            font-weight: 700;
+            padding: 0.18rem 0.45rem;
+            border-radius: 3px;
+            border: 1px solid rgba(148, 163, 184, 0.25);
+            background: #141c28;
+            color: #cbd5e1;
+            cursor: pointer;
+        }
+        .mp-ts-leg-btn:hover { border-color: #94a3b8; color: #f8fafc; }
+        .mp-ts-leg-btn.is-won { border-color: rgba(16, 185, 129, 0.45); color: #10b981; }
+        .mp-ts-leg-btn.is-void { border-color: rgba(245, 158, 11, 0.45); color: #f59e0b; }
+        .mp-ts-leg-btn.is-lost { border-color: rgba(244, 63, 94, 0.45); color: #f43f5e; }
 
         .mp-ts-booking-box {
             display: flex;
@@ -740,11 +773,37 @@
                                                         {
                                                             <span class="mp-ts-mini-tag is-hot">HOT SLICE</span>
                                                         }
-                                                        @if (!string.IsNullOrWhiteSpace(leg.SettledScore))
+                                                        @if (leg.Status != "Pending")
                                                         {
-                                                            <span class="mp-ts-mini-tag">@leg.Status · @leg.SettledScore</span>
+                                                            var statusTagClass = leg.Status switch
+                                                            {
+                                                                "Won" => "is-stat",
+                                                                "Lost" => "is-lost",
+                                                                "Void" => "is-void",
+                                                                _ => string.Empty
+                                                            };
+                                                            <span class="mp-ts-mini-tag @statusTagClass">@leg.Status@(!string.IsNullOrWhiteSpace(leg.SettledScore) ? $" · {leg.SettledScore}" : "")</span>
                                                         }
                                                     </div>
+                                                    @if (leg.Status == "Pending")
+                                                    {
+                                                        <form method="post" asp-page-handler="SettleLeg" class="mp-ts-leg-override">
+                                                            <input type="hidden" name="legId" value="@leg.Id" />
+                                                            <input type="hidden" name="date" value="@dateIso" />
+                                                            <input type="text" name="settledScore" class="mp-ts-score-input" placeholder="e.g. 2:1" aria-label="Optional score" />
+                                                            <button type="submit" name="legStatus" value="Won" class="mp-ts-leg-btn is-won" title="Mark leg Won">✓ Won</button>
+                                                            <button type="submit" name="legStatus" value="Void" class="mp-ts-leg-btn is-void" title="Mark suspended/postponed leg Void (recalculates odds)">⊘ Void/Susp</button>
+                                                            <button type="submit" name="legStatus" value="Lost" class="mp-ts-leg-btn is-lost" title="Mark leg Lost">✕ Lost</button>
+                                                        </form>
+                                                    }
+                                                    else
+                                                    {
+                                                        <form method="post" asp-page-handler="SettleLeg" class="mp-ts-leg-override">
+                                                            <input type="hidden" name="legId" value="@leg.Id" />
+                                                            <input type="hidden" name="date" value="@dateIso" />
+                                                            <button type="submit" name="legStatus" value="Pending" class="mp-ts-leg-btn" title="Reset leg back to Pending">Reset</button>
+                                                        </form>
+                                                    }
                                                 </td>
                                                 <td><strong>@TwitterTweetFormatter.FormatShortPick(leg.MarketCategory, leg.PredictedOutcome)</strong></td>
                                                 <td style="font-variant-numeric:tabular-nums; font-size:0.78rem; color:var(--text-secondary);">
@@ -754,7 +813,17 @@
                                                         <span>/ @((leg.BookmakerProbability.Value * 100m).ToString("0.0", CultureInfo.InvariantCulture))%</span>
                                                     }
                                                 </td>
-                                                <td style="font-variant-numeric:tabular-nums; font-weight:800;">@leg.DecimalOdds.ToString("0.00", CultureInfo.InvariantCulture)</td>
+                                                <td style="font-variant-numeric:tabular-nums; font-weight:800;">
+                                                    @if (leg.Status == "Void")
+                                                    {
+                                                        <span style="text-decoration:line-through; color:var(--text-muted); font-weight:500;">@leg.DecimalOdds.ToString("0.00", CultureInfo.InvariantCulture)</span>
+                                                        <span style="color:#f59e0b; font-size:0.74rem; display:block;">1.00</span>
+                                                    }
+                                                    else
+                                                    {
+                                                        @leg.DecimalOdds.ToString("0.00", CultureInfo.InvariantCulture)
+                                                    }
+                                                </td>
                                             </tr>
                                         }
                                     </tbody>

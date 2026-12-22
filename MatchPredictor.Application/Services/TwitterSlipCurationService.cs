@@ -323,6 +323,68 @@ public sealed class TwitterSlipCurationService : ITwitterSlipCurationService
         return ticket;
     }
 
+    public async Task<TwitterPromoTicketRecord?> SettleLegManuallyAsync(
+        int legId,
+        string status,
+        string? settledScore = null,
+        CancellationToken ct = default)
+    {
+        var normalizedStatus = NormalizeManualLegStatus(status);
+        if (normalizedStatus is null)
+        {
+            return null;
+        }
+
+        var ticket = await _dbContext.TwitterPromoTickets
+            .Include(t => t.Legs)
+            .FirstOrDefaultAsync(t => t.Legs.Any(l => l.Id == legId), ct);
+
+        if (ticket is null || string.Equals(ticket.Status, "Skipped", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var leg = ticket.Legs.FirstOrDefault(l => l.Id == legId);
+        if (leg is null)
+        {
+            return null;
+        }
+
+        var nowUtc = DateTime.UtcNow;
+        leg.Status = normalizedStatus;
+        if (normalizedStatus == "Pending")
+        {
+            leg.SettledScore = null;
+            leg.SettledAtUtc = null;
+        }
+        else if (normalizedStatus == "Void")
+        {
+            leg.SettledScore = string.IsNullOrWhiteSpace(settledScore) ? "VOID" : Bound(settledScore, 32);
+            leg.SettledAtUtc = nowUtc;
+        }
+        else
+        {
+            if (!string.IsNullOrWhiteSpace(settledScore))
+            {
+                leg.SettledScore = Bound(settledScore, 32);
+            }
+            leg.SettledAtUtc = nowUtc;
+        }
+
+        RecomputeTicketSettlement(ticket, nowUtc);
+        await _dbContext.SaveChangesAsync(ct);
+
+        _logger.LogInformation(
+            "Twitter Studio manual leg settlement: ticket {TicketId} leg {LegId} -> {LegStatus} (ticket now {TicketStatus}, odds {Odds:0.00}x).",
+            ticket.Id,
+            leg.Id,
+            leg.Status,
+            ticket.Status,
+            ticket.CombinedOdds);
+
+        return ticket;
+    }
+
     public async Task<int> SettlePendingTicketsAsync(CancellationToken ct = default)
     {
         var pendingTickets = await _dbContext.TwitterPromoTickets
@@ -440,34 +502,8 @@ public sealed class TwitterSlipCurationService : ITwitterSlipCurationService
                 }
             }
 
-            if (ticket.Legs.Any(l => l.Status == "Lost"))
+            if (RecomputeTicketSettlement(ticket, nowUtc))
             {
-                ticket.Status = "Lost";
-                ticket.RealizedUnitsPnl = -1.00m;
-                ticket.SettledAtUtc = nowUtc;
-                settledTicketsCount++;
-            }
-            else if (ticket.Legs.All(l => l.Status == "Void"))
-            {
-                ticket.Status = "Void";
-                ticket.RealizedUnitsPnl = 0.00m;
-                ticket.SettledAtUtc = nowUtc;
-                settledTicketsCount++;
-            }
-            else if (ticket.Legs.All(l => l.Status is "Won" or "Void"))
-            {
-                var effectiveOdds = ticket.Legs
-                    .Where(l => l.Status == "Won" && l.DecimalOdds > 1.0m)
-                    .Aggregate(1.0m, (acc, l) => acc * l.DecimalOdds);
-
-                if (effectiveOdds <= 1.0m)
-                {
-                    effectiveOdds = ticket.CombinedOdds;
-                }
-
-                ticket.Status = "Won";
-                ticket.RealizedUnitsPnl = Math.Round(Math.Max(0m, effectiveOdds - 1.0m), 2);
-                ticket.SettledAtUtc = nowUtc;
                 settledTicketsCount++;
             }
         }
@@ -1304,10 +1340,101 @@ public sealed class TwitterSlipCurationService : ITwitterSlipCurationService
     private static string BuildSiblingKey(string? fixtureKey, string? category, string? outcome) =>
         $"{(fixtureKey ?? string.Empty).Trim()}|{(category ?? string.Empty).Trim()}|{(outcome ?? string.Empty).Trim()}";
 
+    private static bool RecomputeTicketSettlement(TwitterPromoTicketRecord ticket, DateTime nowUtc)
+    {
+        if (ticket.Legs.Count == 0)
+        {
+            ticket.Status = "Skipped";
+            ticket.RealizedUnitsPnl = 0m;
+            ticket.SettledAtUtc = nowUtc;
+            return true;
+        }
+
+        if (ticket.Legs.Any(l => l.Status == "Lost"))
+        {
+            var fullOdds = ticket.Legs
+                .Where(l => l.Status != "Void" && l.DecimalOdds > 1.0m)
+                .Aggregate(1.0m, (acc, l) => acc * l.DecimalOdds);
+            if (fullOdds > 1.0m)
+            {
+                ticket.CombinedOdds = Math.Round(fullOdds, 2);
+                ticket.Title = $"{TwitterPromoSlotKinds.ToDisplayName(ticket.SlotKind)} · {ticket.CombinedOdds.ToString("0.00", CultureInfo.InvariantCulture)}x";
+            }
+
+            ticket.Status = "Lost";
+            ticket.RealizedUnitsPnl = -1.00m;
+            ticket.SettledAtUtc = nowUtc;
+            return true;
+        }
+
+        if (ticket.Legs.All(l => l.Status == "Void"))
+        {
+            ticket.CombinedOdds = 1.00m;
+            ticket.Title = $"{TwitterPromoSlotKinds.ToDisplayName(ticket.SlotKind)} · 1.00x (Void)";
+            ticket.Status = "Void";
+            ticket.RealizedUnitsPnl = 0.00m;
+            ticket.SettledAtUtc = nowUtc;
+            return true;
+        }
+
+        if (ticket.Legs.All(l => l.Status is "Won" or "Void"))
+        {
+            var hasVoidLeg = ticket.Legs.Any(l => l.Status == "Void");
+            var effectiveOdds = ticket.Legs
+                .Where(l => l.Status == "Won" && l.DecimalOdds > 1.0m)
+                .Aggregate(1.0m, (acc, l) => acc * l.DecimalOdds);
+
+            if (effectiveOdds <= 1.0m)
+            {
+                effectiveOdds = ticket.CombinedOdds;
+            }
+            else if (hasVoidLeg)
+            {
+                ticket.CombinedOdds = Math.Round(effectiveOdds, 2);
+                ticket.Title = $"{TwitterPromoSlotKinds.ToDisplayName(ticket.SlotKind)} · {ticket.CombinedOdds.ToString("0.00", CultureInfo.InvariantCulture)}x";
+            }
+
+            ticket.Status = "Won";
+            ticket.RealizedUnitsPnl = Math.Round(Math.Max(0m, effectiveOdds - 1.0m), 2);
+            ticket.SettledAtUtc = nowUtc;
+            return true;
+        }
+
+        // Still pending (e.g. if a leg was manually reset to Pending)
+        var pendingOdds = ticket.Legs
+            .Where(l => l.Status != "Void" && l.DecimalOdds > 1.0m)
+            .Aggregate(1.0m, (acc, l) => acc * l.DecimalOdds);
+        if (pendingOdds > 1.0m)
+        {
+            ticket.CombinedOdds = Math.Round(pendingOdds, 2);
+            ticket.Title = $"{TwitterPromoSlotKinds.ToDisplayName(ticket.SlotKind)} · {ticket.CombinedOdds.ToString("0.00", CultureInfo.InvariantCulture)}x";
+        }
+
+        ticket.Status = "Pending";
+        ticket.RealizedUnitsPnl = null;
+        ticket.SettledAtUtc = null;
+        return false;
+    }
+
+    private static string? NormalizeManualLegStatus(string? status)
+    {
+        var trimmed = (status ?? string.Empty).Trim();
+        if (string.Equals(trimmed, "Won", StringComparison.OrdinalIgnoreCase)) return "Won";
+        if (string.Equals(trimmed, "Lost", StringComparison.OrdinalIgnoreCase)) return "Lost";
+        if (string.Equals(trimmed, "Void", StringComparison.OrdinalIgnoreCase)) return "Void";
+        if (string.Equals(trimmed, "Pending", StringComparison.OrdinalIgnoreCase)) return "Pending";
+        return null;
+    }
+
     private static bool IsVoidOrPostponed(Prediction prediction)
     {
         var score = (prediction.ActualScore ?? string.Empty).Trim().ToLowerInvariant();
-        return score is "postp." or "postponed" or "canc." or "cancelled" or "canceled" or "abandoned" or "abd" or "void" or "awd";
+        return score is "postp." or "postp" or "postponed" or "pst"
+            or "canc." or "canc" or "cancelled" or "canceled"
+            or "susp." or "susp" or "suspended"
+            or "int." or "int" or "interrupted"
+            or "abandoned" or "abd" or "abd."
+            or "void" or "awd";
     }
 
     private static string FormatSettledScore(Prediction prediction)

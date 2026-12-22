@@ -210,17 +210,22 @@
       ctx.lineWidth = 1;
       ctx.stroke();
 
-      // Kickoff time / win check badge
+      // Kickoff time / win / void check badge
+      const isVoidLeg = leg.status === 'Void';
       const badgeX = padX + 18;
       const badgeY = rowTop + 20;
       drawRoundedRect(ctx, badgeX, badgeY, 82, 42, 3);
-      ctx.fillStyle = leg.status === 'Won' ? 'rgba(16, 185, 129, 0.18)' : '#16202e';
+      ctx.fillStyle = leg.status === 'Won'
+        ? 'rgba(16, 185, 129, 0.18)'
+        : isVoidLeg
+          ? 'rgba(245, 158, 11, 0.16)'
+          : '#16202e';
       ctx.fill();
 
       ctx.font = '700 16px Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-      ctx.fillStyle = leg.status === 'Won' ? '#10b981' : '#94a3b8';
-      const leftLabel = leg.status === 'Won' ? '✓ WON' : (leg.kickoff || 'TODAY');
-      ctx.fillText(leftLabel, badgeX + 12, badgeY + 27);
+      ctx.fillStyle = leg.status === 'Won' ? '#10b981' : (isVoidLeg ? '#f59e0b' : '#94a3b8');
+      const leftLabel = leg.status === 'Won' ? '✓ WON' : (isVoidLeg ? '⊘ VOID' : (leg.kickoff || 'TODAY'));
+      ctx.fillText(leftLabel, badgeX + 10, badgeY + 27);
 
       // Match title & league
       const textX = badgeX + 102;
@@ -237,11 +242,11 @@
       ctx.fillText(truncateText(ctx, metaBits.join('  ·  '), 540), textX, rowTop + 66);
 
       // Right side: Pick pill + Odds
-      const oddsText = '@' + Number(leg.odds || 0).toFixed(2);
+      const oddsText = isVoidLeg ? '@1.00' : ('@' + Number(leg.odds || 0).toFixed(2));
       ctx.font = '800 24px Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
       const oddsWidth = ctx.measureText(oddsText).width;
       const oddsX = width - padX - 20 - oddsWidth;
-      ctx.fillStyle = '#f8fafc';
+      ctx.fillStyle = isVoidLeg ? '#f59e0b' : '#f8fafc';
       ctx.fillText(oddsText, oddsX, rowTop + 50);
 
       const pickLabel = (leg.pick || '').toUpperCase();

@@ -146,6 +146,42 @@ public class TwitterStudioModel : PageModel
         return RedirectToPage("/Admin/TwitterStudio", new { date = targetDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) });
     }
 
+    public async Task<IActionResult> OnPostSettleLegAsync(
+        int legId,
+        string legStatus,
+        string? settledScore = null,
+        string? date = null,
+        CancellationToken ct = default)
+    {
+        var targetDate = ResolveDate(date);
+        try
+        {
+            var updated = await _curationService.SettleLegManuallyAsync(legId, legStatus, settledScore, ct);
+            if (updated is null)
+            {
+                StatusAlertMessage = "Could not update leg settlement status.";
+                StatusAlertSuccess = false;
+            }
+            else
+            {
+                StatusAlertMessage = $"Updated leg to {legStatus}. Ticket is now {updated.Status} ({updated.CombinedOdds.ToString("0.00", CultureInfo.InvariantCulture)}x).";
+                StatusAlertSuccess = true;
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Manual leg settlement failed for leg {LegId}.", legId);
+            StatusAlertMessage = $"Manual settlement failed: {ex.Message}";
+            StatusAlertSuccess = false;
+        }
+
+        return RedirectToPage("/Admin/TwitterStudio", new { date = targetDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) });
+    }
+
     public static TwitterDiagnosticsReceipt ParseReceipt(string? json)
     {
         if (string.IsNullOrWhiteSpace(json))

@@ -489,4 +489,139 @@ public class TwitterStudioIntegrationTests
         var settleResult = await pageModel.OnPostSettleAsync("2026-12-21");
         Assert.IsType<RedirectToPageResult>(settleResult);
     }
+
+    [Fact]
+    public async Task SettleLegManuallyAsync_VoidingSuspendedLegRecalculatesOddsAndMarksTicketWon()
+    {
+        await using var db = CreateDbContext();
+        var slateDate = new DateOnly(2026, 12, 21);
+
+        var ticket = new TwitterPromoTicketRecord
+        {
+            SlateDate = slateDate,
+            SlotKind = TwitterPromoSlotKinds.DailySafe,
+            Title = "Daily Safe · 2.01x",
+            Status = "Pending",
+            CombinedOdds = 2.01m,
+            LegCount = 4,
+            CreatedAtUtc = DateTime.UtcNow.AddHours(-12),
+            Legs =
+            [
+                new TwitterPromoTicketLegRecord
+                {
+                    PredictionId = 1, HomeTeam = "Craiova", AwayTeam = "Otelul",
+                    MarketCategory = "StraightWin", PredictedOutcome = "Home Win",
+                    DecimalOdds = 1.23m, Status = "Won", SettledScore = "6:0"
+                },
+                new TwitterPromoTicketLegRecord
+                {
+                    PredictionId = 2, HomeTeam = "Newcastle U21", AwayTeam = "Bournemouth U21",
+                    MarketCategory = "Over1.5Goals", PredictedOutcome = "Over 1.5",
+                    DecimalOdds = 1.11m, Status = "Pending"
+                },
+                new TwitterPromoTicketLegRecord
+                {
+                    PredictionId = 3, HomeTeam = "Birmingham U21", AwayTeam = "Reading U21",
+                    MarketCategory = "Over1.5Goals", PredictedOutcome = "Over 1.5",
+                    DecimalOdds = 1.13m, Status = "Pending"
+                },
+                new TwitterPromoTicketLegRecord
+                {
+                    PredictionId = 4, HomeTeam = "Chelsea", AwayTeam = "Aston Villa",
+                    MarketCategory = "Over0.5HT", PredictedOutcome = "Over 0.5 HT",
+                    DecimalOdds = 1.30m, Status = "Won", SettledScore = "HT 0:2 (FT 0:2)"
+                }
+            ]
+        };
+        db.TwitterPromoTickets.Add(ticket);
+        await db.SaveChangesAsync();
+
+        var service = new TwitterSlipCurationService(db, new StubBookingService(), NullLogger<TwitterSlipCurationService>.Instance);
+
+        var suspendedLegId = ticket.Legs.Single(l => l.HomeTeam == "Newcastle U21").Id;
+        var wonU21LegId = ticket.Legs.Single(l => l.HomeTeam == "Birmingham U21").Id;
+
+        // Void the suspended game -> ticket still pending because Birmingham U21 is still pending, odds drop to 1.23*1.13*1.30 = 1.81
+        var afterVoid = await service.SettleLegManuallyAsync(suspendedLegId, "Void", "SUSP");
+        Assert.NotNull(afterVoid);
+        Assert.Equal("Pending", afterVoid!.Status);
+        Assert.Equal(1.81m, afterVoid.CombinedOdds);
+
+        // Mark Birmingham U21 Won -> entire ticket flips to Won at 1.81x (+0.81u)
+        var afterWin = await service.SettleLegManuallyAsync(wonU21LegId, "Won", "3:1");
+        Assert.NotNull(afterWin);
+        Assert.Equal("Won", afterWin!.Status);
+        Assert.Equal(1.81m, afterWin.CombinedOdds);
+        Assert.Equal(0.81m, afterWin.RealizedUnitsPnl);
+        Assert.Equal("SUSP", afterWin.Legs.Single(l => l.Id == suspendedLegId).SettledScore);
+        Assert.Equal("3:1", afterWin.Legs.Single(l => l.Id == wonU21LegId).SettledScore);
+
+        // Resetting back to Pending restores original pre-void odds (2.01x) when Void leg is reset
+        var afterReset = await service.SettleLegManuallyAsync(suspendedLegId, "Pending");
+        Assert.NotNull(afterReset);
+        Assert.Equal("Pending", afterReset!.Status);
+        Assert.Null(afterReset.RealizedUnitsPnl);
+        Assert.Equal(2.01m, afterReset.CombinedOdds);
+    }
+
+    [Fact]
+    public async Task SettlePendingTicketsAsync_AutoVoidsSuspendedScoreStringsAndRecalculatesOdds()
+    {
+        await using var db = CreateDbContext();
+        var slateDate = new DateOnly(2026, 12, 21);
+
+        db.Predictions.AddRange(
+            new Prediction
+            {
+                Id = 701, FixtureKey = "fk-won", Date = "21-12-2026", Time = "18:00",
+                MatchLocalDate = slateDate, League = "Test", HomeTeam = "A", AwayTeam = "B",
+                PredictionCategory = "StraightWin", PredictedOutcome = "Home Win",
+                ActualScore = "2:0", ActualOutcome = "Home Win", WasPublished = true, IsCurrentRevision = true
+            },
+            new Prediction
+            {
+                Id = 702, FixtureKey = "fk-susp", Date = "21-12-2026", Time = "19:00",
+                MatchLocalDate = slateDate, League = "Test", HomeTeam = "C", AwayTeam = "D",
+                PredictionCategory = "Over1.5Goals", PredictedOutcome = "Over 1.5",
+                ActualScore = "Suspended", WasPublished = true, IsCurrentRevision = true
+            });
+
+        var ticket = new TwitterPromoTicketRecord
+        {
+            SlateDate = slateDate,
+            SlotKind = TwitterPromoSlotKinds.DailySafe,
+            Title = "Daily Safe · 2.10x",
+            Status = "Pending",
+            CombinedOdds = 2.10m,
+            LegCount = 2,
+            CreatedAtUtc = DateTime.UtcNow.AddHours(-5),
+            Legs =
+            [
+                new TwitterPromoTicketLegRecord
+                {
+                    PredictionId = 701, FixtureKey = "fk-won", HomeTeam = "A", AwayTeam = "B",
+                    MarketCategory = "StraightWin", PredictedOutcome = "Home Win",
+                    DecimalOdds = 1.50m, Status = "Pending"
+                },
+                new TwitterPromoTicketLegRecord
+                {
+                    PredictionId = 702, FixtureKey = "fk-susp", HomeTeam = "C", AwayTeam = "D",
+                    MarketCategory = "Over1.5Goals", PredictedOutcome = "Over 1.5",
+                    DecimalOdds = 1.40m, Status = "Pending"
+                }
+            ]
+        };
+        db.TwitterPromoTickets.Add(ticket);
+        await db.SaveChangesAsync();
+
+        var service = new TwitterSlipCurationService(db, new StubBookingService(), NullLogger<TwitterSlipCurationService>.Instance);
+        var settled = await service.SettlePendingTicketsAsync();
+
+        Assert.Equal(1, settled);
+        var updated = await db.TwitterPromoTickets.Include(t => t.Legs).SingleAsync(t => t.Id == ticket.Id);
+        Assert.Equal("Won", updated.Status);
+        Assert.Equal(1.50m, updated.CombinedOdds);
+        Assert.Equal(0.50m, updated.RealizedUnitsPnl);
+        Assert.Equal("Void", updated.Legs.Single(l => l.PredictionId == 702).Status);
+    }
 }
