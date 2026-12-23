@@ -12,4 +12,6 @@ public sealed class AiChatIntentRouterContext
     public string? LastIntent { get; init; }
     public IReadOnlyList<string> LastRequestedMarkets { get; init; } = [];
     public IReadOnlyList<string> AvailableLeaguesToday { get; init; } = [];
+    public AiChatRolloverPlan? ActiveRolloverPlan { get; init; }
+    public IReadOnlyList<string> ActiveSlipTitles { get; init; } = [];
 }

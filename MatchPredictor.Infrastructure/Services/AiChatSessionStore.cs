@@ -19,12 +19,14 @@ public interface IAiChatSessionStore
         AiChatNormalizedRequest? normalizedRequest,
         CancellationToken ct,
         string? knowledgeTopic = null);
+
+    Task ResetAsync(string sessionId, CancellationToken ct) => Task.CompletedTask;
 }
 
 public sealed class AiChatSessionStore : IAiChatSessionStore
 {
     private const int MaxHistoryItems = 12;
-    private const int MaxMessageLength = 1000;
+    private const int MaxMessageLength = 2500;
     private static readonly TimeSpan SessionSlidingExpiration = TimeSpan.FromHours(12);
 
     private readonly IDistributedCache _cache;
@@ -93,16 +95,51 @@ public sealed class AiChatSessionStore : IAiChatSessionStore
         state.LastResolvedMarketMix = selection?.ResolvedMarketMix.ToList() ?? [];
         state.LastShortfallWarnings = selection?.ShortfallWarnings.ToList() ?? [];
 
-        if (response.Actions.Count > 0 &&
+        if (response.RolloverPlan is not null)
+        {
+            state.ActiveRolloverPlan = response.RolloverPlan;
+        }
+
+        if (response.Slips.Count > 0)
+        {
+            state.ActiveSlips = response.Slips
+                .Select(slip => new AiChatCuratedSlipSummary
+                {
+                    SlipId = slip.SlipId,
+                    Title = slip.Title,
+                    Archetype = slip.Archetype,
+                    EstimatedCombinedOdds = slip.EstimatedCombinedOdds,
+                    ActionKeys = slip.Actions
+                        .Select(action => action.ActionKey)
+                        .Where(key => !string.IsNullOrWhiteSpace(key))
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToList(),
+                    PredictionIds = slip.Actions
+                        .Select(action => action.PredictionId)
+                        .Where(id => id > 0)
+                        .Distinct()
+                        .ToList()
+                })
+                .ToList();
+        }
+
+        var workingSlipActions = response.Slips.Count > 0
+            ? response.Slips[0].Actions
+            : response.Actions;
+
+        if (workingSlipActions.Count > 0 &&
             (response.ContextMode == "recommend_picks" ||
              response.ContextMode == "mixed_market_recommendation" ||
-             response.ContextMode == "working_slip_refinement"))
+             response.ContextMode == "working_slip_refinement" ||
+             response.ContextMode == "rollover_plan" ||
+             response.ContextMode == "curated_slips" ||
+             response.ContextMode == "value_bet_request"))
         {
-            state.WorkingSlipActionKeys = response.Actions
+            state.WorkingSlipActionKeys = workingSlipActions
                 .Select(action => action.ActionKey)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
-            state.WorkingSlipPredictionIds = response.Actions
+            state.WorkingSlipPredictionIds = workingSlipActions
                 .Select(action => action.PredictionId)
                 .Distinct()
                 .ToList();
@@ -117,6 +154,16 @@ public sealed class AiChatSessionStore : IAiChatSessionStore
                 SlidingExpiration = SessionSlidingExpiration
             },
             ct);
+    }
+
+    public async Task ResetAsync(string sessionId, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId))
+        {
+            return;
+        }
+
+        await _cache.RemoveAsync(GetSessionCacheKey(sessionId), ct);
     }
 
     private static string NormalizeHistoryContent(string value)

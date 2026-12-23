@@ -105,13 +105,13 @@
                         </div>
                         <p>Build disciplined slips with custom odds targets and balanced markets.</p>
                         <div class="mp-welcome-card-chips">
+                            <button type="button" class="mp-chat-chip" data-chat-prompt="Build a rollover from ₦1,000 to ₦100,000 with Day 1 slip">₦1k → ₦100k Rollover Plan</button>
+                            <button type="button" class="mp-chat-chip" data-chat-prompt="Give me 3 different slips today: Safe 2-odds, Balanced 4-odds, and Value slip">3 Curated Slips (Safe / Balanced / Value)</button>
+                            <button type="button" class="mp-chat-chip" data-chat-prompt="Best safe banker slip around 2.0 odds for today">Safe 2.0-Odds Banker Slip</button>
                             <button type="button" class="mp-chat-chip" data-chat-prompt="Give me 10 of the best BTTS predictions">Top 10 BTTS picks</button>
                             <button type="button" class="mp-chat-chip" data-chat-prompt="Give me 5 safe Over 1.5 goals picks for today">5 safe Over 1.5 picks</button>
                             <button type="button" class="mp-chat-chip" data-chat-prompt="Give me top Over 0.5 HT first half goal picks for today">Top Over 0.5 HT picks</button>
-                            <button type="button" class="mp-chat-chip" data-chat-prompt="Give me top Double Chance picks (1X or X2)">Top Double Chance picks</button>
-                            <button type="button" class="mp-chat-chip" data-chat-prompt="Find matches where No BTTS is likely">No BTTS picks</button>
                             <button type="button" class="mp-chat-chip" data-chat-prompt="Give me a mixture of btts, over 2.5 and straight win">Mix BTTS, Over &amp; Straight Win</button>
-                            <button type="button" class="mp-chat-chip" data-chat-prompt="Build a 5-leg accumulator for today with good balance">Build 5-leg accumulator</button>
                         </div>
                     </div>
 
@@ -287,7 +287,13 @@
         message.innerHTML = formatMessageHtml(response.message || '');
         bubble.appendChild(message);
 
-        if (response.workingSlipSummary) {
+        const rolloverPlan = response.rolloverPlan || response.RolloverPlan || null;
+        if (rolloverPlan) {
+            bubble.appendChild(buildRolloverPlanBanner(rolloverPlan));
+        }
+
+        const slips = response.slips || response.Slips || [];
+        if (response.workingSlipSummary && (!Array.isArray(slips) || slips.length <= 1)) {
             bubble.appendChild(buildWorkingSlipSummary(response.workingSlipSummary));
         }
 
@@ -304,11 +310,13 @@
             bubble.appendChild(buildKnowledgeCards(response.knowledgeCards));
         }
 
-        if (Array.isArray(response.actions) && response.actions.length > 0) {
+        if (Array.isArray(slips) && slips.length > 0) {
+            bubble.appendChild(buildCuratedSlipsSection(slips));
+        } else if (Array.isArray(response.actions) && response.actions.length > 0) {
             bubble.appendChild(buildGroupedActionSection(response.actions));
         }
 
-        if (response.showBookAll && Array.isArray(response.actions) && response.actions.length > 0) {
+        if (response.showBookAll && (!Array.isArray(slips) || slips.length <= 1) && Array.isArray(response.actions) && response.actions.length > 0) {
             const footer = document.createElement('div');
             footer.className = 'mp-chat-book-footer';
 
@@ -784,6 +792,183 @@
         return card;
     }
 
+    function formatMoney(amount, symbol) {
+        const num = Number(amount);
+        if (!Number.isFinite(num)) return '';
+        const formatted = Math.round(num).toLocaleString();
+        return `${symbol || '₦'}${formatted}`;
+    }
+
+    function buildRolloverPlanBanner(rawPlan) {
+        const plan = rawPlan || {};
+        const symbol = plan.currencySymbol || plan.CurrencySymbol || '₦';
+        const startStake = plan.startingStake ?? plan.StartingStake;
+        const targetPayout = plan.targetPayout ?? plan.TargetPayout;
+        const primaryDays = plan.primaryDays ?? plan.PrimaryDays;
+        const primaryDailyOdds = plan.primaryDailyOdds ?? plan.PrimaryDailyOdds;
+        const multiplier = plan.totalMultiplier ?? plan.TotalMultiplier;
+        const saferDays = plan.saferAlternativeDays ?? plan.SaferAlternativeDays;
+        const saferOdds = plan.saferAlternativeDailyOdds ?? plan.SaferAlternativeDailyOdds;
+        const checkpoint = plan.checkpointAdvice || plan.CheckpointAdvice || '';
+
+        const banner = document.createElement('div');
+        banner.className = 'mp-chat-rollover-banner';
+
+        const header = document.createElement('div');
+        header.className = 'mp-chat-rollover-header';
+
+        const titleWrap = document.createElement('div');
+        titleWrap.className = 'mp-chat-rollover-title';
+        titleWrap.textContent = `Rollover Plan · ${formatMoney(startStake, symbol)} → ${formatMoney(targetPayout, symbol)}`;
+        header.appendChild(titleWrap);
+
+        const badges = document.createElement('div');
+        badges.className = 'mp-chat-working-slip-badges';
+
+        if (Number.isFinite(Number(multiplier))) {
+            const multBadge = document.createElement('span');
+            multBadge.className = 'mp-chat-working-slip-badge';
+            multBadge.textContent = `${Number(multiplier).toFixed(0)}x target`;
+            badges.appendChild(multBadge);
+        }
+
+        if (primaryDays && Number.isFinite(Number(primaryDailyOdds))) {
+            const paceBadge = document.createElement('span');
+            paceBadge.className = 'mp-chat-working-slip-badge mp-chat-working-slip-badge-odds';
+            paceBadge.textContent = `${primaryDays} days @@ ~${Number(primaryDailyOdds).toFixed(2)} odds/day`;
+            badges.appendChild(paceBadge);
+        }
+
+        header.appendChild(badges);
+        banner.appendChild(header);
+
+        if (checkpoint) {
+            const note = document.createElement('div');
+            note.className = 'mp-chat-rollover-note';
+            note.textContent = checkpoint;
+            banner.appendChild(note);
+        }
+
+        if (saferDays && Number.isFinite(Number(saferOdds))) {
+            const paceBtn = document.createElement('button');
+            paceBtn.type = 'button';
+            paceBtn.className = 'mp-chat-chip mp-chat-rollover-alt-btn';
+            paceBtn.textContent = `Switch to safer ${saferDays}-day pace (~${Number(saferOdds).toFixed(2)} odds/day)`;
+            paceBtn.addEventListener('click', () => {
+                sendSuggestedPrompt(`Rebuild this rollover for ${saferDays} days at ~${Number(saferOdds).toFixed(2)} odds/day`);
+            });
+            banner.appendChild(paceBtn);
+        }
+
+        return banner;
+    }
+
+    function getRiskBadgeClass(riskLabel) {
+        const lower = String(riskLabel || '').toLowerCase();
+        if (lower.indexOf('low') >= 0) return 'mp-risk-low';
+        if (lower.indexOf('high') >= 0 || lower.indexOf('variance') >= 0) return 'mp-risk-high';
+        return 'mp-risk-moderate';
+    }
+
+    function buildCuratedSlipsSection(rawSlips) {
+        const slips = Array.isArray(rawSlips) ? rawSlips : [];
+        const container = document.createElement('div');
+        container.className = 'mp-chat-slips-grid';
+
+        slips.forEach(rawSlip => {
+            const title = rawSlip.title || rawSlip.Title || 'Curated Slip';
+            const riskLabel = rawSlip.riskLabel || rawSlip.RiskLabel || 'Moderate Risk';
+            const combinedOdds = rawSlip.estimatedCombinedOdds ?? rawSlip.EstimatedCombinedOdds;
+            const suggestedStake = rawSlip.suggestedStake ?? rawSlip.SuggestedStake;
+            const estimatedReturn = rawSlip.estimatedReturn ?? rawSlip.EstimatedReturn;
+            const currencySymbol = rawSlip.currencySymbol || rawSlip.CurrencySymbol || '₦';
+            const strategyNote = rawSlip.strategyNote || rawSlip.StrategyNote || '';
+            const rawActions = rawSlip.actions || rawSlip.Actions || [];
+            const actions = rawActions.map(normalizeAction).filter(Boolean);
+
+            const slipCard = document.createElement('div');
+            slipCard.className = 'mp-chat-slip-card';
+
+            const slipHeader = document.createElement('div');
+            slipHeader.className = 'mp-chat-slip-header';
+
+            const headMain = document.createElement('div');
+            headMain.className = 'mp-chat-slip-head-main';
+
+            const titleEl = document.createElement('div');
+            titleEl.className = 'mp-chat-slip-title';
+            titleEl.textContent = title;
+            headMain.appendChild(titleEl);
+
+            const metaRow = document.createElement('div');
+            metaRow.className = 'mp-chat-working-slip-badges';
+
+            const riskBadge = document.createElement('span');
+            riskBadge.className = `mp-chat-risk-badge ${getRiskBadgeClass(riskLabel)}`;
+            riskBadge.textContent = riskLabel;
+            metaRow.appendChild(riskBadge);
+
+            const legsBadge = document.createElement('span');
+            legsBadge.className = 'mp-chat-working-slip-badge';
+            legsBadge.textContent = `${actions.length} leg${actions.length === 1 ? '' : 's'}`;
+            metaRow.appendChild(legsBadge);
+
+            if (Number.isFinite(Number(combinedOdds)) && Number(combinedOdds) > 1) {
+                const oddsBadge = document.createElement('span');
+                oddsBadge.className = 'mp-chat-working-slip-badge mp-chat-working-slip-badge-odds';
+                oddsBadge.textContent = `~${Number(combinedOdds).toFixed(2)} odds`;
+                metaRow.appendChild(oddsBadge);
+            }
+
+            if (Number.isFinite(Number(suggestedStake)) && Number.isFinite(Number(estimatedReturn))) {
+                const returnBadge = document.createElement('span');
+                returnBadge.className = 'mp-chat-working-slip-badge';
+                returnBadge.textContent = `${formatMoney(suggestedStake, currencySymbol)} → ${formatMoney(estimatedReturn, currencySymbol)}`;
+                metaRow.appendChild(returnBadge);
+            }
+
+            headMain.appendChild(metaRow);
+            slipHeader.appendChild(headMain);
+
+            const bookableCount = actions.filter(a => a.canBook !== false).length;
+            if (bookableCount > 0) {
+                const slipBookBtn = document.createElement('button');
+                slipBookBtn.type = 'button';
+                slipBookBtn.className = 'mp-book-btn mp-book-btn-inline mp-slip-book-btn';
+                const defaultLabel = bookableCount === 1 ? 'Add & Open Slip' : `Add Slip (${bookableCount}) & Open`;
+                slipBookBtn.textContent = defaultLabel;
+                slipBookBtn.addEventListener('click', () => {
+                    const added = addAllFromContainer(slipCard, true);
+                    if (added > 0) {
+                        slipBookBtn.textContent = `✓ Added ${added} legs!`;
+                        setTimeout(() => {
+                            slipBookBtn.textContent = defaultLabel;
+                        }, 2500);
+                    }
+                });
+                slipHeader.appendChild(slipBookBtn);
+            }
+
+            slipCard.appendChild(slipHeader);
+
+            if (strategyNote) {
+                const noteEl = document.createElement('div');
+                noteEl.className = 'mp-chat-slip-note';
+                noteEl.innerHTML = formatMessageHtml(strategyNote);
+                slipCard.appendChild(noteEl);
+            }
+
+            const listEl = document.createElement('div');
+            listEl.className = 'mp-chat-action-list';
+            actions.forEach(action => listEl.appendChild(buildActionCard(action, { collapseInsight: actions.length > 3 })));
+            slipCard.appendChild(listEl);
+
+            container.appendChild(slipCard);
+        });
+
+        return container;
+    }
+
     function buildWorkingSlipSummary(summary) {
         const shell = document.createElement('div');
         shell.className = 'mp-chat-working-slip';
@@ -920,35 +1105,126 @@
             .replace(/'/g, '&#39;');
     }
 
+    function isMarkdownTableSeparator(line) {
+        const trimmed = (line || '').trim();
+        return /^\|?[\s:\-]+\|[\s:\-|]*$/.test(trimmed);
+    }
+
+    function splitMarkdownTableRow(line) {
+        let trimmed = (line || '').trim();
+        if (trimmed.startsWith('|')) trimmed = trimmed.slice(1);
+        if (trimmed.endsWith('|')) trimmed = trimmed.slice(0, -1);
+        return trimmed.split('|').map(cell => cell.trim());
+    }
+
     function formatMessageHtml(text) {
         if (!text) return '';
-        const lines = text.split('\n');
-        const outputLines = [];
-        let inQuote = false;
+        const lines = String(text).replace(/\r\n/g, '\n').split('\n');
+        const blocks = [];
         let quoteLines = [];
+        let listItems = [];
+        let listTag = null;
 
         function flushQuote() {
             if (quoteLines.length > 0) {
-                outputLines.push(`<blockquote class="mp-chat-quote">${quoteLines.join('<br>')}</blockquote>`);
+                blocks.push(`<blockquote class="mp-chat-quote">${quoteLines.join('<br>')}</blockquote>`);
                 quoteLines = [];
-                inQuote = false;
             }
         }
 
-        for (let line of lines) {
+        function flushList() {
+            if (listItems.length > 0 && listTag) {
+                blocks.push(`<${listTag} class="mp-chat-list">${listItems.join('')}</${listTag}>`);
+                listItems = [];
+                listTag = null;
+            }
+        }
+
+        for (let i = 0; i < lines.length; i++) {
+            const line = lines[i];
             const trimmed = line.trim();
+
+            // Markdown table detection: header line with pipes followed by separator line
+            if (trimmed.indexOf('|') >= 0 && i + 1 < lines.length && isMarkdownTableSeparator(lines[i + 1])) {
+                flushQuote();
+                flushList();
+                const headers = splitMarkdownTableRow(trimmed);
+                let tableHtml = '<div class="mp-chat-table-wrap"><table class="mp-chat-table"><thead><tr>';
+                headers.forEach(h => {
+                    tableHtml += `<th>${formatInline(h)}</th>`;
+                });
+                tableHtml += '</tr></thead><tbody>';
+                i += 2;
+                while (i < lines.length) {
+                    const rowTrimmed = lines[i].trim();
+                    if (!rowTrimmed || rowTrimmed.indexOf('|') < 0) {
+                        i--;
+                        break;
+                    }
+                    const cells = splitMarkdownTableRow(rowTrimmed);
+                    tableHtml += '<tr>';
+                    cells.forEach(c => {
+                        tableHtml += `<td>${formatInline(c)}</td>`;
+                    });
+                    tableHtml += '</tr>';
+                    i++;
+                }
+                tableHtml += '</tbody></table></div>';
+                blocks.push(tableHtml);
+                continue;
+            }
+
             if (trimmed.startsWith('&gt;') || trimmed.startsWith('>')) {
-                inQuote = true;
+                flushList();
                 const clean = trimmed.replace(/^(&gt;|>)\s?/, '');
                 quoteLines.push(formatInline(clean));
+                continue;
+            }
+            flushQuote();
+
+            if (/^[-*_]{3,}$/.test(trimmed)) {
+                flushList();
+                blocks.push('<hr class="mp-chat-divider">');
+                continue;
+            }
+
+            const headingMatch = trimmed.match(/^#{1,4}\s+(.+)$/);
+            if (headingMatch) {
+                flushList();
+                blocks.push(`<h4 class="mp-chat-heading">${formatInline(headingMatch[1])}</h4>`);
+                continue;
+            }
+
+            const ulMatch = trimmed.match(/^[-*•]\s+(.+)$/);
+            if (ulMatch) {
+                if (listTag && listTag !== 'ul') flushList();
+                listTag = 'ul';
+                listItems.push(`<li>${formatInline(ulMatch[1])}</li>`);
+                continue;
+            }
+
+            const olMatch = trimmed.match(/^\d+\.\s+(.+)$/);
+            if (olMatch) {
+                if (listTag && listTag !== 'ol') flushList();
+                listTag = 'ol';
+                listItems.push(`<li>${formatInline(olMatch[1])}</li>`);
+                continue;
+            }
+
+            flushList();
+            if (!trimmed) {
+                if (blocks.length > 0 && blocks[blocks.length - 1] !== '<br>') {
+                    blocks.push('<br>');
+                }
             } else {
-                flushQuote();
-                outputLines.push(formatInline(line));
+                blocks.push(`<div class="mp-chat-line">${formatInline(line)}</div>`);
             }
         }
-        flushQuote();
 
-        return outputLines.join('<br>');
+        flushQuote();
+        flushList();
+
+        return blocks.join('');
     }
 
     function formatInline(str) {
@@ -963,11 +1239,16 @@
         const bubble = btn.closest('.mp-chat-bubble');
         if (!bubble) return;
 
+        const originalLabel = btn.dataset.originalLabel || btn.textContent;
+        btn.dataset.originalLabel = originalLabel;
+
         const addedCount = addAllAndBookFromBubble(bubble);
         if (addedCount <= 0) return;
 
         btn.textContent = `✓ Added ${addedCount} picks to slip!`;
-        btn.disabled = true;
+        setTimeout(() => {
+            btn.textContent = originalLabel;
+        }, 2500);
     }
 
     function addAllAndBookFromBubble(bubble) {
@@ -1007,6 +1288,7 @@
     }
 
     function resetChatConversation() {
+        fetch('/api/ai/chat/reset', { method: 'POST' }).catch(() => {});
         if (!chatMessages) return;
         const welcome = document.getElementById('welcomeHero');
         chatMessages.innerHTML = '';
@@ -1104,6 +1386,8 @@
             activeStreamDiv = messageDiv;
 
             let accumulatedText = '';
+            let accumulatedRolloverPlan = null;
+            const accumulatedSlips = [];
             const accumulatedCards = [];
             const accumulatedActions = [];
             let receivedDone = false;
@@ -1133,6 +1417,10 @@
                             accumulatedText += chunk.Content || chunk.content || '';
                             textDiv.innerHTML = formatMessageHtml(accumulatedText);
                             chatMessages.scrollTop = chatMessages.scrollHeight;
+                        } else if (eventType === 'rollover_plan' && (chunk.RolloverPlan || chunk.rolloverPlan)) {
+                            accumulatedRolloverPlan = chunk.RolloverPlan || chunk.rolloverPlan;
+                        } else if (eventType === 'slip' && (chunk.Slip || chunk.slip)) {
+                            accumulatedSlips.push(chunk.Slip || chunk.slip);
                         } else if (eventType === 'card' && (chunk.Card || chunk.card)) {
                             accumulatedCards.push(chunk.Card || chunk.card);
                         } else if (eventType === 'action' && (chunk.Action || chunk.action)) {
@@ -1140,8 +1428,13 @@
                         } else if (eventType === 'done') {
                             receivedDone = true;
                         } else if (eventType === 'metadata') {
+                            const rolloverPlanMeta = accumulatedRolloverPlan || chunk.RolloverPlan || chunk.rolloverPlan;
+                            if (rolloverPlanMeta) {
+                                bubble.appendChild(buildRolloverPlanBanner(rolloverPlanMeta));
+                            }
+
                             const slipSummary = chunk.WorkingSlipSummary || chunk.workingSlipSummary;
-                            if (slipSummary) {
+                            if (slipSummary && accumulatedSlips.length <= 1) {
                                 bubble.appendChild(buildWorkingSlipSummary(slipSummary));
                             }
 
@@ -1159,12 +1452,14 @@
                                 bubble.appendChild(buildKnowledgeCards(accumulatedCards));
                             }
 
-                            if (accumulatedActions.length > 0) {
+                            if (accumulatedSlips.length > 0) {
+                                bubble.appendChild(buildCuratedSlipsSection(accumulatedSlips));
+                            } else if (accumulatedActions.length > 0) {
                                 bubble.appendChild(buildGroupedActionSection(accumulatedActions));
                             }
 
                             const showBookAll = chunk.ShowBookAll ?? chunk.showBookAll;
-                            if (showBookAll && accumulatedActions.length > 0) {
+                            if (showBookAll && accumulatedSlips.length <= 1 && accumulatedActions.length > 0) {
                                 const footer = document.createElement('div');
                                 footer.className = 'mp-chat-book-footer';
 

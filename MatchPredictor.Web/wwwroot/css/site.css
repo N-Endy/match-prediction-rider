@@ -3936,6 +3936,189 @@ a:hover {
   color: var(--text-secondary);
 }
 
+/* ─── Rich Markdown, Rollover Banner & Curated Multi-Slip Cards ─── */
+.mp-chat-heading {
+  margin: 0.7rem 0 0.35rem;
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: #f8fafc;
+  letter-spacing: -0.01em;
+}
+
+.mp-chat-heading:first-child {
+  margin-top: 0;
+}
+
+.mp-chat-line {
+  line-height: 1.55;
+}
+
+.mp-chat-list {
+  margin: 0.35rem 0 0.5rem 1.15rem;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.mp-chat-list li {
+  line-height: 1.5;
+  color: var(--text-primary);
+}
+
+.mp-chat-divider {
+  border: none;
+  border-top: 1px solid rgba(148, 163, 184, 0.2);
+  margin: 0.65rem 0;
+}
+
+.mp-chat-table-wrap {
+  margin: 0.6rem 0;
+  overflow-x: auto;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(15, 23, 42, 0.55);
+}
+
+.mp-chat-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8rem;
+  min-width: 420px;
+}
+
+.mp-chat-table th {
+  text-align: left;
+  padding: 0.48rem 0.65rem;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #38bdf8;
+  background: rgba(15, 23, 42, 0.85);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+  white-space: nowrap;
+}
+
+.mp-chat-table td {
+  padding: 0.45rem 0.65rem;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+  color: var(--text-primary);
+  vertical-align: top;
+}
+
+.mp-chat-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.mp-chat-rollover-banner {
+  margin-top: 0.85rem;
+  padding: 0.9rem 1rem;
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(16, 185, 129, 0.38);
+  background: rgba(16, 185, 129, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.mp-chat-rollover-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.mp-chat-rollover-title {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: #34d399;
+  letter-spacing: 0.02em;
+}
+
+.mp-chat-rollover-note {
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.mp-chat-rollover-alt-btn {
+  align-self: flex-start;
+  margin-top: 0.15rem;
+}
+
+.mp-chat-slips-grid {
+  margin-top: 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.95rem;
+}
+
+.mp-chat-slip-card {
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(56, 189, 248, 0.26);
+  background: rgba(15, 23, 42, 0.55);
+  padding: 0.9rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.mp-chat-slip-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding-bottom: 0.55rem;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.mp-chat-slip-head-main {
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.mp-chat-slip-title {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.mp-chat-slip-note {
+  font-size: 0.81rem;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.mp-chat-risk-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0.15rem 0.55rem;
+  border-radius: var(--radius-full);
+  white-space: nowrap;
+}
+
+.mp-risk-low {
+  color: #34d399;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+}
+
+.mp-risk-moderate {
+  color: #38bdf8;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+}
+
+.mp-risk-high {
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
 @media (max-width: 640px) {
   .mp-chat-topbar {
     padding: 0.65rem 0.85rem;

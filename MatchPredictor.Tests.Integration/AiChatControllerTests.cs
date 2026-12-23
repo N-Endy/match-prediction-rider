@@ -1,6 +1,7 @@
 using System.Text.Json;
 using MatchPredictor.Domain.Interfaces;
 using MatchPredictor.Domain.Models;
+using MatchPredictor.Infrastructure.Services;
 using MatchPredictor.Web.Api;
 using MatchPredictor.Web.Services;
 using Microsoft.AspNetCore.Http;
@@ -60,6 +61,35 @@ public class AiChatControllerTests
         Assert.IsType<OkObjectResult>(result);
         Assert.True(auth.EnsureSessionCalled);
         Assert.Equal("anon-session", advisor.LastSessionId);
+    }
+
+    [Fact]
+    public async Task Reset_ClearsSessionStoreAndReturnsOk()
+    {
+        var advisor = new FakeAiAdvisorService();
+        var auth = new FakeAiChatAuthTicketService
+        {
+            IsLoginRequired = false,
+            SessionId = "reset-session-1"
+        };
+        var sessionStore = new RecordingAiChatSessionStore();
+        var controller = new AiChatController(
+            advisor,
+            auth,
+            new FakeUserTrackingService(),
+            NullLogger<AiChatController>.Instance,
+            sessionStore)
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext()
+            }
+        };
+
+        var result = await controller.Reset(CancellationToken.None);
+
+        Assert.IsType<OkObjectResult>(result);
+        Assert.Equal("reset-session-1", sessionStore.LastResetSessionId);
     }
 
     [Fact]
@@ -316,6 +346,31 @@ public class AiChatControllerTests
 
         public void SignOut(HttpContext httpContext)
         {
+        }
+    }
+
+    private sealed class RecordingAiChatSessionStore : IAiChatSessionStore
+    {
+        public string? LastResetSessionId { get; private set; }
+
+        public Task<AiChatSessionState> LoadAsync(string sessionId, CancellationToken ct) =>
+            Task.FromResult(new AiChatSessionState());
+
+        public Task SaveTurnAsync(
+            string sessionId,
+            AiChatSessionState state,
+            string userPrompt,
+            AiChatResponse response,
+            AiChatContextBuilder.AiChatContextSelection? selection,
+            IReadOnlyCollection<int> discussedPredictionIds,
+            AiChatNormalizedRequest? normalizedRequest,
+            CancellationToken ct,
+            string? knowledgeTopic = null) => Task.CompletedTask;
+
+        public Task ResetAsync(string sessionId, CancellationToken ct)
+        {
+            LastResetSessionId = sessionId;
+            return Task.CompletedTask;
         }
     }
 }

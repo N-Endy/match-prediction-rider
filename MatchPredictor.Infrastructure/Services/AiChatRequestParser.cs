@@ -136,6 +136,11 @@ public partial class AiChatRequestParser
                 .Select(market => market.PredictionCategory)
                 .Where(category => !string.IsNullOrWhiteSpace(category))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList(),
+            ActiveRolloverPlan = sessionState?.ActiveRolloverPlan,
+            ActiveSlipTitles = (sessionState?.ActiveSlips ?? [])
+                .Select(slip => slip.Title)
+                .Where(title => !string.IsNullOrWhiteSpace(title))
                 .ToList()
         };
     }
@@ -179,7 +184,16 @@ public partial class AiChatRequestParser
         double? targetCombinedOdds = AiChatContextBuilder.TryExtractRolloverTargetOdds(prompt, out var parsedTargetOdds)
             ? parsedTargetOdds
             : null;
-        var isRolloverIntent = AiChatContextBuilder.MentionsRolloverIntent(prompt);
+        var (startingStake, targetPayout, currency) = ExtractBankrollGoal(prompt, sessionState);
+        var rolloverDays = ExtractRolloverDays(prompt);
+        var requestedSlipCount = ExtractRequestedSlipCount(promptLower);
+        var isBankrollRollover = startingStake.HasValue && targetPayout.HasValue && targetPayout.Value > startingStake.Value;
+        var isRolloverIntent = AiChatContextBuilder.MentionsRolloverIntent(prompt) || isBankrollRollover;
+        var slipArchetype = DetectSlipArchetype(promptLower, isBankrollRollover, isRolloverIntent, requestedSlipCount, safetyBias, valueBias, targetCombinedOdds);
+        if (isBankrollRollover && string.IsNullOrWhiteSpace(safetyBias))
+        {
+            safetyBias = "safer";
+        }
         var isCatalogListing = DetectCatalogListing(
             promptLower,
             tokens,
@@ -202,7 +216,7 @@ public partial class AiChatRequestParser
             ref requireSameFixtureMarkets);
         var scope = DetermineScope(promptLower, tokens, intent, isRolloverIntent, isCatalogListing);
         var bookableOnly = DetermineBookableOnly(intent, scope, isCatalogListing, wantsBooking);
-        var actionDirective = DetectActionDirective(promptLower, wantsBooking, isRolloverIntent, targetCombinedOdds);
+        var actionDirective = DetectActionDirective(promptLower, wantsBooking, isRolloverIntent, targetCombinedOdds, isBankrollRollover, slipArchetype);
         if (!hasExplicitMarketCounts &&
             requestedMarkets.Count == 0 &&
             marketMentions.Count > 0 &&
@@ -287,7 +301,13 @@ public partial class AiChatRequestParser
             ExcludeLeagues = excludeLeagues,
             MinOdds = minOdds,
             MaxOdds = maxOdds,
-            MinConfidence = minConfidence
+            MinConfidence = minConfidence,
+            StartingStake = startingStake,
+            TargetPayout = targetPayout,
+            Currency = currency,
+            RolloverDays = rolloverDays,
+            SlipArchetype = slipArchetype,
+            RequestedSlipCount = requestedSlipCount
         };
 
         return new AiChatParseResult
@@ -336,8 +356,41 @@ public partial class AiChatRequestParser
             KickoffBeforeLocal = request.KickoffBeforeLocal,
             MinOdds = ClampSingleLegOdds(request.MinOdds),
             MaxOdds = ClampSingleLegOdds(request.MaxOdds),
-            MinConfidence = ClampMinConfidence(request.MinConfidence)
+            MinConfidence = ClampMinConfidence(request.MinConfidence),
+            StartingStake = ClampStake(request.StartingStake),
+            TargetPayout = ClampStake(request.TargetPayout),
+            Currency = NormalizeCurrency(request.Currency),
+            RolloverDays = ClampRolloverDays(request.RolloverDays),
+            SlipArchetype = NormalizeSlipArchetype(request.SlipArchetype),
+            RequestedSlipCount = ClampSlipCount(request.RequestedSlipCount)
         };
+
+        if (normalized.StartingStake.HasValue &&
+            normalized.TargetPayout.HasValue &&
+            normalized.TargetPayout.Value <= normalized.StartingStake.Value)
+        {
+            normalized.TargetPayout = null;
+        }
+
+        if (normalized.StartingStake.HasValue && normalized.TargetPayout.HasValue)
+        {
+            if (string.IsNullOrWhiteSpace(normalized.SlipArchetype))
+            {
+                normalized.SlipArchetype = "rollover_plan";
+            }
+
+            if (string.IsNullOrWhiteSpace(normalized.ActionDirective) ||
+                string.Equals(normalized.ActionDirective, "target_odds", StringComparison.OrdinalIgnoreCase))
+            {
+                normalized.ActionDirective = "rollover_plan";
+            }
+        }
+
+        if (string.Equals(normalized.SlipArchetype, "multi_tier_bundle", StringComparison.OrdinalIgnoreCase) &&
+            !normalized.RequestedSlipCount.HasValue)
+        {
+            normalized.RequestedSlipCount = 3;
+        }
 
         if (normalized.KickoffAfterLocal.HasValue &&
             normalized.KickoffBeforeLocal.HasValue &&
@@ -778,6 +831,16 @@ public partial class AiChatRequestParser
             return "yesterday";
         }
 
+        if (promptLower.Contains("tomorrow", StringComparison.Ordinal))
+        {
+            return "tomorrow";
+        }
+
+        if (promptLower.Contains("weekend", StringComparison.Ordinal))
+        {
+            return "weekend";
+        }
+
         if (intent == AiChatIntent.SettlementExplanation)
         {
             return "recent_finished";
@@ -815,10 +878,18 @@ public partial class AiChatRequestParser
         }
 
         return intent is AiChatIntent.RecommendPicks or AiChatIntent.MixedMarketRecommendation or AiChatIntent.ValueBetRequest &&
-               string.Equals(scope, "today", StringComparison.OrdinalIgnoreCase);
+               (string.Equals(scope, "today", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(scope, "tomorrow", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(scope, "weekend", StringComparison.OrdinalIgnoreCase));
     }
 
-    private static string DetectActionDirective(string promptLower, bool wantsBooking, bool isRolloverIntent, double? targetCombinedOdds)
+    private static string DetectActionDirective(
+        string promptLower,
+        bool wantsBooking,
+        bool isRolloverIntent,
+        double? targetCombinedOdds,
+        bool isBankrollRollover = false,
+        string slipArchetype = "")
     {
         if (promptLower.Contains("swap", StringComparison.Ordinal) && promptLower.Contains("draw", StringComparison.Ordinal))
         {
@@ -838,6 +909,16 @@ public partial class AiChatRequestParser
         if (promptLower.Contains("safer", StringComparison.Ordinal))
         {
             return "make_safer";
+        }
+
+        if (isBankrollRollover || string.Equals(slipArchetype, "rollover_plan", StringComparison.OrdinalIgnoreCase))
+        {
+            return "rollover_plan";
+        }
+
+        if (string.Equals(slipArchetype, "multi_tier_bundle", StringComparison.OrdinalIgnoreCase))
+        {
+            return "curated_slips";
         }
 
         if (targetCombinedOdds.HasValue || isRolloverIntent || promptLower.Contains("odds", StringComparison.Ordinal))
@@ -1269,6 +1350,8 @@ public partial class AiChatRequestParser
         {
             "live" => "live",
             "today" => "today",
+            "tomorrow" => "tomorrow",
+            "weekend" => "weekend",
             "yesterday" => "yesterday",
             "recent_finished" => "recent_finished",
             "recent" => "recent_window",
@@ -1302,6 +1385,8 @@ public partial class AiChatRequestParser
             "show_riskiest" => normalized,
             "make_safer" => normalized,
             "target_odds" => normalized,
+            "rollover_plan" => normalized,
+            "curated_slips" => normalized,
             "book" => normalized,
             _ => string.Empty
         };
@@ -1558,6 +1643,256 @@ public partial class AiChatRequestParser
             ? ClampMinConfidence(parsed)
             : null;
     }
+
+    private static decimal? ClampStake(decimal? value)
+    {
+        if (!value.HasValue || value.Value <= 0m || value.Value > 1_000_000_000m)
+        {
+            return null;
+        }
+
+        return Math.Round(value.Value, 2);
+    }
+
+    private static int? ClampRolloverDays(int? days)
+    {
+        if (!days.HasValue || days.Value < 2)
+        {
+            return null;
+        }
+
+        return Math.Clamp(days.Value, 2, 30);
+    }
+
+    private static int? ClampSlipCount(int? count)
+    {
+        if (!count.HasValue || count.Value <= 0)
+        {
+            return null;
+        }
+
+        return Math.Clamp(count.Value, 1, 4);
+    }
+
+    private static string NormalizeCurrency(string? currency)
+    {
+        var normalized = (currency ?? string.Empty).Trim().ToUpperInvariant();
+        return normalized switch
+        {
+            "N" or "₦" or "NGN" or "NAIRA" => "NGN",
+            "$" or "USD" or "DOLLAR" or "DOLLARS" => "USD",
+            "£" or "GBP" or "POUND" or "POUNDS" => "GBP",
+            "€" or "EUR" or "EURO" or "EUROS" => "EUR",
+            "GHS" or "₵" => "GHS",
+            "KES" or "KSH" => "KES",
+            "ZAR" => "ZAR",
+            _ => string.Empty
+        };
+    }
+
+    private static string NormalizeSlipArchetype(string? archetype)
+    {
+        var normalized = (archetype ?? string.Empty).Trim().ToLowerInvariant().Replace(' ', '_').Replace('-', '_');
+        return normalized switch
+        {
+            "rollover" or "rollover_plan" or "rollover_challenge" => "rollover_plan",
+            "banker" or "safe" or "safe_banker" => "safe_banker",
+            "balanced" or "balanced_acca" or "acca" or "accumulator" => "balanced_acca",
+            "value" or "value_slip" or "ev" => "value_slip",
+            "high_odds" or "highodds" or "longshot" or "aggressive" or "risky" => "high_odds",
+            "multi_tier" or "multi_tier_bundle" or "multi_slip" or "multiple_slips" or "bundle" => "multi_tier_bundle",
+            _ => string.Empty
+        };
+    }
+
+    private static (decimal? StartingStake, decimal? TargetPayout, string Currency) ExtractBankrollGoal(
+        string userPrompt,
+        AiChatSessionState? sessionState)
+    {
+        if (string.IsNullOrWhiteSpace(userPrompt))
+        {
+            return (null, null, string.Empty);
+        }
+
+        var match = BankrollGoalRegex().Match(userPrompt);
+        if (match.Success)
+        {
+            var startVal = ParseMoneyAmount(match.Groups["start"].Value, match.Groups["startSuffix"].Value);
+            var targetVal = ParseMoneyAmount(match.Groups["target"].Value, match.Groups["targetSuffix"].Value);
+            var rawCurrency = !string.IsNullOrWhiteSpace(match.Groups["cur1"].Value)
+                ? match.Groups["cur1"].Value
+                : match.Groups["cur2"].Value;
+            var hasExplicitCurrency = !string.IsNullOrWhiteSpace(rawCurrency) ||
+                                      userPrompt.Contains("naira", StringComparison.OrdinalIgnoreCase);
+            var hasBankrollCue = userPrompt.Contains("rollover", StringComparison.OrdinalIgnoreCase) ||
+                                 userPrompt.Contains("roll over", StringComparison.OrdinalIgnoreCase) ||
+                                 userPrompt.Contains("bankroll", StringComparison.OrdinalIgnoreCase) ||
+                                 userPrompt.Contains("turn", StringComparison.OrdinalIgnoreCase) ||
+                                 userPrompt.Contains("stake", StringComparison.OrdinalIgnoreCase);
+
+            if (startVal.HasValue && targetVal.HasValue && targetVal.Value > startVal.Value &&
+                (hasExplicitCurrency || (hasBankrollCue && targetVal.Value >= 50m)))
+            {
+                var currency = NormalizeCurrency(rawCurrency);
+                if (string.IsNullOrWhiteSpace(currency) && userPrompt.Contains("naira", StringComparison.OrdinalIgnoreCase))
+                {
+                    currency = "NGN";
+                }
+
+                return (startVal, targetVal, string.IsNullOrWhiteSpace(currency) ? "NGN" : currency);
+            }
+        }
+
+        if (sessionState?.ActiveRolloverPlan is { } activePlan &&
+            (userPrompt.Contains("day", StringComparison.OrdinalIgnoreCase) ||
+             userPrompt.Contains("rollover", StringComparison.OrdinalIgnoreCase) ||
+             userPrompt.Contains("safer version", StringComparison.OrdinalIgnoreCase) ||
+             userPrompt.Contains("safer pace", StringComparison.OrdinalIgnoreCase)))
+        {
+            var days = ExtractRolloverDays(userPrompt);
+            if (days.HasValue || userPrompt.Contains("safer pace", StringComparison.OrdinalIgnoreCase) || userPrompt.Contains("safer version", StringComparison.OrdinalIgnoreCase))
+            {
+                return (activePlan.StartingStake, activePlan.TargetPayout, activePlan.CurrencyCode);
+            }
+        }
+
+        return (null, null, string.Empty);
+    }
+
+    private static decimal? ParseMoneyAmount(string rawNumber, string suffix)
+    {
+        if (string.IsNullOrWhiteSpace(rawNumber))
+        {
+            return null;
+        }
+
+        var cleaned = rawNumber.Replace(",", string.Empty).Trim();
+        if (!decimal.TryParse(cleaned, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var parsed) || parsed <= 0m)
+        {
+            return null;
+        }
+
+        var multiplier = suffix.Trim().ToLowerInvariant() switch
+        {
+            "k" => 1_000m,
+            "m" => 1_000_000m,
+            _ => 1m
+        };
+
+        return ClampStake(parsed * multiplier);
+    }
+
+    private static int? ExtractRolloverDays(string userPrompt)
+    {
+        if (string.IsNullOrWhiteSpace(userPrompt))
+        {
+            return null;
+        }
+
+        var match = RolloverDaysRegex().Match(userPrompt);
+        if (!match.Success)
+        {
+            return null;
+        }
+
+        return int.TryParse(match.Groups["days"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var days)
+            ? ClampRolloverDays(days)
+            : null;
+    }
+
+    private static int? ExtractRequestedSlipCount(string promptLower)
+    {
+        if (string.IsNullOrWhiteSpace(promptLower))
+        {
+            return null;
+        }
+
+        var match = MultiSlipCountRegex().Match(promptLower);
+        if (match.Success &&
+            int.TryParse(match.Groups["count"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var count) &&
+            count >= 2)
+        {
+            return ClampSlipCount(count);
+        }
+
+        if (promptLower.Contains("different slips", StringComparison.Ordinal) ||
+            promptLower.Contains("multiple slips", StringComparison.Ordinal) ||
+            promptLower.Contains("types of slips", StringComparison.Ordinal) ||
+            promptLower.Contains("type of slips", StringComparison.Ordinal) ||
+            (promptLower.Contains("safe", StringComparison.Ordinal) &&
+             promptLower.Contains("balanced", StringComparison.Ordinal) &&
+             (promptLower.Contains("risky", StringComparison.Ordinal) || promptLower.Contains("high", StringComparison.Ordinal) || promptLower.Contains("value", StringComparison.Ordinal))))
+        {
+            return 3;
+        }
+
+        return null;
+    }
+
+    private static string DetectSlipArchetype(
+        string promptLower,
+        bool isBankrollRollover,
+        bool isRolloverIntent,
+        int? requestedSlipCount,
+        string safetyBias,
+        bool valueBias,
+        double? targetCombinedOdds)
+    {
+        if (isBankrollRollover)
+        {
+            return "rollover_plan";
+        }
+
+        if (requestedSlipCount is >= 2)
+        {
+            return "multi_tier_bundle";
+        }
+
+        if (isRolloverIntent && targetCombinedOdds.HasValue)
+        {
+            return "safe_banker";
+        }
+
+        if (promptLower.Contains("longshot", StringComparison.Ordinal) ||
+            promptLower.Contains("high odds", StringComparison.Ordinal) ||
+            promptLower.Contains("high-odds", StringComparison.Ordinal) ||
+            promptLower.Contains("aggressive", StringComparison.Ordinal) ||
+            targetCombinedOdds is >= 8.0)
+        {
+            return "high_odds";
+        }
+
+        if (valueBias && (promptLower.Contains("slip", StringComparison.Ordinal) || promptLower.Contains("acca", StringComparison.Ordinal)))
+        {
+            return "value_slip";
+        }
+
+        if (string.Equals(safetyBias, "safer", StringComparison.OrdinalIgnoreCase) &&
+            (promptLower.Contains("slip", StringComparison.Ordinal) || promptLower.Contains("banker", StringComparison.Ordinal)))
+        {
+            return "safe_banker";
+        }
+
+        if (promptLower.Contains("accumulator", StringComparison.Ordinal) ||
+            promptLower.Contains("acca", StringComparison.Ordinal) ||
+            promptLower.Contains("balanced", StringComparison.Ordinal))
+        {
+            return "balanced_acca";
+        }
+
+        return string.Empty;
+    }
+
+    [GeneratedRegex(
+        @"(?<cur1>₦|NGN|\$|USD|£|GBP|€|EUR|N(?=\s*\d))?\s*(?<start>\d[\d,]*(?:\.\d{1,2})?)\s*(?<startSuffix>[km])?\s*(?:to|->|→|into)\s*(?<cur2>₦|NGN|\$|USD|£|GBP|€|EUR|N(?=\s*\d))?\s*(?<target>\d[\d,]*(?:\.\d{1,2})?)\s*(?<targetSuffix>[km])?(?!\s*(?:goals?|odds?))",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    private static partial Regex BankrollGoalRegex();
+
+    [GeneratedRegex(@"\b(?<days>\d{1,2})\s*-?\s*days?\b", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    private static partial Regex RolloverDaysRegex();
+
+    [GeneratedRegex(@"\b(?<count>[2-4])\s+(?:different\s+|separate\s+|distinct\s+|curated\s+)?(?:bet)?slips\b", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    private static partial Regex MultiSlipCountRegex();
 
     [GeneratedRegex(
         @"(?:(?:\b(?:a\s+)?(?<count>\d{1,3}|couple|few|several|handful)\b)\s*(?:of\s+)?(?:(?:random(?:ly)?|strong|safe|safer|best|top|banker|bankers)\s+)*(?<market>\b(?:both teams to score|both teams score|goal\s*goal|goalgoal|btts|bts|gg|over\s*0(?:\.|,)?5\s*(?:ht|1h|first\s*half|1st\s*half|half\s*time)|over0(?:\.|,)?5ht|o0(?:\.|,)?5\s*ht|first\s*half\s*goals?|1st\s*half\s*goals?|ht\s*over\s*0(?:\.|,)?5|1h\s*over\s*0(?:\.|,)?5|over\s*1(?:\.|,)?5|over1(?:\.|,)?5|o1(?:\.|,)?5|o15|over\s*2(?:\.|,)?5|over2(?:\.|,)?5|under\s*2(?:\.|,)?5|under2(?:\.|,)?5|double\s*chances?|doublechance|1x|x2|12|dc|straight wins?|straightwins?|straightwin|straights|1x2|home wins?|away wins?|wins?|draws?|draw|overs?(?!\s*[012](?:\.|,)?5)|unders?(?!\s*(?:2(?:\.|,)?5|both\b|the\b|a\b|\d)))\b))|(?:(?<marketAfter>\b(?:both teams to score|both teams score|goal\s*goal|goalgoal|btts|bts|gg|over\s*0(?:\.|,)?5\s*(?:ht|1h|first\s*half|1st\s*half|half\s*time)|over0(?:\.|,)?5ht|o0(?:\.|,)?5\s*ht|first\s*half\s*goals?|1st\s*half\s*goals?|ht\s*over\s*0(?:\.|,)?5|1h\s*over\s*0(?:\.|,)?5|over\s*1(?:\.|,)?5|over1(?:\.|,)?5|o1(?:\.|,)?5|o15|over\s*2(?:\.|,)?5|over2(?:\.|,)?5|under\s*2(?:\.|,)?5|under2(?:\.|,)?5|double\s*chances?|doublechance|1x|x2|12|dc|straight wins?|straightwins?|straightwin|straights|1x2|home wins?|away wins?|wins?|draws?|draw|overs?(?!\s*[012](?:\.|,)?5)|unders?(?!\s*(?:2(?:\.|,)?5|both\b|the\b|a\b|\d)))\b)\s*(?:(?:random(?:ly)?|strong|safe|safer|best|top|banker|bankers)\s+)*(?<countAfter>\d{1,3}|couple|few|several|handful)\b)",

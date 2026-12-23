@@ -46,7 +46,7 @@ public class AiChatSchemaFallbackService : IAiChatSchemaFallbackService
             return null;
         }
 
-        var fastModel = _llmRouter?.ResolveModelForTier(ModelTier.Fast, _chatClient.Model);
+        var fastModel = _llmRouter?.ResolveModelForTier(ModelTier.Fast, _chatClient.Provider, _chatClient.Model);
         var modelOverride = !string.IsNullOrWhiteSpace(fastModel) &&
                             !string.Equals(fastModel, _chatClient.Model, StringComparison.OrdinalIgnoreCase)
             ? fastModel
@@ -83,7 +83,19 @@ public class AiChatSchemaFallbackService : IAiChatSchemaFallbackService
                                     routerContext.HasContextCandidates,
                                     routerContext.LastIntent,
                                     routerContext.LastRequestedMarkets,
-                                    availableLeaguesToday = routerContext.AvailableLeaguesToday.Take(60).ToArray()
+                                    availableLeaguesToday = routerContext.AvailableLeaguesToday.Take(60).ToArray(),
+                                    activeRolloverPlan = routerContext.ActiveRolloverPlan is null
+                                        ? null
+                                        : new
+                                        {
+                                            routerContext.ActiveRolloverPlan.StartingStake,
+                                            routerContext.ActiveRolloverPlan.TargetPayout,
+                                            routerContext.ActiveRolloverPlan.CurrencyCode,
+                                            routerContext.ActiveRolloverPlan.PrimaryDays,
+                                            routerContext.ActiveRolloverPlan.PrimaryDailyOdds,
+                                            routerContext.ActiveRolloverPlan.CurrentDay
+                                        },
+                                    activeSlipTitles = routerContext.ActiveSlipTitles
                                 },
                             deterministicBaseline = new
                             {
@@ -103,7 +115,13 @@ public class AiChatSchemaFallbackService : IAiChatSchemaFallbackService
                                 deterministicRequest.RequireSameFixtureMarkets,
                                 deterministicRequest.IsCatalogListing,
                                 deterministicRequest.FlexibleMix,
-                                deterministicRequest.UniqueFixtures
+                                deterministicRequest.UniqueFixtures,
+                                deterministicRequest.StartingStake,
+                                deterministicRequest.TargetPayout,
+                                deterministicRequest.Currency,
+                                deterministicRequest.RolloverDays,
+                                deterministicRequest.SlipArchetype,
+                                deterministicRequest.RequestedSlipCount
                             }
                         })
                     }
@@ -186,7 +204,13 @@ public class AiChatSchemaFallbackService : IAiChatSchemaFallbackService
           "kickoffBeforeLocal": null,
           "minOdds": null,
           "maxOdds": null,
-          "minConfidence": null
+          "minConfidence": null,
+          "startingStake": null,
+          "targetPayout": null,
+          "currency": "",
+          "rolloverDays": null,
+          "slipArchetype": "",
+          "requestedSlipCount": null
         }
 
         CRITICAL RULES:
@@ -195,23 +219,39 @@ public class AiChatSchemaFallbackService : IAiChatSchemaFallbackService
            Example: "10 BANKER picks each from over 1.5, straight win, btts, and over 2.5"
            -> intent="MixedMarketRecommendation", safetyBias="safer", uniqueFixtures=true, requestedTotalCount=40,
               requestedMarkets=[{Over1.5Goals,10,true},{StraightWin,10,true},{BothTeamsScore,10,true},{Over2.5Goals,10,true}].
-        2. UNIQUE FIXTURES:
+        2. ROLLOVER CHALLENGES & BANKROLL GOALS:
+           When the user asks for a bankroll rollover / challenge (e.g., "rollover from N1000 to N100000", "turn ₦5,000 into ₦50,000 in 5 days", "$50 to $500 rollover"):
+           - Set intent="RecommendPicks", actionDirective="rollover_plan", slipArchetype="rollover_plan", safetyBias="safer", uniqueFixtures=true.
+           - Extract startingStake (1000), targetPayout (100000), currency ("NGN" for N/₦/naira, "USD" for $, "GBP" for £, "EUR" for €), and rolloverDays (only if explicitly stated, else null).
+           - If the user already has routerContext.activeRolloverPlan and says "make it 10 days" or "give me the safer 10-day version", preserve startingStake/targetPayout/currency from activeRolloverPlan and update rolloverDays=10.
+        3. CURATED SLIP ARCHETYPES & MULTI-SLIP BUNDLES:
+           Supported slipArchetype values: "", "rollover_plan", "safe_banker", "balanced_acca", "value_slip", "high_odds", "multi_tier_bundle".
+           - "give me 3 different slips: safe, balanced, and high odds" / "curate multiple slips" -> slipArchetype="multi_tier_bundle", requestedSlipCount=3 (clamped 2..4), actionDirective="curated_slips", uniqueFixtures=true.
+           - "safe 2 odds banker slip" -> slipArchetype="safe_banker", targetCombinedOdds=2.0, safetyBias="safer", actionDirective="target_odds".
+           - "high odds / longshot / 10 odds slip" -> slipArchetype="high_odds", targetCombinedOdds=10.0, actionDirective="target_odds".
+        4. DATE SCOPE:
+           Supported scope values: "today", "tomorrow", "weekend", "yesterday", "recent_finished", "recent_window", "live".
+           Use "tomorrow" or "weekend" ONLY when the user explicitly asks for tomorrow's or weekend fixtures; otherwise default to "today".
+        5. REFERENCED CONTEXT (DO NOT OVER-TRIGGER):
+           Set referencedContextMode="working_slip" or "last_recommendations" ONLY when the user is genuinely editing, trimming, swapping, or questioning the previous slip (e.g., "swap the second game", "remove the riskiest leg", "make this slip safer").
+           NEVER set referencedContextMode or WorkingSlipRefinement for a fresh slip/rollover request just because the prompt contains English words like "this", "that", "them", or "last" (e.g., "give me a rollover that turns N1000 into N100000" is a FRESH request with referencedContextMode="").
+        6. UNIQUE FIXTURES:
            Set uniqueFixtures=true by default so no match is repeated across markets on a slip.
            Set uniqueFixtures=false ONLY when requireSameFixtureMarkets=true (e.g. "matches listed under both BTTS and Over 2.5") OR when the user explicitly asks to allow duplicate/repeated matches.
-        3. SAFETY & VALUE BIAS:
+        7. SAFETY & VALUE BIAS:
            "banker", "bankers", "safe", "safer", "sure", "low risk" -> safetyBias="safer".
            "strong", "best", "top" -> safetyBias="strong".
            "value", "mispriced", "ev" -> valueBias=true.
-        4. RICH FILTERS:
+        8. RICH FILTERS:
            - includeLeagues / excludeLeagues: populate ONLY when the user explicitly restricts or excludes leagues (e.g. "only EPL and Bundesliga", "skip Serie A", "no cup games"). Map abbreviations like "EPL", "UCL", "La Liga" to matching names in routerContext.availableLeaguesToday when available.
            - kickoffAfterLocal / kickoffBeforeLocal: 24-hour "HH:mm" strings or null (e.g. "after 5pm" -> kickoffAfterLocal="17:00", "evening" -> kickoffAfterLocal="17:00", "late night" -> kickoffAfterLocal="20:00", "early kickoffs" -> kickoffBeforeLocal="15:00", "between 2pm and 6pm" -> "14:00" and "18:00"). Add a short interpretationNotes entry when inferring a time window from words like "evening".
            - minOdds / maxOdds: single-pick decimal odds bounds (distinct from targetCombinedOdds which is for accumulator/rollover combined odds).
            - minConfidence: decimal probability 0.05..0.99 (convert percentages like "75%+" -> 0.75).
-        5. SAME-FIXTURE INTERSECTIONS & CATALOG LISTINGS:
+        9. SAME-FIXTURE INTERSECTIONS & CATALOG LISTINGS:
            - "which matches are listed under both BTTS and Over 2.5" -> isCatalogListing=true, requireSameFixtureMarkets=true, uniqueFixtures=false, counts=null.
            - "book / add to slip / open slip" -> wantsBooking=true, bookableOnly=true.
-        6. ENTITY TERMS:
-           Only put specific team/club names into entityTerms when intent is MatchDiscussion or LiveInPlayRecommendation. NEVER put generic words ("banker", "picks", "tonight", "evening", "safe", "league") into entityTerms.
+        10. ENTITY TERMS:
+           Only put specific team/club names into entityTerms when intent is MatchDiscussion or LiveInPlayRecommendation. NEVER put generic words ("banker", "picks", "tonight", "evening", "safe", "league", "rollover", "naira") into entityTerms.
         """;
 
     private static string StripCodeFences(string raw)

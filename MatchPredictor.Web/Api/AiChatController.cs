@@ -1,5 +1,6 @@
 using MatchPredictor.Domain.Interfaces;
 using MatchPredictor.Domain.Models;
+using MatchPredictor.Infrastructure.Services;
 using MatchPredictor.Web.Services;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.Mvc;
@@ -15,17 +16,46 @@ public class AiChatController : ControllerBase
     private readonly IAiChatAuthTicketService _authTicketService;
     private readonly IUserTrackingService _userTrackingService;
     private readonly ILogger<AiChatController> _logger;
+    private readonly IAiChatSessionStore? _sessionStore;
 
     public AiChatController(
         IAiAdvisorService aiService,
         IAiChatAuthTicketService authTicketService,
         IUserTrackingService userTrackingService,
-        ILogger<AiChatController> logger)
+        ILogger<AiChatController> logger,
+        IAiChatSessionStore? sessionStore = null)
     {
         _aiService = aiService;
         _authTicketService = authTicketService;
         _userTrackingService = userTrackingService;
         _logger = logger;
+        _sessionStore = sessionStore;
+    }
+
+    [HttpPost("chat/reset")]
+    public async Task<IActionResult> Reset(CancellationToken ct)
+    {
+        string sessionId;
+        if (_authTicketService.IsLoginRequired)
+        {
+            if (!_authTicketService.TryValidate(HttpContext, out var authenticatedSessionId))
+            {
+                return Unauthorized(new { message = "Unauthorized. Please authenticate on the AI Chat page." });
+            }
+
+            sessionId = authenticatedSessionId!;
+        }
+        else
+        {
+            sessionId = _authTicketService.EnsureSession(HttpContext);
+        }
+
+        if (_sessionStore is not null)
+        {
+            await _sessionStore.ResetAsync(sessionId, ct);
+        }
+
+        return Ok(new { reset = true });
     }
 
     [HttpPost("chat")]

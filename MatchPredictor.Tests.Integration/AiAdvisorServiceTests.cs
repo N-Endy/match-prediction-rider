@@ -103,6 +103,131 @@ public class AiAdvisorServiceTests
     }
 
     [Fact]
+    public async Task GetAdviceAsync_BankrollRollover_BuildsRoadmapAndDay1Slip_AndTurn2WithThatDoesNotClipCard()
+    {
+        await using var context = CreateContext();
+        var todayLocal = DateOnly.FromDateTime(DateTimeProvider.GetLocalTime());
+        var futureUtc = DateTime.UtcNow.AddHours(3);
+
+        var btts1 = new Prediction
+        {
+            Date = todayLocal.ToString("dd-MM-yyyy"),
+            Time = "18:00",
+            League = "Premier League",
+            HomeTeam = "BttsHome1",
+            AwayTeam = "BttsAway1",
+            MatchLocalDate = todayLocal,
+            MatchDateTime = futureUtc,
+            PredictionCategory = "BothTeamsScore",
+            PredictedOutcome = "Yes",
+            ConfidenceScore = 0.72m,
+            RawConfidenceScore = 0.72m,
+            ThresholdUsed = 0.55,
+            WasPublished = true,
+            IsCurrentRevision = true,
+            RiskLevel = "medium",
+            RecommendPublish = true
+        };
+        var safe1 = new Prediction
+        {
+            Date = todayLocal.ToString("dd-MM-yyyy"),
+            Time = "18:00",
+            League = "Bundesliga",
+            HomeTeam = "Bayern",
+            AwayTeam = "Bochum",
+            MatchLocalDate = todayLocal,
+            MatchDateTime = futureUtc,
+            PredictionCategory = "StraightWin",
+            PredictedOutcome = "Home Win",
+            ConfidenceScore = 0.86m,
+            RawConfidenceScore = 0.86m,
+            ThresholdUsed = 0.65,
+            WasPublished = true,
+            IsCurrentRevision = true,
+            RiskLevel = "low",
+            RecommendPublish = true
+        };
+        var safe2 = new Prediction
+        {
+            Date = todayLocal.ToString("dd-MM-yyyy"),
+            Time = "18:00",
+            League = "La Liga",
+            HomeTeam = "Barcelona",
+            AwayTeam = "Cadiz",
+            MatchLocalDate = todayLocal,
+            MatchDateTime = futureUtc,
+            PredictionCategory = "StraightWin",
+            PredictedOutcome = "Home Win",
+            ConfidenceScore = 0.85m,
+            RawConfidenceScore = 0.85m,
+            ThresholdUsed = 0.65,
+            WasPublished = true,
+            IsCurrentRevision = true,
+            RiskLevel = "low",
+            RecommendPublish = true
+        };
+
+        context.Predictions.AddRange(btts1, safe1, safe2);
+        await context.SaveChangesAsync();
+        await SeedMarketDataAsync(
+            context,
+            (btts1, 0.45, 0.27, 0.28, 0.55, 0.45, 0.58, 0.42),
+            (safe1, 0.72, 0.16, 0.12, 0.68, 0.32, 0.52, 0.48),
+            (safe2, 0.71, 0.17, 0.12, 0.66, 0.34, 0.50, 0.50));
+
+        var handler = new SequenceHttpMessageHandler(
+            BuildGroqResponse($$"""
+                {
+                  "message": "Here is your BTTS angle.",
+                  "recommendations": [
+                    { "actionKey": "P{{btts1.Id}}", "explanation": "BTTS clears threshold." }
+                  ],
+                  "showBookAll": false
+                }
+                """),
+            BuildGroqResponse($$"""
+                {
+                  "message": "### ₦1,000 → ₦100,000 Rollover Plan\nDay 1 is anchored by two low-variance Straight Win picks.",
+                  "slips": [
+                    {
+                      "slipId": "rollover-day-1",
+                      "title": "Day 1 Rollover Slip",
+                      "archetype": "rollover",
+                      "riskLabel": "Low Risk",
+                      "strategyNote": "Clean 2-leg anchor around 1.96 odds.",
+                      "recommendations": [
+                        { "actionKey": "P{{safe1.Id}}", "explanation": "86% Home Win confidence with strong margin." },
+                        { "actionKey": "P{{safe2.Id}}", "explanation": "85% Home Win anchor with low variance." }
+                      ]
+                    }
+                  ],
+                  "showBookAll": true
+                }
+                """));
+
+        var service = CreateService(context, handler);
+
+        // Turn 1: single BTTS pick
+        var turn1 = await service.GetAdviceAsync("Give me 1 BTTS pick", "session-rollover-turn2");
+        Assert.Single(turn1.Actions);
+
+        // Turn 2: contains "that" — MUST NOT trap selection on Turn 1's BTTS match!
+        var turn2 = await service.GetAdviceAsync("Now build a rollover that turns N1000 into N100000", "session-rollover-turn2");
+
+        Assert.Equal("rollover_plan", turn2.ContextMode);
+        Assert.NotNull(turn2.RolloverPlan);
+        Assert.Equal(1000m, turn2.RolloverPlan!.StartingStake);
+        Assert.Equal(100000m, turn2.RolloverPlan.TargetPayout);
+        Assert.Equal(7, turn2.RolloverPlan.PrimaryDays);
+        var day1Slip = Assert.Single(turn2.Slips);
+        Assert.Equal(2, day1Slip.Actions.Count);
+        Assert.Contains(day1Slip.Actions, a => a.PredictionId == safe1.Id);
+        Assert.Contains(day1Slip.Actions, a => a.PredictionId == safe2.Id);
+        Assert.True(day1Slip.EstimatedCombinedOdds > 1.8);
+        Assert.True(day1Slip.EstimatedReturn > 1800m);
+    }
+
+    [Fact]
     public async Task GetAdviceAsync_SalvagesTruncatedJsonResponse()
     {
         await using var context = CreateContext();

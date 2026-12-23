@@ -26,13 +26,16 @@ public class AiLlmRouter : IAiLlmRouter
         {
             if (intent.Equals("match_discussion", StringComparison.OrdinalIgnoreCase) ||
                 intent.Equals("mixed_market_recommendation", StringComparison.OrdinalIgnoreCase) ||
-                intent.Equals("working_slip_refinement", StringComparison.OrdinalIgnoreCase))
+                intent.Equals("working_slip_refinement", StringComparison.OrdinalIgnoreCase) ||
+                intent.Equals("rollover_plan", StringComparison.OrdinalIgnoreCase) ||
+                intent.Equals("curated_slips", StringComparison.OrdinalIgnoreCase) ||
+                intent.Equals("value_bet_request", StringComparison.OrdinalIgnoreCase))
             {
                 return ModelTier.DeepReasoning;
             }
         }
 
-        // Tactical comparisons & multi-match synthesis
+        // Tactical comparisons, rollovers & multi-slip curation
         if (normalized.Contains(" vs ", StringComparison.Ordinal) ||
             normalized.Contains("versus", StringComparison.Ordinal) ||
             normalized.Contains("compare", StringComparison.Ordinal) ||
@@ -43,7 +46,11 @@ public class AiLlmRouter : IAiLlmRouter
             normalized.Contains("odds movement", StringComparison.Ordinal) ||
             normalized.Contains("betslip", StringComparison.Ordinal) ||
             normalized.Contains("accumulator", StringComparison.Ordinal) ||
-            normalized.Contains("rollover", StringComparison.Ordinal))
+            normalized.Contains("rollover", StringComparison.Ordinal) ||
+            normalized.Contains("roll over", StringComparison.Ordinal) ||
+            normalized.Contains("slips", StringComparison.Ordinal) ||
+            normalized.Contains("banker", StringComparison.Ordinal) ||
+            normalized.Contains("curate", StringComparison.Ordinal))
         {
             return ModelTier.DeepReasoning;
         }
@@ -52,15 +59,34 @@ public class AiLlmRouter : IAiLlmRouter
         return ModelTier.Fast;
     }
 
-    public string ResolveModelForTier(ModelTier tier, string defaultModel)
+    public string ResolveModelForTier(ModelTier tier, string defaultModel) =>
+        ResolveModelForTier(tier, AiLlmSettingsResolver.GeminiProvider, defaultModel);
+
+    public string ResolveModelForTier(ModelTier tier, string provider, string defaultModel)
     {
+        var normalizedProvider = string.IsNullOrWhiteSpace(provider)
+            ? AiLlmSettingsResolver.GeminiProvider
+            : provider.Trim().ToLowerInvariant();
+
         if (string.IsNullOrWhiteSpace(defaultModel))
         {
-            return tier == ModelTier.Fast ? "gemini-3.8-flash" : "gemini-3.8-pro";
+            return normalizedProvider switch
+            {
+                AiLlmSettingsResolver.OpenAiProvider => AiLlmSettingsResolver.DefaultOpenAiModel,
+                AiLlmSettingsResolver.GroqProvider => AiLlmSettingsResolver.DefaultGroqModel,
+                _ => tier == ModelTier.Fast ? "gemini-3.8-flash" : "gemini-3.8-pro"
+            };
         }
 
-        var normalizedDefault = AiLlmSettingsResolver.NormalizeDeprecatedModel(AiLlmSettingsResolver.GeminiProvider, defaultModel);
+        var normalizedDefault = AiLlmSettingsResolver.NormalizeDeprecatedModel(normalizedProvider, defaultModel);
         var lower = normalizedDefault.ToLowerInvariant();
+
+        if (string.Equals(normalizedProvider, AiLlmSettingsResolver.OpenAiProvider, StringComparison.Ordinal) ||
+            string.Equals(normalizedProvider, AiLlmSettingsResolver.GroqProvider, StringComparison.Ordinal))
+        {
+            // Keep configured provider model intact so we never emit an invalid cross-provider or non-existent model ID.
+            return normalizedDefault;
+        }
 
         if (tier == ModelTier.Fast)
         {

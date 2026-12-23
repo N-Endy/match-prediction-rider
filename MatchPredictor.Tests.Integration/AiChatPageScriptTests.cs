@@ -176,6 +176,70 @@ public class AiChatPageScriptTests
         Assert.Equal(42, predId);
     }
 
+    [Fact]
+    public void ChatScript_RendersSafeMarkdownTablesHeadingsAndLists_WithoutXss()
+    {
+        var script = ExtractScript(ResolveAiChatPagePath());
+
+        var engine = new Engine();
+        engine.Execute("""
+            var document = {
+                body: { appendChild: function() {} },
+                getElementById: function() { return null; },
+                querySelectorAll: function() { return []; },
+                createElement: function() {
+                    return {
+                        style: {},
+                        dataset: {},
+                        classList: { add: function() {}, remove: function() {} },
+                        appendChild: function() {},
+                        addEventListener: function() {},
+                        querySelectorAll: function() { return []; },
+                        closest: function() { return null; }
+                    };
+                },
+                addEventListener: function() {}
+            };
+            var fetch = async function() { return { ok: true, json: async function() { return {}; } }; };
+            var addToCart = function() {};
+            var openCartModal = function() {};
+            """);
+        engine.Execute(script);
+
+        var markdown = """
+            ### Rollover Roadmap
+            | Day | Stake | Target Odds | Return |
+            | --- | --- | --- | --- |
+            | Day 1 | ₦1,000 | 1.93 | <script>alert(1)</script> |
+
+            - **Anchor 1:** Safe Over 1.5
+            - *Anchor 2:* Low variance
+            """;
+
+        var html = engine.Invoke("formatMessageHtml", markdown).AsString();
+
+        Assert.Contains("<h4 class=\"mp-chat-heading\">Rollover Roadmap</h4>", html);
+        Assert.Contains("<table class=\"mp-chat-table\">", html);
+        Assert.Contains("<th>Day</th>", html);
+        Assert.Contains("<td>₦1,000</td>", html);
+        Assert.Contains("&lt;script&gt;alert(1)&lt;/script&gt;", html);
+        Assert.DoesNotContain("<script>", html);
+        Assert.Contains("<ul class=\"mp-chat-list\">", html);
+        Assert.Contains("<strong>Anchor 1:</strong>", html);
+    }
+
+    [Fact]
+    public void ChatScript_DefinesMultiSlipRolloverAndServerResetHelpers()
+    {
+        var script = ExtractScript(ResolveAiChatPagePath());
+
+        Assert.Contains("function buildRolloverPlanBanner", script);
+        Assert.Contains("function buildCuratedSlipsSection", script);
+        Assert.Contains("/api/ai/chat/reset", script);
+        Assert.Contains("eventType === 'rollover_plan'", script);
+        Assert.Contains("eventType === 'slip'", script);
+    }
+
     private static string ResolveAiChatPagePath()
     {
         var candidates = new[]

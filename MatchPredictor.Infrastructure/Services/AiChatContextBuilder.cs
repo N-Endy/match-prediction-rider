@@ -126,9 +126,11 @@ public static partial class AiChatContextBuilder
                 NoRelevantMatchesFound = true,
                 RequestedMarketSlices = BuildRequestedMarketSlices(request),
                 RequestedCandidateCount = requestedCandidateCount,
-                IsRolloverRequest = request.ActionDirective == "target_odds",
+                IsRolloverRequest = request.ActionDirective is "target_odds" or "rollover_plan",
                 RequestedCombinedOdds = request.TargetCombinedOdds,
-                NeedsRolloverTargetOdds = request.ActionDirective == "target_odds" && !request.TargetCombinedOdds.HasValue,
+                NeedsRolloverTargetOdds = request.ActionDirective == "target_odds" &&
+                                          !request.TargetCombinedOdds.HasValue &&
+                                          !(request.StartingStake.HasValue && request.TargetPayout.HasValue),
                 DateScopeLabel = selectionIntent.DisplayLabel,
                 NormalizedRequest = request,
                 ShortfallWarnings = [BuildZeroFilterMatchMessage(request, marketFilters)],
@@ -155,9 +157,11 @@ public static partial class AiChatContextBuilder
                     NoRelevantMatchesFound = true,
                     RequestedMarketSlices = BuildRequestedMarketSlices(request),
                     RequestedCandidateCount = requestedCandidateCount,
-                    IsRolloverRequest = !string.IsNullOrWhiteSpace(request.ActionDirective) && request.ActionDirective == "target_odds",
+                    IsRolloverRequest = request.ActionDirective is "target_odds" or "rollover_plan",
                     RequestedCombinedOdds = request.TargetCombinedOdds,
-                    NeedsRolloverTargetOdds = request.ActionDirective == "target_odds" && !request.TargetCombinedOdds.HasValue,
+                    NeedsRolloverTargetOdds = request.ActionDirective == "target_odds" &&
+                                              !request.TargetCombinedOdds.HasValue &&
+                                              !(request.StartingStake.HasValue && request.TargetPayout.HasValue),
                     DateScopeLabel = selectionIntent.DisplayLabel,
                     NormalizedRequest = request,
                     InterpretationNotes = request.InterpretationNotes
@@ -209,9 +213,11 @@ public static partial class AiChatContextBuilder
                                      (entityTerms.Count > 0 || request.RequireSameFixtureMarkets || hasRichFilters),
             RequestedMarketSlices = selectionOutcome.RequestedSlices,
             RequestedCandidateCount = requestedCandidateCount,
-            IsRolloverRequest = request.ActionDirective == "target_odds",
+            IsRolloverRequest = request.ActionDirective is "target_odds" or "rollover_plan",
             RequestedCombinedOdds = request.TargetCombinedOdds,
-            NeedsRolloverTargetOdds = request.ActionDirective == "target_odds" && !request.TargetCombinedOdds.HasValue,
+            NeedsRolloverTargetOdds = request.ActionDirective == "target_odds" &&
+                                      !request.TargetCombinedOdds.HasValue &&
+                                      !(request.StartingStake.HasValue && request.TargetPayout.HasValue),
             DateScopeLabel = selectionIntent.DisplayLabel,
             NormalizedRequest = request,
             ResolvedMarketMix = selectionOutcome.ResolvedMarketMix,
@@ -230,10 +236,11 @@ public static partial class AiChatContextBuilder
     {
         var todayLocalDate = DateOnly.FromDateTime(DateTimeProvider.ConvertUtcToLocal(nowUtc));
         var recentStartDate = todayLocalDate.AddDays(-7);
+        var futureEndDate = todayLocalDate.AddDays(3);
 
         return predictions
             .Where(prediction => prediction.IsCurrentRevision && prediction.WasPublished)
-            .Where(prediction => prediction.MatchLocalDate >= recentStartDate && prediction.MatchLocalDate <= todayLocalDate)
+            .Where(prediction => prediction.MatchLocalDate >= recentStartDate && prediction.MatchLocalDate <= futureEndDate)
             .Select(prediction => CreateCandidate(
                 prediction,
                 pricingByPredictionId?.GetValueOrDefault(prediction.Id),
@@ -582,6 +589,22 @@ public static partial class AiChatContextBuilder
             return new SelectionIntent(DateScope.RecentFinished, BookableOnly: false, DisplayLabel: "Recent finished");
         }
 
+        if (string.Equals(request.Scope, "tomorrow", StringComparison.OrdinalIgnoreCase))
+        {
+            return new SelectionIntent(
+                DateScope.Tomorrow,
+                BookableOnly: request.BookableOnly,
+                DisplayLabel: request.BookableOnly ? "Tomorrow's bookable card" : "Tomorrow");
+        }
+
+        if (string.Equals(request.Scope, "weekend", StringComparison.OrdinalIgnoreCase))
+        {
+            return new SelectionIntent(
+                DateScope.Weekend,
+                BookableOnly: request.BookableOnly,
+                DisplayLabel: request.BookableOnly ? "Weekend bookable card" : "Weekend");
+        }
+
         if (string.Equals(request.Scope, "today", StringComparison.OrdinalIgnoreCase))
         {
             return new SelectionIntent(
@@ -596,6 +619,7 @@ public static partial class AiChatContextBuilder
     private static bool MatchesSelectionIntent(AiChatContextCandidate candidate, SelectionIntent intent, DateOnly todayLocalDate, bool requestBookableOnly)
     {
         var yesterday = todayLocalDate.AddDays(-1);
+        var tomorrow = todayLocalDate.AddDays(1);
 
         if ((intent.BookableOnly || requestBookableOnly) && !candidate.CanBook)
         {
@@ -606,9 +630,12 @@ public static partial class AiChatContextBuilder
         {
             DateScope.Live => candidate.MatchState == "Live",
             DateScope.Today => candidate.MatchLocalDate == todayLocalDate,
+            DateScope.Tomorrow => candidate.MatchLocalDate == tomorrow,
+            DateScope.Weekend => candidate.MatchLocalDate >= todayLocalDate &&
+                                 candidate.MatchLocalDate.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday,
             DateScope.Yesterday => candidate.MatchLocalDate == yesterday,
             DateScope.RecentFinished => candidate.MatchState == "Finished",
-            _ => true
+            _ => candidate.MatchLocalDate <= todayLocalDate
         };
     }
 
@@ -1918,6 +1945,8 @@ public static partial class AiChatContextBuilder
     {
         Live,
         Today,
+        Tomorrow,
+        Weekend,
         Yesterday,
         RecentFinished,
         RecentWindow

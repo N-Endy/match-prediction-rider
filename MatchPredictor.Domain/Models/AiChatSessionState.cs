@@ -16,4 +16,6 @@ public class AiChatSessionState
     public bool AwaitingRolloverTargetOdds { get; set; }
     public string PendingRolloverPrompt { get; set; } = string.Empty;
     public AiChatNormalizedRequest? PendingNormalizedRequest { get; set; }
+    public AiChatRolloverPlan? ActiveRolloverPlan { get; set; }
+    public List<AiChatCuratedSlipSummary> ActiveSlips { get; set; } = [];
 }

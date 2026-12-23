@@ -32,4 +32,10 @@ public class AiChatNormalizedRequest
     public double? MinOdds { get; set; }
     public double? MaxOdds { get; set; }
     public double? MinConfidence { get; set; }
+    public decimal? StartingStake { get; set; }
+    public decimal? TargetPayout { get; set; }
+    public string Currency { get; set; } = string.Empty;
+    public int? RolloverDays { get; set; }
+    public string SlipArchetype { get; set; } = string.Empty;
+    public int? RequestedSlipCount { get; set; }
 }

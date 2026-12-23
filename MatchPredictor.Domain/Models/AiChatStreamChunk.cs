@@ -6,6 +6,8 @@ public class AiChatStreamChunk
     public string? Content { get; set; }
     public AiChatKnowledgeCard? Card { get; set; }
     public AiChatAction? Action { get; set; }
+    public AiChatCuratedSlip? Slip { get; set; }
+    public AiChatRolloverPlan? RolloverPlan { get; set; }
     public List<string>? Warnings { get; set; }
     public List<string>? SuggestedPrompts { get; set; }
     public AiChatWorkingSlipSummary? WorkingSlipSummary { get; set; }
