@@ -14,6 +14,7 @@ namespace MatchPredictor.Application.Services;
 
 public sealed class BetslipGenerationService : IBetslipGenerationService
 {
+    private static readonly SemaphoreSlim PrivateSynergyLock = new(1, 1);
     private const string JobResource = "matchpredictor-betslips";
     public const int BankerSlipNumber = 0;
     public const string BankerTierLabel = "Banker (5-10x)";
@@ -45,6 +46,7 @@ public sealed class BetslipGenerationService : IBetslipGenerationService
     private readonly IAiAdvisorService _aiAdvisorService;
     private readonly ITeamResolutionService? _teamResolutionService;
     private readonly ISameGameMultiService? _sameGameMultiService;
+    private readonly IBetslipCacheInvalidator? _cacheInvalidator;
     private readonly BetslipSettings _settings;
     private readonly PredictionSettings _predictionSettings;
     private readonly double _minimumEdge;
@@ -60,7 +62,8 @@ public sealed class BetslipGenerationService : IBetslipGenerationService
         ILogger<BetslipGenerationService> logger,
         IOptions<PredictionSettings>? predictionOptions = null,
         ITeamResolutionService? teamResolutionService = null,
-        ISameGameMultiService? sameGameMultiService = null)
+        ISameGameMultiService? sameGameMultiService = null,
+        IBetslipCacheInvalidator? cacheInvalidator = null)
     {
         _dbContext = dbContext;
         _bookingService = bookingService;
@@ -68,6 +71,7 @@ public sealed class BetslipGenerationService : IBetslipGenerationService
         _aiAdvisorService = aiAdvisorService;
         _teamResolutionService = teamResolutionService;
         _sameGameMultiService = sameGameMultiService;
+        _cacheInvalidator = cacheInvalidator;
         _settings = options.Value;
         _predictionSettings = predictionOptions?.Value ?? new PredictionSettings();
         _logger = logger;
@@ -289,16 +293,21 @@ public sealed class BetslipGenerationService : IBetslipGenerationService
                 }
             }
 
-            // Compose the 6 private synergy slips
+            // Compose the 6 private synergy slips (risk-audited bettable pool + full fixture trigger signals)
             try
             {
-                var synergyCandidates = universe.Count > 0
-                    ? universe.Select(u => u.Candidate).ToList()
-                    : predictions.Select(p => ToCandidate(p, new Dictionary<int, double>())).ToList();
-
-                var synergySlips = SynergyBetslipComposer.ComposeSynergySlips(synergyCandidates, settings.Synergy);
+                var allTriggerSignals = await LoadTodayTriggerSignalsAsync(today, kickoffCutoff);
+                var synergyBettable = BuildRiskAuditedSynergyCandidates(universe, predictions, coldPockets);
+                var synergySlips = SynergyBetslipComposer.ComposeSynergySlips(
+                    synergyBettable,
+                    settings.Synergy,
+                    allTriggerSignals);
                 composed.AddRange(synergySlips);
-                _logger.LogInformation("Composed {Count} private synergy slips.", synergySlips.Count);
+                _logger.LogInformation(
+                    "Composed {Count} private synergy slips from {BettableCount} audited candidates and {SignalCount} trigger signals.",
+                    synergySlips.Count,
+                    synergyBettable.Count,
+                    allTriggerSignals.Count);
             }
             catch (Exception synEx)
             {
@@ -322,24 +331,15 @@ public sealed class BetslipGenerationService : IBetslipGenerationService
                 {
                     if (slip.IsSynergy)
                     {
-                        betslipSet.Slips.Add(new Betslip
-                        {
-                            SlipNumber = slip.SlipNumber,
-                            Title = slip.Title,
-                            TierLabel = slip.TierLabel,
-                            TargetMinSelections = 1,
-                            TargetMaxSelections = slip.TargetMaxSelections,
-                            SelectionCount = 0,
-                            BookingCode = string.Empty,
-                            BookingUrl = string.Empty,
-                            BookingStatus = BetslipBookingStatuses.Failed,
-                            StatusMessage = slip.ShortfallNote ?? "No qualifying fixtures today",
-                            CombinedDecimalOdds = null,
-                            AiSummary = slip.AiSummary,
-                            Selections = [],
-                            IsPrivate = true
-                        });
+                        betslipSet.Slips.Add(BuildEmptySynergySlipEntity(slip));
                     }
+                    continue;
+                }
+
+                // Avoid 6 doomed sequential SportyBet booking calls when SportyBet pricing feed is completely down
+                if (slip.IsSynergy && sourceFixtures.Count == 0)
+                {
+                    betslipSet.Slips.Add(BuildUnbookedSynergySlipEntity(slip, "SportyBet pricing feed unavailable; retry when live."));
                     continue;
                 }
 
@@ -379,6 +379,7 @@ public sealed class BetslipGenerationService : IBetslipGenerationService
 
             await _dbContext.BetslipSets.AddAsync(betslipSet);
             await _dbContext.SaveChangesAsync();
+            _cacheInvalidator?.InvalidateAllBetslipCaches();
 
             var hasRollover = betslipSet.Slips.Any(IsRolloverSlip);
             var hasBanker = betslipSet.Slips.Any(IsBankerSlip);
@@ -406,6 +407,315 @@ public sealed class BetslipGenerationService : IBetslipGenerationService
             throw;
         }
     }
+
+    /// <summary>
+    /// Fast, concurrency-safe on-demand refresh that regenerates and books ONLY the 6 private Synergy
+    /// slips on today's active BetslipSet without touching or overwriting public slips.
+    /// </summary>
+    public async Task GeneratePrivateSynergySlipsOnlyAsync(CancellationToken ct = default)
+    {
+        if (!await PrivateSynergyLock.WaitAsync(TimeSpan.FromSeconds(2), ct))
+        {
+            throw new InvalidOperationException("A private synergy refresh is already in progress. Please wait a few seconds and reload.");
+        }
+
+        try
+        {
+            var settings = _settings;
+            var today = DateTimeProvider.GetLocalDate();
+            var nowUtc = DateTime.UtcNow;
+            var kickoffCutoff = nowUtc.AddMinutes(settings.MinMinutesBeforeKickoff);
+            var predictions = await LoadTodayPredictionsAsync(today, kickoffCutoff);
+            var coldPockets = await LoadColdPocketsAsync(predictions.Count);
+            var allTriggerSignals = await LoadTodayTriggerSignalsAsync(today, kickoffCutoff);
+
+            IReadOnlyList<SourceMarketFixture> sourceFixtures = [];
+            try
+            {
+                sourceFixtures = await _pricingService.GetTodaySourceMarketFixturesAsync(ct);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Live SportyBet pricing unavailable during private synergy refresh.");
+            }
+
+            var universe = await BuildLiveQuotedUniverseAsync(predictions, sourceFixtures);
+            var synergyBettable = BuildRiskAuditedSynergyCandidates(universe, predictions, coldPockets);
+            var composedSynergy = SynergyBetslipComposer.ComposeSynergySlips(
+                synergyBettable,
+                settings.Synergy,
+                allTriggerSignals);
+
+            var bookedEntities = new List<Betslip>(composedSynergy.Count);
+            foreach (var slip in composedSynergy)
+            {
+                if (slip.Selections.Count == 0)
+                {
+                    bookedEntities.Add(BuildEmptySynergySlipEntity(slip));
+                    continue;
+                }
+
+                if (sourceFixtures.Count == 0)
+                {
+                    bookedEntities.Add(BuildUnbookedSynergySlipEntity(slip, "SportyBet pricing feed unavailable; retry when live."));
+                    continue;
+                }
+
+                var entity = await BookAndBuildSlipAsync(slip, settings);
+                if (entity is not null)
+                {
+                    bookedEntities.Add(entity);
+                }
+            }
+
+            var targetSet = await _dbContext.BetslipSets
+                .Include(s => s.Slips)
+                    .ThenInclude(sl => sl.Selections)
+                .Where(s => s.SlipLocalDate == today && s.IsCurrent)
+                .OrderByDescending(s => s.GeneratedAtUtc)
+                .FirstOrDefaultAsync(ct);
+
+            if (targetSet is null)
+            {
+                var dayKind = today.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday
+                    ? BetslipDayKinds.Weekend
+                    : BetslipDayKinds.Weekday;
+                targetSet = new BetslipSet
+                {
+                    SlipLocalDate = today,
+                    GeneratedAtUtc = nowUtc,
+                    RunLabel = NormalizeRunLabel(null, DateTimeProvider.GetLocalTime()),
+                    DayKind = dayKind,
+                    IsCurrent = true,
+                    SlipCount = 0,
+                    Slips = bookedEntities
+                };
+                await _dbContext.BetslipSets.AddAsync(targetSet, ct);
+            }
+            else
+            {
+                var existingSynergy = targetSet.Slips
+                    .Where(s => s.IsPrivate && BetslipKinds.IsSynergySlip(s))
+                    .ToList();
+                foreach (var old in existingSynergy)
+                {
+                    targetSet.Slips.Remove(old);
+                    _dbContext.Betslips.Remove(old);
+                }
+
+                foreach (var fresh in bookedEntities)
+                {
+                    fresh.BetslipSetId = targetSet.Id;
+                    targetSet.Slips.Add(fresh);
+                }
+            }
+
+            await _dbContext.SaveChangesAsync(ct);
+            _cacheInvalidator?.InvalidateAllBetslipCaches();
+            _logger.LogInformation("Private synergy-only refresh persisted {Count} slips on BetslipSet {SetId}.", bookedEntities.Count, targetSet.Id);
+        }
+        finally
+        {
+            PrivateSynergyLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Re-books a single private synergy slip in place without regenerating public or sibling slips.
+    /// </summary>
+    public async Task<Betslip?> RebookPrivateSlipAsync(int betslipId, CancellationToken ct = default)
+    {
+        var slip = await _dbContext.Betslips
+            .Include(s => s.Selections)
+            .FirstOrDefaultAsync(s => s.Id == betslipId && s.IsPrivate, ct);
+
+        if (slip is null || slip.Selections.Count == 0)
+        {
+            return null;
+        }
+
+        var bookingSelections = slip.Selections.Select(s => new BookingSelection
+        {
+            PredictionId = s.PredictionId,
+            HomeTeam = s.HomeTeam,
+            AwayTeam = s.AwayTeam,
+            League = s.League,
+            Market = s.Market,
+            Prediction = s.PredictedOutcome,
+            MatchDateTimeUtc = s.MatchDateTimeUtc
+        }).ToList();
+
+        BookingResult bookingResult;
+        try
+        {
+            bookingResult = await _bookingService.BookGamesAsync(bookingSelections);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Single-slip rebook failed for private Betslip {SlipId}.", betslipId);
+            bookingResult = new BookingResult { Success = false, Message = "SportyBet re-booking failed." };
+        }
+
+        var unresolvedIds = bookingResult.UnresolvedSelections
+            .Where(u => u.PredictionId.HasValue)
+            .Select(u => u.PredictionId!.Value)
+            .ToHashSet();
+
+        foreach (var selection in slip.Selections)
+        {
+            if (!bookingResult.Success || string.IsNullOrWhiteSpace(bookingResult.BookingCode))
+            {
+                selection.WasBooked = false;
+            }
+            else if (unresolvedIds.Count > 0)
+            {
+                selection.WasBooked = selection.PredictionId.HasValue && !unresolvedIds.Contains(selection.PredictionId.Value);
+            }
+            else
+            {
+                selection.WasBooked = true;
+            }
+        }
+
+        var bookedCount = slip.Selections.Count(s => s.WasBooked);
+        slip.BookingCode = bookingResult.BookingCode ?? string.Empty;
+        slip.BookingUrl = !string.IsNullOrWhiteSpace(bookingResult.BookingUrl)
+            ? bookingResult.BookingUrl
+            : !string.IsNullOrWhiteSpace(slip.BookingCode)
+                ? $"https://www.sportybet.com/ng/?shareCode={slip.BookingCode}"
+                : string.Empty;
+        slip.BookingStatus = bookingResult.Success && !string.IsNullOrWhiteSpace(slip.BookingCode)
+            ? (bookedCount < slip.Selections.Count ? BetslipBookingStatuses.Partial : BetslipBookingStatuses.Booked)
+            : BetslipBookingStatuses.Failed;
+        slip.StatusMessage = bookingResult.Message ?? string.Empty;
+
+        var bookedOdds = slip.Selections
+            .Where(s => s.WasBooked && s.DecimalOdds is > 1)
+            .Select(s => s.DecimalOdds!.Value)
+            .ToList();
+        slip.CombinedDecimalOdds = bookedOdds.Count > 0
+            ? bookedOdds.Aggregate(1d, (acc, odds) => acc * odds)
+            : null;
+
+        await _dbContext.SaveChangesAsync(ct);
+        _cacheInvalidator?.InvalidateAllBetslipCaches();
+        return slip;
+    }
+
+    private async Task<List<BetslipComposerCandidate>> LoadTodayTriggerSignalsAsync(DateOnly today, DateTime kickoffCutoffUtc)
+    {
+        // Load ALL current-revision predictions for today's upcoming matches (including unpublished trigger signals
+        // such as Draw or Over 2.5) so cross-market synergy conditions never suffer false negatives.
+        var allPredictions = await _dbContext.Predictions
+            .AsNoTracking()
+            .Where(p =>
+                p.MatchLocalDate == today &&
+                p.IsCurrentRevision &&
+                (p.MatchDateTime == null || p.MatchDateTime > kickoffCutoffUtc))
+            .ToListAsync();
+
+        return allPredictions
+            .Where(p => !UnsupportedFixtureFilter.IsBookingsFixture(p.HomeTeam, p.AwayTeam))
+            .Select(p => ToCandidate(p, new Dictionary<int, double>()))
+            .ToList();
+    }
+
+    private static List<BetslipComposerCandidate> BuildRiskAuditedSynergyCandidates(
+        IReadOnlyList<LiveQuotedCandidate> universe,
+        IReadOnlyList<Prediction> publishedPredictions,
+        IReadOnlyDictionary<(string Category, string League), ColdPocketSuppressionProfile> coldPockets)
+    {
+        bool IsSafeForSynergy(Prediction prediction)
+        {
+            if (prediction.RecommendPublish == false)
+            {
+                return false;
+            }
+
+            if (string.Equals(prediction.RiskLevel, "high", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            var leagueKey = (prediction.League ?? string.Empty).Trim().ToLowerInvariant();
+            if (coldPockets.TryGetValue((prediction.PredictionCategory, leagueKey), out var pocket) &&
+                pocket.BetslipPenalty >= 15d)
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        if (universe.Count > 0)
+        {
+            return universe
+                .Where(u => IsSafeForSynergy(u.Prediction))
+                .Select(u => u.Candidate)
+                .ToList();
+        }
+
+        return publishedPredictions
+            .Where(IsSafeForSynergy)
+            .Select(p => ToCandidate(p, new Dictionary<int, double>()))
+            .ToList();
+    }
+
+    private static Betslip BuildEmptySynergySlipEntity(ComposedBetslip slip) =>
+        new()
+        {
+            SlipNumber = slip.SlipNumber,
+            Title = slip.Title,
+            TierLabel = slip.TierLabel,
+            TargetMinSelections = 1,
+            TargetMaxSelections = slip.TargetMaxSelections,
+            SelectionCount = 0,
+            BookingCode = string.Empty,
+            BookingUrl = string.Empty,
+            BookingStatus = BetslipBookingStatuses.Failed,
+            StatusMessage = slip.ShortfallNote ?? "No qualifying fixtures today",
+            CombinedDecimalOdds = null,
+            AiSummary = slip.AiSummary,
+            Selections = [],
+            IsPrivate = true
+        };
+
+    private static Betslip BuildUnbookedSynergySlipEntity(ComposedBetslip slip, string reason) =>
+        new()
+        {
+            SlipNumber = slip.SlipNumber,
+            Title = slip.Title,
+            TierLabel = slip.TierLabel,
+            TargetMinSelections = 1,
+            TargetMaxSelections = slip.TargetMaxSelections,
+            SelectionCount = slip.Selections.Count,
+            BookingCode = string.Empty,
+            BookingUrl = string.Empty,
+            BookingStatus = BetslipBookingStatuses.Failed,
+            StatusMessage = reason,
+            EarliestKickoffUtc = slip.Selections
+                .Where(s => s.MatchDateTimeUtc.HasValue)
+                .Select(s => (DateTime?)s.MatchDateTimeUtc!.Value)
+                .DefaultIfEmpty(null)
+                .Min(),
+            CombinedDecimalOdds = null,
+            AiSummary = slip.AiSummary,
+            IsPrivate = true,
+            Selections = slip.Selections.Select(c => new BetslipSelection
+            {
+                PredictionId = c.PredictionId,
+                League = c.League,
+                HomeTeam = c.HomeTeam,
+                AwayTeam = c.AwayTeam,
+                Market = c.Market,
+                PredictedOutcome = c.PredictedOutcome,
+                ConfidenceScore = c.Confidence,
+                MatchDateTimeUtc = c.MatchDateTimeUtc,
+                DecimalOdds = c.DecimalOdds,
+                AiNote = c.AiNote,
+                WasBooked = false
+            }).ToList()
+        };
 
     private async Task<IReadOnlyDictionary<string, PublishedMarketSuppressor.SuppressDecision>> LoadSuppressedCategoriesAsync(
         int predictionCount)
@@ -1342,14 +1652,13 @@ public sealed class BetslipGenerationService : IBetslipGenerationService
         if (!composed.IsSgm)
         {
             var oddsValues = selections.Where(s => s.WasBooked && s.DecimalOdds is > 1).Select(s => s.DecimalOdds!.Value).ToList();
-            if (oddsValues.Count > 0 && oddsValues.Count == bookedCount)
+            if (oddsValues.Count > 0)
             {
                 combinedOdds = oddsValues.Aggregate(1d, (acc, odds) => acc * odds);
             }
-            else if (oddsValues.Count > 0)
+            else if (bookedCount == 0 && bookingStatus == BetslipBookingStatuses.Failed && composed.IsSynergy)
             {
-                // Partial booking: recompute from booked picks only.
-                combinedOdds = oddsValues.Aggregate(1d, (acc, odds) => acc * odds);
+                combinedOdds = null;
             }
         }
 

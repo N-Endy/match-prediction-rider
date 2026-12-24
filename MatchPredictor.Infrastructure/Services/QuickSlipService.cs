@@ -1,9 +1,11 @@
 using System.Globalization;
+using MatchPredictor.Domain.Helpers;
 using MatchPredictor.Domain.Interfaces;
 using MatchPredictor.Domain.Models;
 using MatchPredictor.Domain.Services;
 using MatchPredictor.Infrastructure.Persistence;
 using MatchPredictor.Infrastructure.Services.Llm;
+using MatchPredictor.Infrastructure.Utils;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -11,21 +13,27 @@ namespace MatchPredictor.Infrastructure.Services;
 
 public sealed class QuickSlipService : IQuickSlipService
 {
+    private const int DefaultStagedLegCount = 3;
+    private const int MaxBitmaskPool = 16;
+
     private readonly ApplicationDbContext _dbContext;
     private readonly IChatCompletionsClient _chatClient;
     private readonly IAiSecurityGuardrailService _guardrails;
     private readonly ILogger<QuickSlipService> _logger;
+    private readonly IAiLlmRouter? _llmRouter;
 
     public QuickSlipService(
         ApplicationDbContext dbContext,
         IChatCompletionsClient chatClient,
         IAiSecurityGuardrailService guardrails,
-        ILogger<QuickSlipService> logger)
+        ILogger<QuickSlipService> logger,
+        IAiLlmRouter? llmRouter = null)
     {
         _dbContext = dbContext;
         _chatClient = chatClient;
         _guardrails = guardrails;
         _logger = logger;
+        _llmRouter = llmRouter;
     }
 
     public async Task<QuickSlipParseResultDto> ParseAndStageAsync(QuickSlipParseRequest request, CancellationToken ct = default)
@@ -54,9 +62,9 @@ public sealed class QuickSlipService : IQuickSlipService
             };
         }
 
-        var refDate = request.ReferenceDate.HasValue 
-            ? DateOnly.FromDateTime(request.ReferenceDate.Value) 
-            : DateOnly.FromDateTime(DateTime.UtcNow);
+        var refDate = request.ReferenceDate.HasValue
+            ? DateOnly.FromDateTime(request.ReferenceDate.Value)
+            : DateTimeProvider.GetLocalDate();
 
         // Tier 1: Deterministic Parse
         var parsedIntent = QuickSlipParser.Parse(rawInput, refDate);
@@ -143,81 +151,47 @@ public sealed class QuickSlipService : IQuickSlipService
         CancellationToken ct)
     {
         var nowUtc = DateTime.UtcNow;
-        var targetDate = intent.TargetDate ?? DateOnly.FromDateTime(nowUtc);
-        var endDate = intent.IsTonight ? targetDate : targetDate.AddDays(2); // If tonight, stay strictly on target date
+        var todayLocal = DateTimeProvider.GetLocalDate();
+        var targetDate = intent.TargetDate ?? todayLocal;
+        var isWeekendTarget = targetDate > todayLocal && targetDate.DayOfWeek == DayOfWeek.Saturday;
+        var endDate = isWeekendTarget ? targetDate.AddDays(1) : targetDate;
 
-        // Query active predictions
-        var query = _dbContext.Predictions
-            .AsNoTracking()
-            .Where(p => p.IsCurrentRevision && p.WasPublished)
-            .Where(p => p.MatchLocalDate >= targetDate && p.MatchLocalDate <= endDate);
+        var predictions = await QueryPredictionsAsync(
+            intent,
+            targetDate,
+            endDate,
+            applyTonightCutoff: intent.IsTonight,
+            excludePredictionIds,
+            nowUtc,
+            ct);
 
-        if (intent.IsTonight)
+        if (predictions.Count == 0 && intent.IsTonight)
         {
-            var eveningCutoff = new TimeOnly(17, 0);
-            query = query.Where(p =>
-                (p.MatchLocalTime.HasValue && p.MatchLocalTime.Value >= eveningCutoff) ||
-                (p.MatchDateTime.HasValue && p.MatchDateTime.Value.Hour >= 16));
+            // Fallback to full targetDate + tomorrow while PRESERVING league, team, outcome, market, and cart exclusions
+            predictions = await QueryPredictionsAsync(
+                intent,
+                targetDate,
+                targetDate.AddDays(1),
+                applyTonightCutoff: false,
+                excludePredictionIds,
+                nowUtc,
+                ct);
         }
-
-        if (excludePredictionIds is { Count: > 0 })
-        {
-            query = query.Where(p => !excludePredictionIds.Contains(p.Id));
-        }
-
-        // Filter by League if specified
-        if (!string.IsNullOrWhiteSpace(intent.LeagueHint))
-        {
-            var leagueLower = intent.LeagueHint.ToLower();
-            query = query.Where(p => p.League.ToLower().Contains(leagueLower));
-        }
-
-        // Filter by Teams if specified
-        if (intent.TeamHints.Count > 0)
-        {
-            query = query.Where(p => intent.TeamHints.Any(t => p.HomeTeam.Contains(t) || p.AwayTeam.Contains(t)));
-        }
-
-        // Filter by Markets if specified
-        if (intent.RequestedMarkets.Count > 0)
-        {
-            var categories = intent.RequestedMarkets.Select(m => m.ToCategory()).ToList();
-            query = query.Where(p => categories.Contains(p.PredictionCategory));
-        }
-
-        var predictions = await query.ToListAsync(ct);
-
-        // Filter out matches that already kicked off
-        predictions = predictions
-            .Where(p => !p.MatchDateTime.HasValue || p.MatchDateTime.Value > nowUtc.AddMinutes(-5))
-            .ToList();
 
         if (predictions.Count == 0)
         {
-            // If tonight yielded 0 games (e.g. late night query), fallback to upcoming published card
-            if (intent.IsTonight)
-            {
-                var fallbackQuery = _dbContext.Predictions
-                    .AsNoTracking()
-                    .Where(p => p.IsCurrentRevision && p.WasPublished)
-                    .Where(p => p.MatchLocalDate >= targetDate && p.MatchLocalDate <= targetDate.AddDays(1));
+            return [];
+        }
 
-                if (intent.RequestedMarkets.Count > 0)
-                {
-                    var categories = intent.RequestedMarkets.Select(m => m.ToCategory()).ToList();
-                    fallbackQuery = fallbackQuery.Where(p => categories.Contains(p.PredictionCategory));
-                }
-
-                predictions = await fallbackQuery.ToListAsync(ct);
-                predictions = predictions
-                    .Where(p => !p.MatchDateTime.HasValue || p.MatchDateTime.Value > nowUtc.AddMinutes(-5))
-                    .ToList();
-            }
-
-            if (predictions.Count == 0)
-            {
-                return [];
-            }
+        // Apply risk guardrails on Safe and Balanced queries (never include RecommendPublish=false)
+        var riskFiltered = predictions
+            .Where(p => p.RecommendPublish != false)
+            .Where(p => !string.Equals(intent.Bias, "Safe", StringComparison.OrdinalIgnoreCase) ||
+                        !string.Equals(p.RiskLevel, "high", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (riskFiltered.Count > 0)
+        {
+            predictions = riskFiltered;
         }
 
         // Tier 1 Odds: Load real captured bookmaker snapshots
@@ -232,7 +206,7 @@ public sealed class QuickSlipService : IQuickSlipService
             .GroupBy(s => s.PredictionId)
             .ToDictionary(g => g.Key, g => g.First());
 
-        // Tier 2 Odds: Load odds from MatchDatas
+        // Tier 2 Odds: Load odds/probabilities from MatchDatas
         var dates = predictions.Select(p => p.MatchLocalDate).Distinct().ToList();
         var matchDatas = await _dbContext.MatchDatas
             .AsNoTracking()
@@ -243,7 +217,7 @@ public sealed class QuickSlipService : IQuickSlipService
             .GroupBy(m => $"{m.MatchLocalDate:yyyy-MM-dd}_{m.HomeTeam}_{m.AwayTeam}".ToLowerInvariant())
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
 
-        var legs = new List<StagedSlipLegDto>();
+        var candidateRecords = new List<(Prediction Prediction, StagedSlipLegDto Leg)>();
 
         foreach (var pred in predictions)
         {
@@ -258,10 +232,10 @@ public sealed class QuickSlipService : IQuickSlipService
                 : null;
 
             // Apply Odds Filter
-            if (intent.MinOdds.HasValue && odds.HasValue && odds.Value < intent.MinOdds.Value) continue;
-            if (intent.MaxOdds.HasValue && odds.HasValue && odds.Value > intent.MaxOdds.Value) continue;
+            if (intent.MinOdds.HasValue && (!odds.HasValue || odds.Value < intent.MinOdds.Value)) continue;
+            if (intent.MaxOdds.HasValue && (!odds.HasValue || odds.Value > intent.MaxOdds.Value)) continue;
 
-            legs.Add(new StagedSlipLegDto
+            candidateRecords.Add((pred, new StagedSlipLegDto
             {
                 PredictionId = pred.Id,
                 HomeTeam = pred.HomeTeam,
@@ -273,35 +247,228 @@ public sealed class QuickSlipService : IQuickSlipService
                 ModelProbability = prob,
                 ExpectedValue = ev,
                 MatchDateTimeUtc = pred.MatchDateTime,
-                FormattedTime = pred.MatchLocalTime.HasValue 
-                    ? pred.MatchLocalTime.Value.ToString("HH:mm", CultureInfo.InvariantCulture) 
+                FormattedTime = pred.MatchLocalTime.HasValue
+                    ? pred.MatchLocalTime.Value.ToString("HH:mm", CultureInfo.InvariantCulture)
                     : pred.Time
-            });
+            }));
         }
 
         // Rank by Bias
-        IOrderedEnumerable<StagedSlipLegDto> ranked = intent.Bias switch
+        var rankedRecords = (intent.Bias switch
         {
-            "Safe" => legs.OrderByDescending(l => l.ModelProbability ?? 0m).ThenBy(l => l.Odds ?? 99m),
-            "Value" => legs.OrderByDescending(l => l.ExpectedValue ?? -1m).ThenByDescending(l => l.Odds ?? 0m),
-            _ => legs.OrderByDescending(l => (l.ModelProbability ?? 0m) * (l.Odds ?? 1m))
-        };
+            "Safe" => candidateRecords.OrderByDescending(x => x.Leg.ModelProbability ?? 0m).ThenBy(x => x.Leg.Odds ?? 99m),
+            "Value" => candidateRecords.OrderByDescending(x => x.Leg.ExpectedValue ?? -1m).ThenByDescending(x => x.Leg.Odds ?? 0m),
+            _ => candidateRecords.OrderByDescending(x => (x.Leg.ModelProbability ?? 0m) * (x.Leg.Odds ?? 1m))
+        }).ToList();
 
-        // Prioritize explicit prompt count over default maxLegs
-        int targetCount;
-        if (intent.RequestedCount.HasValue && intent.RequestedCount.Value > 0)
+        // Enforce unique fixtures so one match never appears twice on the same SportyBet slip
+        var uniqueLegs = new List<StagedSlipLegDto>();
+        var seenFixtures = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (pred, leg) in rankedRecords)
         {
-            targetCount = requestedMaxLegs.HasValue
-                ? Math.Min(intent.RequestedCount.Value, requestedMaxLegs.Value)
-                : intent.RequestedCount.Value;
+            var fixtureKey = !string.IsNullOrWhiteSpace(pred.FixtureKey)
+                ? pred.FixtureKey
+                : $"{pred.MatchLocalDate:yyyy-MM-dd}|{pred.HomeTeam.Trim().ToLowerInvariant()}|{pred.AwayTeam.Trim().ToLowerInvariant()}";
+            if (seenFixtures.Add(fixtureKey))
+            {
+                uniqueLegs.Add(leg);
+            }
         }
-        else
+
+        var maxAllowed = requestedMaxLegs.HasValue && requestedMaxLegs.Value > 0
+            ? Math.Clamp(requestedMaxLegs.Value, 1, 15)
+            : 10;
+
+        // If TargetCombinedOdds was specified (e.g. "target 5 odds"), optimize a unique-fixture combo near target
+        if (intent.TargetCombinedOdds is >= 1.15m and <= 100m)
         {
-            targetCount = requestedMaxLegs ?? 3;
+            var maxLegsForTarget = intent.RequestedCount.HasValue && intent.RequestedCount.Value > 0
+                ? Math.Min(intent.RequestedCount.Value, maxAllowed)
+                : Math.Min(intent.TargetCombinedOdds.Value <= 3.0m ? 3 : intent.TargetCombinedOdds.Value <= 6.0m ? 5 : 7, maxAllowed);
+            var optimized = SelectTargetOddsCombo(uniqueLegs, (double)intent.TargetCombinedOdds.Value, maxLegsForTarget);
+            if (optimized.Count > 0)
+            {
+                return optimized;
+            }
         }
+
+        // Treat request.MaxLegs strictly as an upper cap; omitted prompt count defaults to 3 (not 10!)
+        var targetCount = intent.RequestedCount.HasValue && intent.RequestedCount.Value > 0
+            ? Math.Min(intent.RequestedCount.Value, maxAllowed)
+            : Math.Min(DefaultStagedLegCount, maxAllowed);
         targetCount = Math.Clamp(targetCount, 1, 15);
 
-        return ranked.Take(targetCount).ToList();
+        return uniqueLegs.Take(targetCount).ToList();
+    }
+
+    private async Task<List<Prediction>> QueryPredictionsAsync(
+        QuickSlipParsedIntent intent,
+        DateOnly startDate,
+        DateOnly endDate,
+        bool applyTonightCutoff,
+        List<int>? excludePredictionIds,
+        DateTime nowUtc,
+        CancellationToken ct)
+    {
+        var query = _dbContext.Predictions
+            .AsNoTracking()
+            .Where(p => p.IsCurrentRevision && p.WasPublished)
+            .Where(p => p.MatchLocalDate >= startDate && p.MatchLocalDate <= endDate);
+
+        if (applyTonightCutoff)
+        {
+            var eveningCutoff = new TimeOnly(17, 0);
+            query = query.Where(p =>
+                (p.MatchLocalTime.HasValue && p.MatchLocalTime.Value >= eveningCutoff) ||
+                (p.MatchDateTime.HasValue && p.MatchDateTime.Value.Hour >= 16));
+        }
+
+        if (excludePredictionIds is { Count: > 0 })
+        {
+            query = query.Where(p => !excludePredictionIds.Contains(p.Id));
+        }
+
+        if (!string.IsNullOrWhiteSpace(intent.LeagueHint))
+        {
+            var leagueLower = intent.LeagueHint.ToLower();
+            query = query.Where(p => p.League.ToLower().Contains(leagueLower));
+        }
+
+        if (intent.TeamHints.Count > 0)
+        {
+            query = query.Where(p => intent.TeamHints.Any(t => p.HomeTeam.Contains(t) || p.AwayTeam.Contains(t)));
+        }
+
+        if (intent.RequestedMarkets.Count > 0)
+        {
+            var categories = intent.RequestedMarkets.Select(m => m.ToCategory()).ToList();
+            query = query.Where(p => categories.Contains(p.PredictionCategory));
+        }
+
+        var predictions = await query.ToListAsync(ct);
+
+        predictions = predictions
+            .Where(p => !UnsupportedFixtureFilter.IsBookingsFixture(p.HomeTeam, p.AwayTeam))
+            .Where(p => !p.MatchDateTime.HasValue || p.MatchDateTime.Value > nowUtc.AddMinutes(-5))
+            .ToList();
+
+        if (!string.IsNullOrWhiteSpace(intent.OutcomeFilter))
+        {
+            var outcomeFilter = intent.OutcomeFilter.Trim();
+            predictions = predictions
+                .Where(p => MatchesOutcomeFilter(p, outcomeFilter))
+                .ToList();
+        }
+
+        return predictions;
+    }
+
+    private static bool MatchesOutcomeFilter(Prediction prediction, string outcomeFilter)
+    {
+        var outcome = (prediction.PredictedOutcome ?? string.Empty).Trim();
+        if (string.Equals(outcomeFilter, "No BTTS", StringComparison.OrdinalIgnoreCase))
+        {
+            return !string.Equals(prediction.PredictionCategory, "BothTeamsScore", StringComparison.OrdinalIgnoreCase) ||
+                   outcome.Equals("No BTTS", StringComparison.OrdinalIgnoreCase) ||
+                   outcome.Equals("BTTS No", StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (string.Equals(outcomeFilter, "BTTS", StringComparison.OrdinalIgnoreCase))
+        {
+            return !string.Equals(prediction.PredictionCategory, "BothTeamsScore", StringComparison.OrdinalIgnoreCase) ||
+                   (!outcome.Equals("No BTTS", StringComparison.OrdinalIgnoreCase) &&
+                    !outcome.Equals("BTTS No", StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (string.Equals(outcomeFilter, "Home Win", StringComparison.OrdinalIgnoreCase))
+        {
+            return !string.Equals(prediction.PredictionCategory, "StraightWin", StringComparison.OrdinalIgnoreCase) ||
+                   outcome.Contains("Home", StringComparison.OrdinalIgnoreCase) ||
+                   outcome.Equals("1", StringComparison.OrdinalIgnoreCase) ||
+                   (!string.IsNullOrWhiteSpace(prediction.HomeTeam) &&
+                    outcome.Contains(prediction.HomeTeam, StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (string.Equals(outcomeFilter, "Away Win", StringComparison.OrdinalIgnoreCase))
+        {
+            return !string.Equals(prediction.PredictionCategory, "StraightWin", StringComparison.OrdinalIgnoreCase) ||
+                   outcome.Contains("Away", StringComparison.OrdinalIgnoreCase) ||
+                   outcome.Equals("2", StringComparison.OrdinalIgnoreCase) ||
+                   (!string.IsNullOrWhiteSpace(prediction.AwayTeam) &&
+                    outcome.Contains(prediction.AwayTeam, StringComparison.OrdinalIgnoreCase));
+        }
+
+        return true;
+    }
+
+    private static List<StagedSlipLegDto> SelectTargetOddsCombo(
+        IReadOnlyList<StagedSlipLegDto> rankedLegs,
+        double targetOdds,
+        int maxLegs)
+    {
+        var priced = rankedLegs
+            .Where(l => l.Odds is > 1.02m)
+            .Take(MaxBitmaskPool)
+            .ToList();
+
+        if (priced.Count == 0)
+        {
+            return [];
+        }
+
+        var n = priced.Count;
+        var cap = Math.Clamp(maxLegs, 1, Math.Min(6, n));
+        var bestScore = double.NegativeInfinity;
+        var bestMask = 0;
+        var totalMasks = 1 << n;
+
+        for (var mask = 1; mask < totalMasks; mask++)
+        {
+            var bits = System.Numerics.BitOperations.PopCount((uint)mask);
+            if (bits > cap)
+            {
+                continue;
+            }
+
+            var combinedOdds = 1d;
+            var jointProb = 1d;
+            for (var i = 0; i < n; i++)
+            {
+                if ((mask & (1 << i)) == 0) continue;
+                combinedOdds *= (double)priced[i].Odds!.Value;
+                jointProb *= Math.Clamp((double)(priced[i].ModelProbability ?? 0.65m), 0.15, 0.95);
+            }
+
+            if (combinedOdds > targetOdds * 2.0)
+            {
+                continue;
+            }
+
+            var ratio = combinedOdds / targetOdds;
+            var deviationPenalty = ratio >= 1d ? (ratio - 1d) * 90d : (1d - ratio) * 135d;
+            var score = (jointProb * 100d) - deviationPenalty - (Math.Max(0, bits - 1) * 5d);
+            if (score > bestScore)
+            {
+                bestScore = score;
+                bestMask = mask;
+            }
+        }
+
+        if (bestMask == 0)
+        {
+            return [];
+        }
+
+        var result = new List<StagedSlipLegDto>();
+        for (var i = 0; i < n; i++)
+        {
+            if ((bestMask & (1 << i)) != 0)
+            {
+                result.Add(priced[i]);
+            }
+        }
+
+        return result;
     }
 
     private static decimal? ResolveOddsForPrediction(Prediction prediction, PredictionOddsSnapshot? snapshot, MatchData? matchData)
@@ -312,38 +479,34 @@ public sealed class QuickSlipService : IQuickSlipService
             return (decimal)Math.Round(snapshot.DecimalOdds, 2);
         }
 
-        // Tier 2: Odds from scraped MatchData
+        // Tier 2: Source market pricing from scraped MatchData (supports BOTH 0..1 probabilities and >1.0 decimal odds)
         if (matchData is not null)
         {
             var cat = prediction.PredictionCategory;
             var outcome = prediction.PredictedOutcome ?? string.Empty;
 
-            double rawOdds = cat switch
+            double rawValue = cat switch
             {
-                "BothTeamsScore" => outcome.Equals("No BTTS", StringComparison.OrdinalIgnoreCase)
-                    ? (matchData.BttsNo > 1.0 ? matchData.BttsNo : 0)
-                    : (matchData.BttsYes > 1.0 ? matchData.BttsYes : 0),
-                "Over1.5Goals" => matchData.OverOnePointFive > 1.0 ? matchData.OverOnePointFive : (matchData.OverTwoGoals > 1.0 ? Math.Max(1.15, Math.Round(matchData.OverTwoGoals * 0.75, 2)) : 0),
-                "Over2.5Goals" => matchData.OverTwoGoals > 1.0 ? matchData.OverTwoGoals : 0,
-                "Under2.5Goals" => matchData.UnderTwoGoals > 1.0 ? matchData.UnderTwoGoals : 0,
-                "DoubleChance" => outcome switch
-                {
-                    "1X" when matchData.HomeWin > 1.0 && matchData.Draw > 1.0 => Math.Max(1.10, Math.Round(1.0 / ((1.0 / matchData.HomeWin) + (1.0 / matchData.Draw)), 2)),
-                    "X2" when matchData.AwayWin > 1.0 && matchData.Draw > 1.0 => Math.Max(1.10, Math.Round(1.0 / ((1.0 / matchData.AwayWin) + (1.0 / matchData.Draw)), 2)),
-                    "12" when matchData.HomeWin > 1.0 && matchData.AwayWin > 1.0 => Math.Max(1.10, Math.Round(1.0 / ((1.0 / matchData.HomeWin) + (1.0 / matchData.AwayWin)), 2)),
-                    _ => 0
-                },
-                "StraightWin" => outcome.Contains("Home", StringComparison.OrdinalIgnoreCase) || outcome.Contains(prediction.HomeTeam, StringComparison.OrdinalIgnoreCase)
+                "BothTeamsScore" => outcome.Equals("No BTTS", StringComparison.OrdinalIgnoreCase) || outcome.Equals("BTTS No", StringComparison.OrdinalIgnoreCase)
+                    ? matchData.BttsNo
+                    : matchData.BttsYes,
+                "Over1.5Goals" => matchData.OverOnePointFive > 0 ? matchData.OverOnePointFive : 0,
+                "Over2.5Goals" => matchData.OverTwoGoals,
+                "Under2.5Goals" => matchData.UnderTwoGoals,
+                "DoubleChance" => ResolveDoubleChanceMarketValue(matchData, outcome),
+                "StraightWin" => outcome.Contains("Home", StringComparison.OrdinalIgnoreCase) ||
+                                 outcome.Equals("1", StringComparison.OrdinalIgnoreCase) ||
+                                 (!string.IsNullOrWhiteSpace(prediction.HomeTeam) && outcome.Contains(prediction.HomeTeam, StringComparison.OrdinalIgnoreCase))
                     ? matchData.HomeWin
                     : matchData.AwayWin,
-                "Draw" => matchData.Draw > 1.0 ? matchData.Draw : 0,
-                "Over0.5HT" => 0, // Uses Tier 1 SportyBet snapshot odds or Tier 3 model-derived odds
+                "Draw" => matchData.Draw,
                 _ => 0
             };
 
-            if (rawOdds > 1.0)
+            var converted = ConvertMarketValueToDecimalOdds(rawValue);
+            if (converted.HasValue && converted.Value > 1.0m)
             {
-                return (decimal)Math.Round(rawOdds, 2);
+                return converted.Value;
             }
         }
 
@@ -359,6 +522,54 @@ public sealed class QuickSlipService : IQuickSlipService
         }
 
         return 1.70m;
+    }
+
+    private static double ResolveDoubleChanceMarketValue(MatchData matchData, string outcome)
+    {
+        var isProb = matchData.HomeWin is > 0 and < 1.0 && matchData.Draw is > 0 and < 1.0;
+        if (isProb)
+        {
+            return outcome switch
+            {
+                "1X" => matchData.HomeWin + matchData.Draw,
+                "X2" => matchData.AwayWin + matchData.Draw,
+                "12" => matchData.HomeWin + matchData.AwayWin,
+                _ => 0
+            };
+        }
+
+        return outcome switch
+        {
+            "1X" when matchData.HomeWin > 1.0 && matchData.Draw > 1.0 => Math.Max(1.10, 1.0 / ((1.0 / matchData.HomeWin) + (1.0 / matchData.Draw))),
+            "X2" when matchData.AwayWin > 1.0 && matchData.Draw > 1.0 => Math.Max(1.10, 1.0 / ((1.0 / matchData.AwayWin) + (1.0 / matchData.Draw))),
+            "12" when matchData.HomeWin > 1.0 && matchData.AwayWin > 1.0 => Math.Max(1.10, 1.0 / ((1.0 / matchData.HomeWin) + (1.0 / matchData.AwayWin))),
+            _ => 0
+        };
+    }
+
+    private static decimal? ConvertMarketValueToDecimalOdds(double rawValue)
+    {
+        if (double.IsNaN(rawValue) || double.IsInfinity(rawValue) || rawValue <= 0)
+        {
+            return null;
+        }
+
+        // MatchData stores probabilities in (0, 1); convert to decimal odds cleanly.
+        if (rawValue is > 0.03 and < 0.99)
+        {
+            var derived = BetPricingMath.ConvertProbabilityToDecimalOdds(rawValue);
+            return derived.HasValue && derived.Value > 1.01
+                ? (decimal)Math.Round(derived.Value, 2)
+                : null;
+        }
+
+        // If already decimal odds (> 1.01 and realistic <= 50), preserve directly.
+        if (rawValue is > 1.01 and <= 50.0)
+        {
+            return (decimal)Math.Round(rawValue, 2);
+        }
+
+        return null;
     }
 
     private static string BuildSuccessSummary(int legCount, decimal combinedOdds, QuickSlipParsedIntent intent)
@@ -409,11 +620,12 @@ public sealed class QuickSlipService : IQuickSlipService
         try
         {
             var system = """
-                You are MatchPredictor Slip Assistant. Convert a betting prompt into structured JSON.
-                Supported Markets: BothTeamsScore, Over25Goals, Under25Goals, Over15Goals, DoubleChance, StraightWin, Draw.
+                You are MatchPredictor Slip Assistant. Convert a natural-language football selection prompt into structured JSON.
+                Supported Markets: BothTeamsScore, Over25Goals, Under25Goals, Over15Goals, Over05HalfTime, DoubleChance, StraightWin, Draw.
                 Output Schema:
                 {
-                  "markets": ["BothTeamsScore" | "Over25Goals" | "Under25Goals" | "Over15Goals" | "DoubleChance" | "StraightWin" | "Draw"],
+                  "markets": ["BothTeamsScore" | "Over25Goals" | "Under25Goals" | "Over15Goals" | "Over05HalfTime" | "DoubleChance" | "StraightWin" | "Draw"],
+                  "outcomeFilter": "Home Win" | "Away Win" | "BTTS" | "No BTTS" | null,
                   "count": number or null,
                   "bias": "Safe" | "Value" | "Balanced",
                   "league": string or null,
@@ -423,11 +635,20 @@ public sealed class QuickSlipService : IQuickSlipService
                 }
                 """;
 
+            var fastModel = _llmRouter?.ResolveModelForTier(ModelTier.Fast, _chatClient.Provider, _chatClient.Model);
+            var modelOverride = !string.IsNullOrWhiteSpace(fastModel) &&
+                                !string.Equals(fastModel, _chatClient.Model, StringComparison.OrdinalIgnoreCase)
+                ? fastModel
+                : null;
+
             var result = await _chatClient.CompleteAsync(new ChatCompletionsRequest
             {
                 Temperature = 0.0,
                 JsonMode = true,
+                ReasoningEffort = "none",
                 MaxTokens = 300,
+                TimeoutSeconds = 8,
+                ModelOverride = modelOverride,
                 Messages =
                 [
                     new ChatCompletionsMessage { Role = "system", Content = system },
@@ -471,10 +692,13 @@ public sealed class QuickSlipService : IQuickSlipService
 
                 decimal? minOdds = root.TryGetProperty("minOdds", out var minProp) && minProp.ValueKind == System.Text.Json.JsonValueKind.Number ? minProp.GetDecimal() : initial.MinOdds;
                 decimal? maxOdds = root.TryGetProperty("maxOdds", out var maxProp) && maxProp.ValueKind == System.Text.Json.JsonValueKind.Number ? maxProp.GetDecimal() : initial.MaxOdds;
+                var outcomeFilter = root.TryGetProperty("outcomeFilter", out var outProp) && outProp.ValueKind == System.Text.Json.JsonValueKind.String
+                    ? outProp.GetString()
+                    : initial.OutcomeFilter;
 
                 var isStillAmbiguous = markets.Count == 0 && teams.Count == 0;
-                var questions = isStillAmbiguous 
-                    ? new List<string> { "Which betting market or teams would you like to target?" }
+                var questions = isStillAmbiguous
+                    ? new List<string> { "Which football market or teams would you like to focus on?" }
                     : new List<string>();
 
                 return new QuickSlipParsedIntent(
@@ -489,7 +713,8 @@ public sealed class QuickSlipService : IQuickSlipService
                     initial.TargetDate,
                     isStillAmbiguous,
                     questions,
-                    initial.IsTonight);
+                    initial.IsTonight,
+                    outcomeFilter);
             }
         }
         catch (Exception ex)

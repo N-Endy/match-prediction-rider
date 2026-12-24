@@ -49,6 +49,7 @@ public static partial class QuickSlipParser
 
         var questions = new List<string>();
         var markets = DetectMarkets(lower);
+        var outcomeFilter = DetectOutcomeFilter(lower, markets);
         var count = DetectCount(lower);
         var (minOdds, maxOdds, targetCombinedOdds) = DetectOddsConstraints(lower);
         var bias = DetectBias(lower);
@@ -76,15 +77,16 @@ public static partial class QuickSlipParser
             targetDate,
             isAmbiguous,
             questions,
-            isTonight);
+            isTonight,
+            outcomeFilter);
     }
 
     private static List<PredictionMarket> DetectMarkets(string lower)
     {
         var markets = new HashSet<PredictionMarket>();
 
-        // BTTS / GG
-        if (Regex.IsMatch(lower, @"\b(btts|gg|goal\s*goal|both\s*teams?\s*(to)?\s*score)\b"))
+        // BTTS / GG / No BTTS
+        if (Regex.IsMatch(lower, @"\b(no\s*btts|btts\s*no|ng|btts|gg|goal\s*goal|both\s*teams?\s*(to)?\s*score)\b"))
         {
             markets.Add(PredictionMarket.BothTeamsScore);
         }
@@ -119,9 +121,10 @@ public static partial class QuickSlipParser
             markets.Add(PredictionMarket.DoubleChance);
         }
 
-        // Straight Win / 1X2
-        if (Regex.IsMatch(lower, @"\b(straight\s*wins?|home\s*wins?|away\s*wins?|1x2|winners?|wins?)\b") &&
-            !Regex.IsMatch(lower, @"\b(over\s*2|under\s*2|over\s*1|o1\.5|over\s*0\.5|1st\s*half|first\s*half|btts|gg|double\s*chance)\b"))
+        // Straight Win / 1X2 (allowed alongside other markets when explicitly named)
+        if (Regex.IsMatch(lower, @"\b(straight\s*wins?|home\s*wins?|away\s*wins?|1x2|winners?)\b") ||
+            (Regex.IsMatch(lower, @"\bwins?\b") &&
+             !Regex.IsMatch(lower, @"\b(over\s*2|under\s*2|over\s*1|o1\.5|over\s*0\.5|1st\s*half|first\s*half|btts|gg|double\s*chance)\b")))
         {
             markets.Add(PredictionMarket.StraightWin);
         }
@@ -133,6 +136,39 @@ public static partial class QuickSlipParser
         }
 
         return markets.ToList();
+    }
+
+    private static string? DetectOutcomeFilter(string lower, IReadOnlyList<PredictionMarket> markets)
+    {
+        if (markets.Contains(PredictionMarket.BothTeamsScore))
+        {
+            if (Regex.IsMatch(lower, @"\b(no\s*btts|btts\s*no|ng|both\s*teams?\s*not\s*to\s*score)\b"))
+            {
+                return "No BTTS";
+            }
+
+            if (Regex.IsMatch(lower, @"\b(btts\s*yes|gg)\b"))
+            {
+                return "BTTS";
+            }
+        }
+
+        if (markets.Contains(PredictionMarket.StraightWin))
+        {
+            var hasHome = Regex.IsMatch(lower, @"\bhome\s*wins?\b");
+            var hasAway = Regex.IsMatch(lower, @"\baway\s*wins?\b");
+            if (hasHome && !hasAway)
+            {
+                return "Home Win";
+            }
+
+            if (hasAway && !hasHome)
+            {
+                return "Away Win";
+            }
+        }
+
+        return null;
     }
 
     private static int? DetectCount(string lower)
@@ -203,9 +239,9 @@ public static partial class QuickSlipParser
             maxOdds = parsedMax;
         }
 
-        // Target combined odds: "target 5 odds", "5x odds", "accumulate to 10 odds", "total odds 5.0"
-        var combinedMatch = Regex.Match(lower, @"(target|total|combined|accumulate\s*to)\s*(?<val>\d+(\.\d+)?)\s*odds");
-        if (combinedMatch.Success && decimal.TryParse(combinedMatch.Groups["val"].Value, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsedCombined))
+        // Target combined odds: "target 5 odds", "5x odds", "accumulate to 10 odds", "total odds 5.0", "5 odds slip"
+        var combinedMatch = Regex.Match(lower, @"(?:(?:target|total|combined|accumulate\s*to|around)\s*(?<val>\d+(?:\.\d+)?)\s*(?:x|odds)|(?<val>\d+(?:\.\d+)?)\s*x\s*odds)");
+        if (combinedMatch.Success && decimal.TryParse(combinedMatch.Groups["val"].Value, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsedCombined) && parsedCombined >= 1.15m)
         {
             targetCombined = parsedCombined;
         }

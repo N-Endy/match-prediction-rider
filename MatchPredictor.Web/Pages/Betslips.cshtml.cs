@@ -5,6 +5,7 @@ using MatchPredictor.Domain.Interfaces;
 using MatchPredictor.Domain.Models;
 using MatchPredictor.Infrastructure.Utils;
 using MatchPredictor.Web.Configuration;
+using MatchPredictor.Web.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.AspNetCore.OutputCaching;
@@ -17,8 +18,9 @@ namespace MatchPredictor.Web.Pages;
 [OutputCache(PolicyName = PublicPageOutputCachePolicy.PolicyName)]
 public class BetslipsModel : PageModel
 {
-    private const string ValueSinglesCacheKey = "betslips:value-singles:v2";
+    private const string ValueSinglesCacheKey = CachedBetslipQueries.ValueSinglesCacheKey;
     private static readonly TimeSpan ValueSinglesCacheTtl = TimeSpan.FromMinutes(3);
+    private static readonly SemaphoreSlim ValueSinglesLock = new(1, 1);
 
     private readonly IBetslipQueries _betslipQueries;
     private readonly BetslipSettings _settings;
@@ -45,12 +47,14 @@ public class BetslipsModel : PageModel
     public Betslip? RolloverSlip { get; private set; }
     public Betslip? BankerSlip { get; private set; }
     public Betslip? SmartAccaSlip { get; private set; }
+    public Betslip? BetBuilderSlip { get; private set; }
     public Betslip? AiDrawsSlip { get; private set; }
     public IReadOnlyList<Betslip> OtherSlips { get; private set; } = [];
     public IReadOnlyList<ValueBetDto> ValueSingles { get; private set; } = [];
     public decimal ReferenceStakeNaira { get; private set; } = 100m;
     public IReadOnlyList<string> AvailableTodayRuns { get; private set; } = [];
     public string SelectedRun { get; private set; } = string.Empty;
+    public bool IsShowingFallbackPreviousDay { get; private set; }
 
     public BetslipRecordSection RecordSection { get; private set; } = BetslipRecordSection.Banker;
     public DateOnly RecordDate { get; private set; }
@@ -151,7 +155,7 @@ public class BetslipsModel : PageModel
         {
             if (!string.IsNullOrWhiteSpace(requestedRun))
             {
-                CurrentSet = todaySets.FirstOrDefault(s =>
+                CurrentSet = todaySets.LastOrDefault(s =>
                     string.Equals(s.RunLabel, requestedRun, StringComparison.OrdinalIgnoreCase))
                     ?? todaySets.LastOrDefault(s => s.IsCurrent)
                     ?? todaySets.Last();
@@ -164,6 +168,8 @@ public class BetslipsModel : PageModel
         else
         {
             CurrentSet = await _betslipQueries.GetCurrentSetAsync(ct);
+            var todayLocal = DateTimeProvider.GetLocalDate();
+            IsShowingFallbackPreviousDay = CurrentSet is not null && CurrentSet.SlipLocalDate < todayLocal;
         }
 
         if (CurrentSet is null)
@@ -184,6 +190,9 @@ public class BetslipsModel : PageModel
         SmartAccaSlip = CurrentSet.Slips
             .FirstOrDefault(s => !s.IsPrivate && BetslipKinds.IsSmartAccaSlip(s));
 
+        BetBuilderSlip = CurrentSet.Slips
+            .FirstOrDefault(s => !s.IsPrivate && BetslipKinds.IsBetBuilderSlip(s));
+
         AiDrawsSlip = CurrentSet.Slips
             .FirstOrDefault(s => !s.IsPrivate && BetslipKinds.IsDrawSlip(s));
 
@@ -191,6 +200,26 @@ public class BetslipsModel : PageModel
             .Where(s => !s.IsPrivate && BetslipKinds.IsLadderSlip(s))
             .OrderBy(s => s.SlipNumber)
             .ToList();
+
+        // Resolve live/settled statuses & scores for today's displayed cards
+        var publicSlips = CurrentSet.Slips.Where(s => !s.IsPrivate).ToList();
+        if (publicSlips.Count > 0)
+        {
+            var (predsById, fallbackPreds) = await _betslipQueries.GetPredictionsForSlipsAsync(
+                CurrentSet.SlipLocalDate, publicSlips, ct);
+            var utcNow = DateTime.UtcNow;
+            var hitStatuses = new Dictionary<int, BetslipSelectionHitStatus>();
+            var scores = new Dictionary<int, string?>();
+            foreach (var selection in publicSlips.SelectMany(s => s.Selections))
+            {
+                var resolved = BetslipSelectionHitMapper.Resolve(selection, CurrentSet.SlipLocalDate, predsById, fallbackPreds);
+                hitStatuses[selection.Id] = BetslipSelectionHitMapper.Map(resolved, utcNow);
+                scores[selection.Id] = FormatSelectionScore(selection, resolved);
+            }
+
+            ViewData["CurrentHitStatuses"] = (IReadOnlyDictionary<int, BetslipSelectionHitStatus>)hitStatuses;
+            ViewData["CurrentScores"] = (IReadOnlyDictionary<int, string?>)scores;
+        }
     }
 
     private async Task LoadValueSinglesAsync(CancellationToken ct)
@@ -209,8 +238,23 @@ public class BetslipsModel : PageModel
             return;
         }
 
+        var acquired = await ValueSinglesLock.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        if (!acquired)
+        {
+            ValueSingles = [];
+            return;
+        }
+
         try
         {
+            if (_memoryCache is not null &&
+                _memoryCache.TryGetValue(ValueSinglesCacheKey, out cached) &&
+                cached is not null)
+            {
+                ValueSingles = cached;
+                return;
+            }
+
             var report = await _valueBetsService.GetValueBetReportAsync(
                 limit: 12,
                 new ValueBetReportOptions
@@ -245,6 +289,10 @@ public class BetslipsModel : PageModel
         {
             _logger?.LogWarning(ex, "Could not load Value Singles spotlight for /betslips.");
             ValueSingles = [];
+        }
+        finally
+        {
+            ValueSinglesLock.Release();
         }
     }
 
@@ -310,13 +358,77 @@ public class BetslipsModel : PageModel
         var records = requestedRecords
                       ?? await _betslipQueries.GetSlipsForDateAsync(RecordSection, RecordDate, ct);
         var utcNow = DateTime.UtcNow;
+        var recentForTrackRecord = await _betslipQueries.GetRecentSlipsForSectionAsync(RecordSection, 30, ct);
+        var trackRecord = ComputeSectionTrackRecord(RecordSection, recentForTrackRecord, utcNow);
+
         Results = new BetslipRecordResultsViewModel
         {
             Section = RecordSection,
             Date = RecordDate,
             HasDateSelection = true,
             ReferenceStakeNaira = ReferenceStakeNaira,
+            TrackRecord = trackRecord,
             Runs = MapRuns(records, utcNow)
+        };
+    }
+
+    private static BetslipSectionTrackRecord? ComputeSectionTrackRecord(
+        BetslipRecordSection section,
+        IReadOnlyList<BetslipRecordsForDate> recentDays,
+        DateTime utcNow)
+    {
+        if (recentDays.Count == 0)
+        {
+            return null;
+        }
+
+        var settledStatuses = new List<(DateTime GeneratedAtUtc, BetslipHitStatus Status)>();
+        foreach (var day in recentDays)
+        {
+            foreach (var run in day.Runs)
+            {
+                foreach (var slip in run.Slips)
+                {
+                    var legStatuses = slip.Selections
+                        .Select(sel => BetslipSelectionHitMapper.MapSelection(
+                            sel, day.Date, day.PredictionsById, day.FallbackPredictions, utcNow))
+                        .ToList();
+                    var slipStatus = BetslipSelectionHitMapper.MapSlip(legStatuses);
+                    if (slipStatus is BetslipHitStatus.Won or BetslipHitStatus.Lost or BetslipHitStatus.Void)
+                    {
+                        settledStatuses.Add((run.GeneratedAtUtc, slipStatus));
+                    }
+                }
+            }
+        }
+
+        var won = settledStatuses.Count(s => s.Status == BetslipHitStatus.Won);
+        var lost = settledStatuses.Count(s => s.Status == BetslipHitStatus.Lost);
+        var voided = settledStatuses.Count(s => s.Status == BetslipHitStatus.Void);
+        var decided = won + lost;
+        if (decided == 0 && voided == 0)
+        {
+            return null;
+        }
+
+        var streak = 0;
+        foreach (var item in settledStatuses.OrderByDescending(s => s.GeneratedAtUtc))
+        {
+            if (item.Status == BetslipHitStatus.Void) continue;
+            if (item.Status == BetslipHitStatus.Won) streak++;
+            else break;
+        }
+
+        return new BetslipSectionTrackRecord
+        {
+            Section = section,
+            WindowDays = 30,
+            SettledSlips = decided,
+            WonSlips = won,
+            LostSlips = lost,
+            VoidSlips = voided,
+            HitRatePct = decided > 0 ? Math.Round((double)won / decided * 100d, 1) : 0d,
+            CurrentWinStreak = streak
         };
     }
 
@@ -331,24 +443,56 @@ public class BetslipsModel : PageModel
                 Slips = run.Slips
                     .Select(slip =>
                     {
-                        var hitStatusBySelectionId = slip.Selections.ToDictionary(
-                            selection => selection.Id,
-                            selection => BetslipSelectionHitMapper.MapSelection(
+                        var hitStatusBySelectionId = new Dictionary<int, BetslipSelectionHitStatus>();
+                        var scoreBySelectionId = new Dictionary<int, string?>();
+                        foreach (var selection in slip.Selections)
+                        {
+                            var resolved = BetslipSelectionHitMapper.Resolve(
                                 selection,
                                 records.Date,
                                 records.PredictionsById,
-                                records.FallbackPredictions,
-                                utcNow));
+                                records.FallbackPredictions);
+                            hitStatusBySelectionId[selection.Id] = BetslipSelectionHitMapper.Map(resolved, utcNow);
+                            scoreBySelectionId[selection.Id] = FormatSelectionScore(selection, resolved);
+                        }
+
+                        var hasVoidLeg = hitStatusBySelectionId.Values.Any(s => s == BetslipSelectionHitStatus.Void);
+                        var effectiveOdds = hasVoidLeg
+                            ? BetslipSelectionHitMapper.CalculateEffectiveCombinedOdds(slip.Selections, hitStatusBySelectionId)
+                            : slip.CombinedDecimalOdds;
+
                         return new BetslipRecordCardViewModel
                         {
                             Slip = slip,
                             HitStatusBySelectionId = hitStatusBySelectionId,
+                            ScoreBySelectionId = scoreBySelectionId,
+                            EffectiveCombinedOdds = effectiveOdds,
+                            HasVoidAdjustment = hasVoidLeg,
                             SlipHitStatus = BetslipSelectionHitMapper.MapSlip(hitStatusBySelectionId.Values.ToList())
                         };
                     })
                     .ToList()
             })
             .ToList();
+    }
+
+    internal static string? FormatSelectionScore(BetslipSelection selection, Prediction? resolved)
+    {
+        if (resolved is null)
+        {
+            return null;
+        }
+
+        var isHtMarket = string.Equals(resolved.PredictionCategory, "Over0.5HT", StringComparison.OrdinalIgnoreCase) ||
+                         (selection.Market?.Contains("0.5", StringComparison.OrdinalIgnoreCase) == true &&
+                          selection.Market.Contains("HT", StringComparison.OrdinalIgnoreCase));
+
+        if (isHtMarket && !string.IsNullOrWhiteSpace(resolved.HalfTimeScore))
+        {
+            return $"{resolved.HalfTimeScore.Trim()} HT";
+        }
+
+        return string.IsNullOrWhiteSpace(resolved.ActualScore) ? null : resolved.ActualScore.Trim();
     }
 
     private static DateOnly? ParseMonth(string? month)
@@ -434,6 +578,7 @@ public sealed class BetslipRecordResultsViewModel
     public DateOnly Date { get; init; }
     public bool HasDateSelection { get; init; }
     public decimal ReferenceStakeNaira { get; init; } = 100m;
+    public BetslipSectionTrackRecord? TrackRecord { get; init; }
     public IReadOnlyList<BetslipRecordRunViewModel> Runs { get; init; } = [];
 }
 
@@ -450,5 +595,9 @@ public sealed class BetslipRecordCardViewModel
     public required Betslip Slip { get; init; }
     public IReadOnlyDictionary<int, BetslipSelectionHitStatus> HitStatusBySelectionId { get; init; } =
         new Dictionary<int, BetslipSelectionHitStatus>();
+    public IReadOnlyDictionary<int, string?> ScoreBySelectionId { get; init; } =
+        new Dictionary<int, string?>();
+    public double? EffectiveCombinedOdds { get; init; }
+    public bool HasVoidAdjustment { get; init; }
     public BetslipHitStatus SlipHitStatus { get; init; } = BetslipHitStatus.Pending;
 }

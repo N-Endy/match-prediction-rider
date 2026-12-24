@@ -363,6 +363,82 @@ public class BetslipQueriesTests
         Assert.Equal("2-0", fallback.ActualScore);
     }
 
+    [Fact]
+    public async Task GetLatestSlipDateAsync_SqlPredicate_SupportsBetBuilderAndExcludesPrivateSynergyFromLadder()
+    {
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString("N"))
+            .Options;
+
+        await using var context = new ApplicationDbContext(options);
+        var today = DateTimeProvider.GetLocalDate();
+        var older = today.AddDays(-5);
+        var newer = today.AddDays(-1);
+
+        context.BetslipSets.Add(CreateSet(
+            older,
+            BetslipRunLabels.Morning,
+            isCurrent: false,
+            generatedAtUtc: DateTime.UtcNow.AddDays(-5),
+            slips:
+            [
+                CreateSlip(1, "Small (2-5)", 1, "Ladder Home", "Ladder Away"),
+                CreateSlip(BetslipKinds.SgmSlipNumber, "Bet Builder (1 Game)", 2, "Sgm Home", "Sgm Away")
+            ]));
+
+        // Newer date ONLY has a private Synergy slip -> MUST NOT become Ladder latest date
+        var synergySlip = CreateSlip(101, "Synergy: Under 2.5 Fortress", 3, "Syn Home", "Syn Away");
+        synergySlip.IsPrivate = true;
+        context.BetslipSets.Add(CreateSet(
+            newer,
+            BetslipRunLabels.Morning,
+            isCurrent: true,
+            generatedAtUtc: DateTime.UtcNow.AddDays(-1),
+            slips: [synergySlip]));
+
+        await context.SaveChangesAsync();
+
+        var queries = new BetslipQueries(context);
+
+        Assert.Equal(older, await queries.GetLatestSlipDateAsync(BetslipRecordSection.Ladder));
+        Assert.Equal(older, await queries.GetLatestSlipDateAsync(BetslipRecordSection.BetBuilder));
+
+        var synergyDates = await queries.GetPrivateSynergyDatesAsync();
+        Assert.Equal([newer], synergyDates);
+
+        var synergyRecords = await queries.GetPrivateSynergyForDateAsync(newer);
+        var set = Assert.Single(synergyRecords.Sets);
+        var slip = Assert.Single(set.Slips);
+        Assert.Equal(101, slip.SlipNumber);
+    }
+
+    [Fact]
+    public async Task GetRecentSlipsForSectionAsync_ReturnsWindowOrderedByNewestFirst()
+    {
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString("N"))
+            .Options;
+
+        await using var context = new ApplicationDbContext(options);
+        var today = DateTimeProvider.GetLocalDate();
+        var d1 = today.AddDays(-1);
+        var d2 = today.AddDays(-5);
+        var dOld = today.AddDays(-45);
+
+        context.BetslipSets.AddRange(
+            CreateSet(d1, BetslipRunLabels.Midday, true, DateTime.UtcNow.AddDays(-1), [CreateSlip(BetslipKinds.BankerSlipNumber, "Banker (5-10x)", 11, "H1", "A1")]),
+            CreateSet(d2, BetslipRunLabels.Morning, false, DateTime.UtcNow.AddDays(-5), [CreateSlip(BetslipKinds.BankerSlipNumber, "Banker (5-10x)", 12, "H2", "A2")]),
+            CreateSet(dOld, BetslipRunLabels.Morning, false, DateTime.UtcNow.AddDays(-45), [CreateSlip(BetslipKinds.BankerSlipNumber, "Banker (5-10x)", 13, "H3", "A3")]));
+        await context.SaveChangesAsync();
+
+        var queries = new BetslipQueries(context);
+        var recent = await queries.GetRecentSlipsForSectionAsync(BetslipRecordSection.Banker, days: 30);
+
+        Assert.Equal(2, recent.Count);
+        Assert.Equal(d1, recent[0].Date);
+        Assert.Equal(d2, recent[1].Date);
+    }
+
     private static BetslipSet CreateSet(
         DateOnly date,
         string runLabel,

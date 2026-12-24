@@ -40,6 +40,10 @@
         {
             <a class="mp-jump-pill mp-jump-pill-smart" href="#section-smart-acca">Smart Acca</a>
         }
+        @if (Model.BetBuilderSlip is not null)
+        {
+            <a class="mp-jump-pill" href="#section-bet-builder">Bet Builder</a>
+        }
         @if (Model.OtherSlips.Count > 0)
         {
             <a class="mp-jump-pill" href="#section-ladder">Ladder</a>
@@ -67,6 +71,13 @@
     }
     else
     {
+        @if (Model.IsShowingFallbackPreviousDay)
+        {
+            <div class="mp-betslip-fallback-banner" role="status">
+                <strong>Showing @Model.CurrentSet.SlipLocalDate.ToString("dddd d MMM")'s lists</strong> — today's fresh lists generate automatically at 4:45 AM &amp; 1:00 PM WAT.
+            </div>
+        }
+
         <div class="mp-page-meta-strip mp-betslip-meta-strip">
             <div class="mp-betslip-meta-items">
                 <span>@Model.CurrentSet.DayKind · @BetslipsModel.FormatRunLabel(Model.CurrentSet.RunLabel) run</span>
@@ -121,6 +132,16 @@
                 <h2 class="mp-betslip-board-label">Smart Acca (8x–20x)</h2>
                 <div class="mp-betslip-banker-wrap">
                     <partial name="_BetslipCard" model="Model.SmartAccaSlip" />
+                </div>
+            </section>
+        }
+
+        @if (Model.BetBuilderSlip is not null)
+        {
+            <section id="section-bet-builder" class="mp-betslip-board-section" aria-label="Bet Builder">
+                <h2 class="mp-betslip-board-label">Bet Builder (SGM)</h2>
+                <div class="mp-betslip-banker-wrap">
+                    <partial name="_BetslipCard" model="Model.BetBuilderSlip" />
                 </div>
             </section>
         }
@@ -258,6 +279,9 @@
                 <a class="mp-tab-btn @(Model.RecordSection == BetslipRecordSection.SmartAcca ? "active" : "")"
                    data-record-section="smartacca"
                    href="@BetslipsModel.RecordUrl(BetslipRecordSection.SmartAcca)">Smart Acca</a>
+                <a class="mp-tab-btn @(Model.RecordSection == BetslipRecordSection.BetBuilder ? "active" : "")"
+                   data-record-section="betbuilder"
+                   href="@BetslipsModel.RecordUrl(BetslipRecordSection.BetBuilder)">Bet Builder</a>
                 <a class="mp-tab-btn @(Model.RecordSection == BetslipRecordSection.Ladder ? "active" : "")"
                    data-record-section="ladder"
                    href="@BetslipsModel.RecordUrl(BetslipRecordSection.Ladder)">Ladder</a>
@@ -464,6 +488,34 @@
             bindCalendar();
             bindCopyButtons(document);
             updateTabHrefs();
+
+            // Load an entire curated slip into My Slip (cart.js) for customization
+            document.addEventListener('click', function (event) {
+                const loadBtn = event.target.closest('.mp-load-slip-btn');
+                if (!loadBtn) return;
+                const card = loadBtn.closest('.mp-betslip-card');
+                if (!card || typeof window.addToCart !== 'function') return;
+                const legBtns = card.querySelectorAll('.mp-add-cart-btn');
+                if (legBtns.length === 0) return;
+
+                let added = 0;
+                legBtns.forEach(b => {
+                    window.addToCart({
+                        homeTeam: b.dataset.home || '',
+                        awayTeam: b.dataset.away || '',
+                        league: b.dataset.league || '',
+                        market: b.dataset.market || '',
+                        prediction: b.dataset.prediction || '',
+                        predictionId: b.dataset.predictionId ? Number(b.dataset.predictionId) : null,
+                        matchDateTimeUtc: b.dataset.matchDatetimeUtc || null
+                    });
+                    added++;
+                });
+
+                if (added > 0 && typeof window.openCartModal === 'function') {
+                    window.openCartModal();
+                }
+            });
         })();
     </script>
 }

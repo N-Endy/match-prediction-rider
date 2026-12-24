@@ -48,6 +48,7 @@
         }
 
         // Set Loading State
+        const defaultBtnLabel = submitBtn?.dataset?.defaultLabel || 'Build List';
         if (submitBtn) {
             submitBtn.disabled = true;
             const textSpan = submitBtn.querySelector('.btn-text');
@@ -55,6 +56,9 @@
             if (textSpan) textSpan.textContent = 'Analyzing...';
             if (spinner) spinner.classList.remove('d-none');
         }
+
+        const controller = typeof AbortController === 'function' ? new AbortController() : null;
+        const timeoutId = controller ? setTimeout(() => controller.abort(), 15000) : null;
 
         try {
             // Get current slip IDs from cart.js if available
@@ -71,14 +75,17 @@
                 maxLegs: 10
             };
 
-            const response = await fetch('/api/slip/ai-parse', {
+            const fetchOpts = {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
                     'Accept': 'application/json'
                 },
                 body: JSON.stringify(payload)
-            });
+            };
+            if (controller) fetchOpts.signal = controller.signal;
+
+            const response = await fetch('/api/slip/ai-parse', fetchOpts);
 
             if (!response.ok) {
                 throw new Error(`Server returned error ${response.status}`);
@@ -93,7 +100,7 @@
             } else {
                 window.dismissQuickSlipStaged();
                 if (errorBanner) {
-                    errorBanner.textContent = data.summary || 'Could not find matches for your criteria. Try adjusting leagues or odds.';
+                    errorBanner.textContent = data.summary || 'Could not find matches for your criteria. Try adjusting leagues or markets.';
                     errorBanner.classList.remove('d-none');
                 }
 
@@ -106,15 +113,18 @@
         } catch (err) {
             console.error('Quick slip parse failed:', err);
             if (errorBanner) {
-                errorBanner.textContent = 'Connection failed. Please check your network and try again.';
+                errorBanner.textContent = err && err.name === 'AbortError'
+                    ? 'Request timed out. Please try again.'
+                    : 'Connection failed. Please check your network and try again.';
                 errorBanner.classList.remove('d-none');
             }
         } finally {
+            if (timeoutId) clearTimeout(timeoutId);
             if (submitBtn) {
                 submitBtn.disabled = false;
                 const textSpan = submitBtn.querySelector('.btn-text');
                 const spinner = submitBtn.querySelector('.btn-spinner');
-                if (textSpan) textSpan.textContent = 'Build Slip';
+                if (textSpan) textSpan.textContent = defaultBtnLabel;
                 if (spinner) spinner.classList.add('d-none');
             }
         }
@@ -158,7 +168,7 @@
                                 <strong>${escapeHtml(pick.homeTeam)}</strong> vs <strong>${escapeHtml(pick.awayTeam)}</strong>
                             </div>
                             <div class="mp-qs-leg-meta">
-                                <span>${escapeHtml(pick.league)}</span> · <span>${escapeHtml(pick.formattedTime || '')}</span>
+                                <span>${escapeHtml(pick.league)}</span> · <span>${escapeHtml(pick.formattedTime || '')}</span> · <span class="mp-qs-leg-prob">${escapeHtml(probPct)}</span>
                             </div>
                         </div>
                     </div>
@@ -174,22 +184,30 @@
     }
 
     function renderClarificationQuestions(questions) {
+        const labelEl = document.querySelector('#quickSlipQuestions .mp-qs-q-label');
         const chipsContainer = document.getElementById('quickSlipQuestionChips');
+        if (labelEl && Array.isArray(questions) && questions.length > 0) {
+            labelEl.textContent = questions[0];
+        }
         if (!chipsContainer) return;
         chipsContainer.innerHTML = '';
 
-        const sampleSuggestions = ['Over 1.5 Goals', 'Over 0.5 HT', 'Double Chance', 'BTTS Yes', 'No BTTS', 'Straight Win', 'Under 2.5', 'EPL Matches'];
-        sampleSuggestions.forEach(opt => {
+        const replacementPrompts = [
+            { label: '3 Over 1.5 Goals', prompt: '3 safe over 1.5 goals picks' },
+            { label: '3 Over 0.5 HT', prompt: '3 over 0.5 ht picks' },
+            { label: '3 Double Chance', prompt: '3 safe double chance picks' },
+            { label: '3 BTTS Yes', prompt: '3 btts yes picks' },
+            { label: '3 No BTTS', prompt: '3 no btts picks' },
+            { label: '3 Home Wins', prompt: '3 safe home wins' },
+            { label: '3 Under 2.5', prompt: '3 under 2.5 goals picks' }
+        ];
+        replacementPrompts.forEach(item => {
             const btn = document.createElement('button');
             btn.type = 'button';
             btn.className = 'mp-qs-q-chip';
-            btn.textContent = opt;
+            btn.textContent = item.label;
             btn.onclick = () => {
-                const input = document.getElementById('quickSlipInput');
-                if (input) {
-                    input.value = `${input.value} ${opt}`.trim();
-                    window.handleQuickSlipSubmit();
-                }
+                window.setQuickSlipPrompt(item.prompt);
             };
             chipsContainer.appendChild(btn);
         });
@@ -215,6 +233,7 @@
             else if (cartMarket === 'Over0.5HT') cartMarket = 'Over0.5HT';
             else if (cartMarket === 'Over2.5Goals') cartMarket = 'Over2.5';
             else if (cartMarket === 'Under2.5Goals') cartMarket = 'Under2.5';
+            else if (cartMarket === 'StraightWin' || cartMarket === 'Draw') cartMarket = '1X2';
             window.addToCart({
                 homeTeam: pick.homeTeam,
                 awayTeam: pick.awayTeam,

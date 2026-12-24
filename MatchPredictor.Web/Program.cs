@@ -97,6 +97,7 @@ builder.Services.AddScoped<BetslipQueries>();
 builder.Services.AddScoped<IBetslipQueries>(provider => new CachedBetslipQueries(
     provider.GetRequiredService<BetslipQueries>(),
     provider.GetRequiredService<Microsoft.Extensions.Caching.Memory.IMemoryCache>()));
+builder.Services.AddSingleton<IBetslipCacheInvalidator, BetslipCacheInvalidator>();
 builder.Services.AddScoped<IHealthQueryService, HealthQueryService>();
 builder.Services.AddSingleton<IGuideContentService, GuideContentService>();
 builder.Services.AddScoped<IEditorialContentService, EditorialContentService>();

@@ -94,6 +94,53 @@ public static class BetslipSettingsResolver
             settings.MaxSelectionsPerSlip = maxSelections;
         }
 
+        // Private Synergy Slip Overrides
+        settings.Synergy ??= new SynergySlipSettings();
+        if (TryGetDouble(configuration, "SYNERGY_UNDER_DRAW_MIN", "Betslips:Synergy:UnderFortressDrawMin", out var synUnderDraw))
+        {
+            settings.Synergy.UnderFortressDrawMin = synUnderDraw;
+        }
+
+        if (TryGetDouble(configuration, "SYNERGY_UNDER_MIN", "Betslips:Synergy:UnderFortressUnderMin", out var synUnderMin))
+        {
+            settings.Synergy.UnderFortressUnderMin = synUnderMin;
+        }
+
+        if (TryGetDouble(configuration, "SYNERGY_FAV_WIN_MIN", "Betslips:Synergy:FavoriteMachineWinMin", out var synFavWin))
+        {
+            settings.Synergy.FavoriteMachineWinMin = synFavWin;
+        }
+
+        if (TryGetDouble(configuration, "SYNERGY_FAV_OVER_MIN", "Betslips:Synergy:FavoriteMachineOverMin", out var synFavOver))
+        {
+            settings.Synergy.FavoriteMachineOverMin = synFavOver;
+        }
+
+        if (TryGetDouble(configuration, "SYNERGY_FRENZY_BTTS_MIN", "Betslips:Synergy:GoalFrenzyBttsMin", out var synFrenzyBtts))
+        {
+            settings.Synergy.GoalFrenzyBttsMin = synFrenzyBtts;
+        }
+
+        if (TryGetDouble(configuration, "SYNERGY_FRENZY_OVER_MIN", "Betslips:Synergy:GoalFrenzyOverMin", out var synFrenzyOver))
+        {
+            settings.Synergy.GoalFrenzyOverMin = synFrenzyOver;
+        }
+
+        if (TryGetDouble(configuration, "SYNERGY_STRIKE_DRAW_MIN", "Betslips:Synergy:DrawBttsStrikeDrawMin", out var synStrikeDraw))
+        {
+            settings.Synergy.DrawBttsStrikeDrawMin = synStrikeDraw;
+        }
+
+        if (TryGetDouble(configuration, "SYNERGY_STRIKE_BTTS_MIN", "Betslips:Synergy:DrawBttsStrikeBttsMin", out var synStrikeBtts))
+        {
+            settings.Synergy.DrawBttsStrikeBttsMin = synStrikeBtts;
+        }
+
+        if (TryGetInt(configuration, "SYNERGY_MAX_PICKS", "Betslips:Synergy:MaxPicksPerSlip", out var synMaxPicks) && synMaxPicks > 0)
+        {
+            settings.Synergy.MaxPicksPerSlip = Math.Clamp(synMaxPicks, 1, 50);
+        }
+
         return settings;
     }
 

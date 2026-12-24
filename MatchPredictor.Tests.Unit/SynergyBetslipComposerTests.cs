@@ -181,6 +181,81 @@ public class SynergyBetslipComposerTests
         });
     }
 
+    [Fact]
+    public void Compose_ExcludesNoBttsFromGoalFrenzyAndDrawBttsStrike_AndNeverOverwritesYesBtts()
+    {
+        var settings = new SynergySlipSettings
+        {
+            GoalFrenzyBttsMin = 0.60,
+            GoalFrenzyOverMin = 0.65,
+            DrawBttsStrikeDrawMin = 0.30,
+            DrawBttsStrikeBttsMin = 0.57
+        };
+
+        var candidates = new List<BetslipComposerCandidate>
+        {
+            // Fixture 1: Only "No BTTS" at 0.88 + Over 2.5 at 0.72 + Draw at 0.36 -> MUST NOT qualify for 104, 105, or 106
+            MakeCandidate(101, "fx-nobtts", "BothTeamsScore", "No BTTS", 0.88m),
+            MakeCandidate(102, "fx-nobtts", "Over2.5Goals", "Over 2.5", 0.72m),
+            MakeCandidate(103, "fx-nobtts", "Draw", "Draw", 0.36m),
+
+            // Fixture 2: Both "BTTS" (Yes) at 0.66 AND "BTTS No" at 0.82 -> MUST keep "BTTS" (Yes) and qualify
+            MakeCandidate(104, "fx-both", "BothTeamsScore", "BTTS", 0.66m),
+            MakeCandidate(105, "fx-both", "BothTeamsScore", "BTTS No", 0.82m),
+            MakeCandidate(106, "fx-both", "Over2.5Goals", "Over 2.5", 0.70m),
+            MakeCandidate(107, "fx-both", "Draw", "Draw", 0.35m)
+        };
+
+        var slips = SynergyBetslipComposer.ComposeSynergySlips(candidates, settings);
+
+        var frenzyOver = slips.First(s => s.SlipNumber == 104);
+        var frenzyBtts = slips.First(s => s.SlipNumber == 105);
+        var drawBtts = slips.First(s => s.SlipNumber == 106);
+
+        Assert.Single(frenzyOver.Selections);
+        Assert.Equal("fx-both", frenzyOver.Selections[0].FixtureKey);
+
+        Assert.Single(frenzyBtts.Selections);
+        Assert.Equal("fx-both", frenzyBtts.Selections[0].FixtureKey);
+        Assert.Equal("BTTS", frenzyBtts.Selections[0].PredictedOutcome);
+
+        Assert.Single(drawBtts.Selections);
+        Assert.Equal("fx-both", drawBtts.Selections[0].FixtureKey);
+        Assert.Equal("BTTS", drawBtts.Selections[0].PredictedOutcome);
+    }
+
+    [Fact]
+    public void Compose_WithSeparateTriggerSignals_QualifiesRiskAuditedLegsAndAttachesTriggerAiNote()
+    {
+        var settings = new SynergySlipSettings
+        {
+            UnderFortressDrawMin = 0.35,
+            UnderFortressUnderMin = 0.65
+        };
+
+        // Risk-audited bettable pool only contains Under 2.5 (Draw was filtered out by risk/publish rules)
+        var bettable = new List<BetslipComposerCandidate>
+        {
+            MakeCandidate(201, "fx-sep", "Under2.5Goals", "Under 2.5", 0.72m)
+        };
+
+        // Full fixture trigger signals carry the Draw probability
+        var triggers = new List<BetslipComposerCandidate>
+        {
+            MakeCandidate(201, "fx-sep", "Under2.5Goals", "Under 2.5", 0.72m),
+            MakeCandidate(202, "fx-sep", "Draw", "Draw", 0.38m)
+        };
+
+        var slips = SynergyBetslipComposer.ComposeSynergySlips(bettable, settings, triggers);
+        var underSlip = slips.First(s => s.SlipNumber == 101);
+
+        var pick = Assert.Single(underSlip.Selections);
+        Assert.Equal("fx-sep", pick.FixtureKey);
+        Assert.NotNull(pick.AiNote);
+        Assert.Contains("Draw 38.0%", pick.AiNote);
+        Assert.Contains("Under 2.5 72.0%", pick.AiNote);
+    }
+
     private static BetslipComposerCandidate MakeCandidate(
         int id,
         string fixtureKey,

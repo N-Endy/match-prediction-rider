@@ -2,6 +2,21 @@
 @using MatchPredictor.Domain.Helpers
 @using MatchPredictor.Web.Pages
 
+@if (Model.TrackRecord is { SettledSlips: > 0 } tr)
+{
+    <div class="mp-betslip-track-record" aria-label="30-day track record">
+        <span class="mp-track-record-title">@BetslipKinds.ToDisplayName(Model.Section) · Last @tr.WindowDays days</span>
+        <div class="mp-track-record-pills">
+            <span class="mp-track-pill mp-track-pill-rate"><strong>@tr.HitRatePct.ToString("0.0")%</strong> hit rate</span>
+            <span class="mp-track-pill"><strong>@tr.WonSlips</strong>W – <strong>@tr.LostSlips</strong>L@(tr.VoidSlips > 0 ? $" · {tr.VoidSlips}V" : "")</span>
+            @if (tr.CurrentWinStreak >= 2)
+            {
+                <span class="mp-track-pill mp-track-pill-streak">🔥 @tr.CurrentWinStreak-win streak</span>
+            }
+        </div>
+    </div>
+}
+
 @if (!Model.HasDateSelection)
 {
     <p class="mp-betslip-records-empty">Pick a highlighted date to see booked slips.</p>

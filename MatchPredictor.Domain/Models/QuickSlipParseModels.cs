@@ -48,4 +48,5 @@ public sealed record QuickSlipParsedIntent(
     DateOnly? TargetDate,
     bool IsAmbiguous,
     IReadOnlyList<string> ClarificationQuestions,
-    bool IsTonight = false);
+    bool IsTonight = false,
+    string? OutcomeFilter = null);

@@ -5,6 +5,7 @@ using MatchPredictor.Infrastructure.Configuration;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace MatchPredictor.Web.Filters;
 
@@ -20,12 +21,15 @@ public sealed class PrivateSelectionsAuthAttribute : Attribute, IAsyncAuthorizat
     public const string QueryKeyName = "key";
     public static readonly TimeSpan CookieLifetime = TimeSpan.FromDays(60);
     private const string ProtectorPurpose = "MatchPredictor.Web.PrivateSelections.AuthTicket.v1";
+    private const int MaxFailedAttemptsPerWindow = 10;
+    private static readonly TimeSpan FailureWindow = TimeSpan.FromMinutes(15);
 
     public async Task OnAuthorizationAsync(AuthorizationFilterContext context)
     {
         var httpContext = context.HttpContext;
         var configuration = httpContext.RequestServices.GetRequiredService<IConfiguration>();
         var dataProtection = httpContext.RequestServices.GetRequiredService<IDataProtectionProvider>();
+        var memoryCache = httpContext.RequestServices.GetService<IMemoryCache>();
         var protector = dataProtection.CreateProtector(ProtectorPurpose);
 
         var configuredPasskey = configuration.GetSelectionsPasskey();
@@ -39,10 +43,21 @@ public sealed class PrivateSelectionsAuthAttribute : Attribute, IAsyncAuthorizat
         // 1. Check if passkey was supplied via query string
         if (httpContext.Request.Query.TryGetValue(QueryKeyName, out var providedKeyValues))
         {
+            var throttleKey = BuildFailureThrottleKey(httpContext);
+            if (memoryCache is not null &&
+                memoryCache.TryGetValue(throttleKey, out int failedAttempts) &&
+                failedAttempts >= MaxFailedAttemptsPerWindow)
+            {
+                context.Result = new NotFoundResult();
+                return;
+            }
+
             var providedKey = providedKeyValues.ToString();
             if (FixedTimeEquals(providedKey, configuredPasskey))
             {
-                // Set 60-day encrypted cookie
+                memoryCache?.Remove(throttleKey);
+
+                // Set 60-day encrypted, UA-bound cookie
                 SetAuthCookie(httpContext, protector);
 
                 // Redirect to the same path without the ?key= parameter to keep browser history clean
@@ -60,6 +75,12 @@ public sealed class PrivateSelectionsAuthAttribute : Attribute, IAsyncAuthorizat
                 return;
             }
 
+            if (memoryCache is not null)
+            {
+                var nextCount = (memoryCache.TryGetValue(throttleKey, out int current) ? current : 0) + 1;
+                memoryCache.Set(throttleKey, nextCount, FailureWindow);
+            }
+
             // Key was supplied but invalid - return 404 immediately
             context.Result = new NotFoundResult();
             return;
@@ -69,7 +90,7 @@ public sealed class PrivateSelectionsAuthAttribute : Attribute, IAsyncAuthorizat
         if (httpContext.Request.Cookies.TryGetValue(CookieName, out var cookieValue) &&
             !string.IsNullOrWhiteSpace(cookieValue))
         {
-            if (TryValidateTicket(cookieValue, protector))
+            if (TryValidateTicket(cookieValue, protector, httpContext))
             {
                 // Authenticated successfully; allow pipeline to proceed
                 return;
@@ -80,10 +101,22 @@ public sealed class PrivateSelectionsAuthAttribute : Attribute, IAsyncAuthorizat
         context.Result = new NotFoundResult();
     }
 
+    public static void ClearAuthCookie(HttpContext httpContext)
+    {
+        httpContext.Response.Cookies.Delete(CookieName, new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = httpContext.Request.IsHttps,
+            SameSite = SameSiteMode.Strict,
+            IsEssential = true
+        });
+    }
+
     private static void SetAuthCookie(HttpContext httpContext, IDataProtector protector)
     {
         var expiresAtUtc = DateTimeOffset.UtcNow.Add(CookieLifetime);
-        var payload = new AuthTicketPayload(expiresAtUtc, Guid.NewGuid().ToString("N"));
+        var uaHash = HashUserAgent(httpContext);
+        var payload = new AuthTicketPayload(expiresAtUtc, Guid.NewGuid().ToString("N"), uaHash);
         var protectedTicket = protector.Protect(JsonSerializer.Serialize(payload));
 
         httpContext.Response.Cookies.Append(
@@ -99,18 +132,50 @@ public sealed class PrivateSelectionsAuthAttribute : Attribute, IAsyncAuthorizat
             });
     }
 
-    private static bool TryValidateTicket(string protectedTicket, IDataProtector protector)
+    private static bool TryValidateTicket(string protectedTicket, IDataProtector protector, HttpContext httpContext)
     {
         try
         {
             var json = protector.Unprotect(protectedTicket);
             var payload = JsonSerializer.Deserialize<AuthTicketPayload>(json);
-            return payload is not null && payload.ExpiresAtUtc > DateTimeOffset.UtcNow;
+            if (payload is null || payload.ExpiresAtUtc <= DateTimeOffset.UtcNow)
+            {
+                return false;
+            }
+
+            if (!string.IsNullOrWhiteSpace(payload.UserAgentHash))
+            {
+                var currentHash = HashUserAgent(httpContext);
+                if (!FixedTimeEquals(payload.UserAgentHash, currentHash))
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
         catch
         {
             return false;
         }
+    }
+
+    private static string HashUserAgent(HttpContext httpContext)
+    {
+        var ua = httpContext.Request.Headers.UserAgent.ToString().Trim();
+        if (string.IsNullOrEmpty(ua))
+        {
+            return string.Empty;
+        }
+
+        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(ua));
+        return Convert.ToHexString(bytes);
+    }
+
+    private static string BuildFailureThrottleKey(HttpContext httpContext)
+    {
+        var ip = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        return $"private-selections:auth-fail:{ip}";
     }
 
     private static bool FixedTimeEquals(string provided, string expected)
@@ -120,5 +185,5 @@ public sealed class PrivateSelectionsAuthAttribute : Attribute, IAsyncAuthorizat
         return CryptographicOperations.FixedTimeEquals(providedBytes, expectedBytes);
     }
 
-    private sealed record AuthTicketPayload(DateTimeOffset ExpiresAtUtc, string Nonce);
+    private sealed record AuthTicketPayload(DateTimeOffset ExpiresAtUtc, string Nonce, string? UserAgentHash = null);
 }

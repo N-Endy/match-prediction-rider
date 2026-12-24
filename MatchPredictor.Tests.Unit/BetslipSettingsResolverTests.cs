@@ -110,4 +110,36 @@ public class BetslipSettingsResolverTests
 
         Assert.Equal(3.0, result.BankerMinOdds);
     }
+
+    [Fact]
+    public void ApplyEnvironmentOverrides_SynergyVariables_OverridesSynergyThresholds()
+    {
+        var settings = new BetslipSettings();
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["SYNERGY_UNDER_DRAW_MIN"] = "0.33",
+                ["SYNERGY_UNDER_MIN"] = "0.68",
+                ["SYNERGY_FAV_WIN_MIN"] = "0.78",
+                ["SYNERGY_FAV_OVER_MIN"] = "0.66",
+                ["SYNERGY_FRENZY_BTTS_MIN"] = "0.62",
+                ["SYNERGY_FRENZY_OVER_MIN"] = "0.67",
+                ["SYNERGY_STRIKE_DRAW_MIN"] = "0.31",
+                ["SYNERGY_STRIKE_BTTS_MIN"] = "0.59",
+                ["SYNERGY_MAX_PICKS"] = "18"
+            })
+            .Build();
+
+        var result = BetslipSettingsResolver.ApplyEnvironmentOverrides(settings, config);
+
+        Assert.Equal(0.33, result.Synergy.UnderFortressDrawMin);
+        Assert.Equal(0.68, result.Synergy.UnderFortressUnderMin);
+        Assert.Equal(0.78, result.Synergy.FavoriteMachineWinMin);
+        Assert.Equal(0.66, result.Synergy.FavoriteMachineOverMin);
+        Assert.Equal(0.62, result.Synergy.GoalFrenzyBttsMin);
+        Assert.Equal(0.67, result.Synergy.GoalFrenzyOverMin);
+        Assert.Equal(0.31, result.Synergy.DrawBttsStrikeDrawMin);
+        Assert.Equal(0.59, result.Synergy.DrawBttsStrikeBttsMin);
+        Assert.Equal(18, result.Synergy.MaxPicksPerSlip);
+    }
 }

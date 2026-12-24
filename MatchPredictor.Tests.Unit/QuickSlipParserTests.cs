@@ -114,4 +114,51 @@ public class QuickSlipParserTests
         Assert.True(intent.IsAmbiguous);
         Assert.Contains(intent.ClarificationQuestions, q => q.Contains("Which market", StringComparison.OrdinalIgnoreCase));
     }
+
+    [Fact]
+    public void Parse_MixedStraightWinAndBtts_IncludesBothMarkets()
+    {
+        var intent = QuickSlipParser.Parse("2 straight wins and 2 BTTS");
+
+        Assert.False(intent.IsAmbiguous);
+        Assert.Contains(PredictionMarket.StraightWin, intent.RequestedMarkets);
+        Assert.Contains(PredictionMarket.BothTeamsScore, intent.RequestedMarkets);
+    }
+
+    [Fact]
+    public void Parse_HomeWinsAndAwayWins_SetsOutcomeFilter()
+    {
+        var homeIntent = QuickSlipParser.Parse("3 safe EPL home wins");
+        Assert.Equal("Home Win", homeIntent.OutcomeFilter);
+        Assert.Contains(PredictionMarket.StraightWin, homeIntent.RequestedMarkets);
+
+        var awayIntent = QuickSlipParser.Parse("2 away wins tonight");
+        Assert.Equal("Away Win", awayIntent.OutcomeFilter);
+        Assert.Contains(PredictionMarket.StraightWin, awayIntent.RequestedMarkets);
+    }
+
+    [Fact]
+    public void Parse_NoBttsAndNg_SetsNoBttsOutcomeFilter()
+    {
+        var noBttsIntent = QuickSlipParser.Parse("3 no btts picks");
+        Assert.False(noBttsIntent.IsAmbiguous);
+        Assert.Contains(PredictionMarket.BothTeamsScore, noBttsIntent.RequestedMarkets);
+        Assert.Equal("No BTTS", noBttsIntent.OutcomeFilter);
+
+        var ngIntent = QuickSlipParser.Parse("2 NG games tonight");
+        Assert.False(ngIntent.IsAmbiguous);
+        Assert.Contains(PredictionMarket.BothTeamsScore, ngIntent.RequestedMarkets);
+        Assert.Equal("No BTTS", ngIntent.OutcomeFilter);
+    }
+
+    [Theory]
+    [InlineData("3 safe home wins target 5 odds", 5.0)]
+    [InlineData("over 2.5 games for 4.5x odds", 4.5)]
+    [InlineData("btts picks around 6 odds", 6.0)]
+    public void Parse_TargetCombinedOdds_SupportsMultiplePhrasings(string prompt, double expectedTarget)
+    {
+        var intent = QuickSlipParser.Parse(prompt);
+
+        Assert.Equal((decimal)expectedTarget, intent.TargetCombinedOdds);
+    }
 }

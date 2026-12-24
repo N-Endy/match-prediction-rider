@@ -1,11 +1,15 @@
 @model MatchPredictor.Domain.Models.Betslip
 @using MatchPredictor.Domain.Models
 @using MatchPredictor.Application.Services
+@using MatchPredictor.Infrastructure.Utils
 @using MatchPredictor.Web.Helpers
 @inject Microsoft.Extensions.Configuration.IConfiguration Configuration
 @{
     var reviewSafe = Configuration.IsReviewSafePublicUi();
     var enableBooking = Configuration.IsBookingEnabled();
+    var currentHitStatuses = ViewData["CurrentHitStatuses"] as IReadOnlyDictionary<int, BetslipSelectionHitStatus>;
+    var currentScores = ViewData["CurrentScores"] as IReadOnlyDictionary<int, string?>;
+    var nowUtc = DateTime.UtcNow;
     var isRollover = Model.SlipNumber == BetslipGenerationService.RolloverSlipNumber
                      || Model.TierLabel.StartsWith("Rollover", StringComparison.OrdinalIgnoreCase);
     var isBanker = Model.SlipNumber == BetslipGenerationService.BankerSlipNumber
@@ -135,21 +139,27 @@
     @if (isRollover)
     {
         <p class="mp-betslip-rollover-disclaimer">
-            Single stack-it-all pick. The whole bankroll from this bet rolls into the next one. Odds may change before kickoff.
+            @(reviewSafe
+                ? "Single highest-conviction anchor pick from today's model consensus. Implied pricing may shift before kickoff."
+                : "Single stack-it-all pick. The whole bankroll from this bet rolls into the next one. Odds may change before kickoff.")
         </p>
     }
 
     @if (isBanker)
     {
         <p class="mp-betslip-banker-disclaimer">
-            High-confidence banker. Odds may change before kickoff.
+            @(reviewSafe
+                ? "High-confidence consensus selection list. Implied pricing may shift before kickoff."
+                : "High-confidence banker. Odds may change before kickoff.")
         </p>
     }
 
     @if (isMega)
     {
         <p class="mp-betslip-mega-disclaimer">
-            Long-shot / lottery-tier ticket. Built from analysed picks, but hit rate is low by design.
+            @(reviewSafe
+                ? "Extended multi-match selection list built from analysed picks; combined hit probability is lower by design."
+                : "Long-shot / lottery-tier ticket. Built from analysed picks, but hit rate is low by design.")
         </p>
     }
 
@@ -231,6 +241,14 @@
             <span>View @Model.SelectionCount selection@(Model.SelectionCount == 1 ? "" : "s")</span>
             <span class="mp-betslip-details-chevron" aria-hidden="true"></span>
         </summary>
+        @if (!isSgm && Model.Selections.Any(s => !s.MatchDateTimeUtc.HasValue || s.MatchDateTimeUtc.Value > nowUtc.AddMinutes(5)))
+        {
+            <div class="mp-betslip-customize-row">
+                <button type="button" class="mp-load-slip-btn">
+                    @(reviewSafe ? "Save upcoming picks to My List" : "Customize in My Slip")
+                </button>
+            </div>
+        }
         <ul class="mp-betslip-selection-list">
             @foreach (var selection in Model.Selections
                 .OrderBy(s => s.MatchDateTimeUtc ?? DateTime.MaxValue)
@@ -254,13 +272,60 @@
                     "1x2" or "straightwin" => "mp-badge-win-home",
                     _ => "mp-badge-win"
                 };
+                var kickoffLabel = selection.MatchDateTimeUtc.HasValue
+                    ? $"{DateTimeProvider.ConvertUtcToLocal(selection.MatchDateTimeUtc.Value):HH:mm} WAT"
+                    : null;
+                var canCustomize = !isSgm && (!selection.MatchDateTimeUtc.HasValue || selection.MatchDateTimeUtc.Value > nowUtc.AddMinutes(5));
+                var hitStatus = currentHitStatuses is not null && currentHitStatuses.TryGetValue(selection.Id, out var mappedHit)
+                    ? mappedHit
+                    : BetslipSelectionHitStatus.Pending;
+                var liveOrFinalScore = currentScores is not null && currentScores.TryGetValue(selection.Id, out var mappedScore)
+                    ? mappedScore
+                    : null;
                 <li class="@(selection.WasBooked ? "" : "mp-betslip-selection-skipped")">
                     <div class="mp-betslip-selection-main">
-                        <span class="mp-betslip-selection-fixture">@selection.HomeTeam vs @selection.AwayTeam</span>
-                        <span class="mp-prediction-badge @badgeClass">@selection.PredictedOutcome</span>
+                        <span class="mp-betslip-selection-fixture-row">
+                            @if (hitStatus != BetslipSelectionHitStatus.Pending)
+                            {
+                                var hitCss = hitStatus switch
+                                {
+                                    BetslipSelectionHitStatus.Won => "mp-score-correct",
+                                    BetslipSelectionHitStatus.Lost => "mp-score-incorrect",
+                                    BetslipSelectionHitStatus.Live => "mp-score-live",
+                                    BetslipSelectionHitStatus.Void => "mp-score-void",
+                                    _ => "mp-betslip-hit-pending"
+                                };
+                                <span class="mp-betslip-hit @hitCss" title="@hitStatus">@(hitStatus == BetslipSelectionHitStatus.Live ? "LIVE" : hitStatus == BetslipSelectionHitStatus.Won ? "✓" : hitStatus == BetslipSelectionHitStatus.Lost ? "✕" : "—")</span>
+                            }
+                            <span class="mp-betslip-selection-fixture">@selection.HomeTeam vs @selection.AwayTeam</span>
+                            @if (!string.IsNullOrWhiteSpace(liveOrFinalScore))
+                            {
+                                <span class="mp-betslip-leg-score">@liveOrFinalScore</span>
+                            }
+                        </span>
+                        <span class="mp-betslip-leg-right">
+                            <span class="mp-prediction-badge @badgeClass">@selection.PredictedOutcome</span>
+                            @if (canCustomize)
+                            {
+                                <button type="button"
+                                        class="mp-add-cart-btn mp-leg-add-btn"
+                                        title="@(reviewSafe ? "Save pick" : "Add leg to My Slip")"
+                                        data-home="@selection.HomeTeam"
+                                        data-away="@selection.AwayTeam"
+                                        data-league="@selection.League"
+                                        data-market="@selection.Market"
+                                        data-prediction="@selection.PredictedOutcome"
+                                        data-prediction-id="@(selection.PredictionId?.ToString() ?? "")"
+                                        data-match-datetime-utc="@(selection.MatchDateTimeUtc?.ToString("O") ?? "")">+</button>
+                            }
+                        </span>
                     </div>
                     <div class="mp-betslip-selection-meta">
                         <span>@selection.League</span>
+                        @if (!string.IsNullOrWhiteSpace(kickoffLabel))
+                        {
+                            <span>@kickoffLabel</span>
+                        }
                         @if (selection.ConfidenceScore.HasValue)
                         {
                             var confVal = selection.ConfidenceScore.Value;

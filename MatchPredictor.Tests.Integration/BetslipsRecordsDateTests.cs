@@ -190,6 +190,142 @@ public class BetslipsRecordsDateTests
         Assert.DoesNotContain(page.ValueSingles, v => v.HomeTeam == "NegativeEvHome");
     }
 
+    [Fact]
+    public async Task OnGetAsync_WhenDuplicateRunLabelsExist_SelectsLatestSetForRun()
+    {
+        var today = DateTimeProvider.GetLocalDate();
+        await using var context = CreateContext();
+        context.BetslipSets.AddRange(
+            new BetslipSet
+            {
+                SlipLocalDate = today,
+                GeneratedAtUtc = DateTime.UtcNow.AddHours(-3),
+                RunLabel = BetslipRunLabels.Midday,
+                DayKind = BetslipDayKinds.Weekday,
+                IsCurrent = false,
+                SlipCount = 1,
+                Slips = [new Betslip { SlipNumber = BetslipKinds.BankerSlipNumber, Title = "Banker", TierLabel = "Banker (2.5-6x)", BookingStatus = BetslipBookingStatuses.Booked, BookingCode = "OLDMID" }]
+            },
+            new BetslipSet
+            {
+                SlipLocalDate = today,
+                GeneratedAtUtc = DateTime.UtcNow,
+                RunLabel = BetslipRunLabels.Midday,
+                DayKind = BetslipDayKinds.Weekday,
+                IsCurrent = true,
+                SlipCount = 1,
+                Slips = [new Betslip { SlipNumber = BetslipKinds.BankerSlipNumber, Title = "Banker", TierLabel = "Banker (2.5-6x)", BookingStatus = BetslipBookingStatuses.Booked, BookingCode = "NEWMID" }]
+            });
+        await context.SaveChangesAsync();
+
+        var page = CreatePage(context);
+        await page.OnGetAsync(null, date: null, month: null, run: BetslipRunLabels.Midday, ct: CancellationToken.None);
+
+        Assert.NotNull(page.BankerSlip);
+        Assert.Equal("NEWMID", page.BankerSlip!.BookingCode);
+    }
+
+    [Fact]
+    public async Task OnGetAsync_PopulatesBetBuilderSlip_FallbackFlag_VoidAdjustedOdds_AndTrackRecord()
+    {
+        var yesterday = DateTimeProvider.GetLocalDate().AddDays(-1);
+        await using var context = CreateContext();
+
+        context.Predictions.AddRange(
+            new Prediction
+            {
+                Id = 701,
+                Date = yesterday.ToString("dd-MM-yyyy"),
+                Time = "16:00",
+                MatchLocalDate = yesterday,
+                League = "Premier League",
+                HomeTeam = "Arsenal",
+                AwayTeam = "Chelsea",
+                PredictionCategory = "Over2.5Goals",
+                PredictedOutcome = "Over 2.5",
+                ActualScore = "3-1",
+                ActualOutcome = "Over 2.5",
+                WasPublished = true,
+                IsCurrentRevision = true,
+                PredictionRunId = Guid.NewGuid()
+            },
+            new Prediction
+            {
+                Id = 702,
+                Date = yesterday.ToString("dd-MM-yyyy"),
+                Time = "18:00",
+                MatchLocalDate = yesterday,
+                League = "Premier League",
+                HomeTeam = "Everton",
+                AwayTeam = "Fulham",
+                PredictionCategory = "StraightWin",
+                PredictedOutcome = "Home Win",
+                ActualScore = "PST",
+                ActualOutcome = "Postponed",
+                WasPublished = true,
+                IsCurrentRevision = true,
+                PredictionRunId = Guid.NewGuid()
+            });
+
+        context.BetslipSets.Add(new BetslipSet
+        {
+            SlipLocalDate = yesterday,
+            GeneratedAtUtc = DateTime.UtcNow.AddDays(-1),
+            RunLabel = BetslipRunLabels.Morning,
+            DayKind = BetslipDayKinds.Weekday,
+            IsCurrent = true,
+            SlipCount = 2,
+            Slips =
+            [
+                new Betslip
+                {
+                    SlipNumber = BetslipKinds.BankerSlipNumber,
+                    Title = "Banker of the Day",
+                    TierLabel = "Banker (2.5-6x)",
+                    BookingStatus = BetslipBookingStatuses.Booked,
+                    BookingCode = "BNKYEST",
+                    CombinedDecimalOdds = 3.60,
+                    SelectionCount = 2,
+                    Selections =
+                    [
+                        new BetslipSelection { PredictionId = 701, HomeTeam = "Arsenal", AwayTeam = "Chelsea", Market = "Over2.5Goals", PredictedOutcome = "Over 2.5", DecimalOdds = 1.80, WasBooked = true },
+                        new BetslipSelection { PredictionId = 702, HomeTeam = "Everton", AwayTeam = "Fulham", Market = "StraightWin", PredictedOutcome = "Home Win", DecimalOdds = 2.00, WasBooked = true }
+                    ]
+                },
+                new Betslip
+                {
+                    SlipNumber = BetslipKinds.SgmSlipNumber,
+                    Title = "Bet Builder",
+                    TierLabel = "Bet Builder (1 Game)",
+                    BookingStatus = BetslipBookingStatuses.Guide,
+                    SelectionCount = 1,
+                    Selections =
+                    [
+                        new BetslipSelection { PredictionId = 701, HomeTeam = "Arsenal", AwayTeam = "Chelsea", Market = "Over2.5Goals", PredictedOutcome = "Over 2.5", DecimalOdds = 1.80, WasBooked = false }
+                    ]
+                }
+            ]
+        });
+        await context.SaveChangesAsync();
+
+        var page = CreatePage(context);
+        await page.OnGetAsync("banker", date: yesterday, month: null, run: null, ct: CancellationToken.None);
+
+        Assert.True(page.IsShowingFallbackPreviousDay);
+        Assert.NotNull(page.BetBuilderSlip);
+
+        var run = Assert.Single(page.Results.Runs);
+        var card = Assert.Single(run.Slips);
+        Assert.Equal(BetslipHitStatus.Won, card.SlipHitStatus);
+        Assert.True(card.HasVoidAdjustment);
+        Assert.Equal(1.80, card.EffectiveCombinedOdds);
+        Assert.Contains("3-1", card.ScoreBySelectionId.Values);
+
+        Assert.NotNull(page.Results.TrackRecord);
+        Assert.Equal(1, page.Results.TrackRecord!.WonSlips);
+        Assert.Equal(100.0, page.Results.TrackRecord.HitRatePct);
+    }
+
     private static ApplicationDbContext CreateContext()
     {
         var options = new DbContextOptionsBuilder<ApplicationDbContext>()
