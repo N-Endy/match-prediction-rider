@@ -12,6 +12,7 @@ public class BetaCalibrationProfile
     public double BaselineBrierScore { get; set; }
     public double ValidationBrierScore { get; set; }
     public double Improvement { get; set; }
+    public double? PromotionPValue { get; set; }
     public bool IsRecommended { get; set; }
     public DateTime LastUpdated { get; set; }
 }

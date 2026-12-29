@@ -384,4 +384,33 @@ public class PredictionRiskAuditorServiceTests
         Assert.Equal("high", candidates[0].RiskLevel);
         Assert.DoesNotContain("auditor_auto_unblocked", candidates[0].RiskFlagsJson);
     }
+
+    [Fact]
+    public void SelectStratifiedCandidates_DistributesCapEvenlyAcrossAllMarkets()
+    {
+        var candidates = new List<PredictionCandidate>();
+        var markets = new[] { "BothTeamsScore", "Draw", "Over2.5Goals", "Under2.5Goals", "StraightWin", "Over1.5Goals", "DoubleChance", "Over0.5HT" };
+        foreach (var market in markets)
+        {
+            for (var i = 0; i < 25; i++)
+            {
+                candidates.Add(new PredictionCandidate
+                {
+                    HomeTeam = $"{market}Home{i}",
+                    AwayTeam = $"{market}Away{i}",
+                    PredictionCategory = market,
+                    CalibratedProbability = 0.60 + (i * 0.01),
+                    ThresholdUsed = 0.58
+                });
+            }
+        }
+
+        var selected = PredictionRiskAuditorService.SelectStratifiedCandidates(candidates, maxCount: 48);
+
+        Assert.Equal(48, selected.Count);
+        foreach (var market in markets)
+        {
+            Assert.Equal(6, selected.Count(c => c.PredictionCategory == market));
+        }
+    }
 }

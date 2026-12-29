@@ -1010,6 +1010,20 @@ public class DataAnalyzerService : IDataAnalyzerService
 
         foreach (var candidate in realizedCandidates)
         {
+            var calcProb = GetMarketProbability(marketProbabilities, candidate.Market);
+            var statProb = statisticalSignal is null
+                ? null
+                : SanitizeSignalProbability(GetMarketProbability(statisticalSignal, candidate.Market));
+            var bkProb = bookmakerSignal is null
+                ? null
+                : SanitizeSignalProbability(GetMarketProbability(bookmakerSignal, candidate.Market));
+            var championMlSignal = _marketPredictionModelService?.TryPredict(
+                match,
+                candidate.Market,
+                calcProb,
+                statProb,
+                bkProb);
+
             var hasPreShrinkage = shrinkageInfoByCandidate.TryGetValue(candidate, out var preShrinkageProb);
             candidate.FeatureContributionsJson = BuildFeatureContributionSummary(
                 match,
@@ -1019,15 +1033,8 @@ public class DataAnalyzerService : IDataAnalyzerService
                 bookmakerSignal,
                 candidate.Market,
                 hasPreShrinkage,
-                hasPreShrinkage ? preShrinkageProb : null);
-
-            var calcProb = GetMarketProbability(marketProbabilities, candidate.Market);
-            var statProb = statisticalSignal is null
-                ? null
-                : SanitizeSignalProbability(GetMarketProbability(statisticalSignal, candidate.Market));
-            var bkProb = bookmakerSignal is null
-                ? null
-                : SanitizeSignalProbability(GetMarketProbability(bookmakerSignal, candidate.Market));
+                hasPreShrinkage ? preShrinkageProb : null,
+                championMlSignal);
 
             var challengerMl = _marketPredictionModelService?.TryPredictChallenger(
                 match,
@@ -1038,8 +1045,9 @@ public class DataAnalyzerService : IDataAnalyzerService
 
             if (challengerMl is double rawChallenger)
             {
-                // Blend challenger ML through the exact same ensemble path as Champion so
-                // ModelShadowEvaluations compares Ensemble+Challenger vs Ensemble+Champion fairly.
+                // Blend challenger ML through the exact same base signal weights as Champion so
+                // ModelShadowEvaluations compares apples-to-apples (only retire Calculator when
+                // Champion itself has promoted ML retired).
                 var blendedChallenger = BlendMarketWithMl(
                     candidate.Market,
                     match.League,
@@ -1047,15 +1055,18 @@ public class DataAnalyzerService : IDataAnalyzerService
                     calcProb,
                     statProb,
                     rawChallenger,
-                    useDefaultMlWeightIfZero: true);
+                    useDefaultMlWeightIfZero: true,
+                    allowRetireCalculator: championMlSignal.HasValue);
+
+                // Mirror Champion's exact order: correct + calibrate on P(BTTS = Yes) FIRST,
+                // then invert to No BTTS (never feed a No BTTS probability into a BTTS Yes calibrator).
+                var correctedChallenger = _probabilityCorrectionService.ApplyCorrection(candidate.Market, blendedChallenger);
+                var calibratedChallenger = _calibrationService.Calibrate(candidate.Market, correctedChallenger, match.League?.Trim());
 
                 if (IsBttsNoOutcome(candidate.PredictedOutcome))
                 {
-                    blendedChallenger = Math.Clamp(1.0 - blendedChallenger, 0.0, 1.0);
+                    calibratedChallenger = Math.Clamp(1.0 - calibratedChallenger, 0.0, 1.0);
                 }
-
-                var correctedChallenger = _probabilityCorrectionService.ApplyCorrection(candidate.Market, blendedChallenger);
-                var calibratedChallenger = _calibrationService.Calibrate(candidate.Market, correctedChallenger, match.League?.Trim());
 
                 // Mirror Champion's bookmaker disagreement shrinkage so shadow evaluation is apples-to-apples.
                 if (_bookmakerShrinkageTuningService is not null &&
@@ -1362,15 +1373,16 @@ public class DataAnalyzerService : IDataAnalyzerService
         double calculatorValue,
         double? statisticalValue,
         double? mlValue,
-        bool useDefaultMlWeightIfZero)
+        bool useDefaultMlWeightIfZero,
+        bool allowRetireCalculator = true)
     {
         var weights = ResolveWeights(market, league);
         var safeCalc = SanitizeSignalProbability(calculatorValue);
         var safeMl = SanitizeSignalProbability(mlValue);
         var marketWeight = weights.Market;
-        if (_settings.RetireProbabilityCalculatorWhenMlPromoted && safeMl is > 0)
+        if (allowRetireCalculator && _settings.RetireProbabilityCalculatorWhenMlPromoted && safeMl is > 0)
         {
-            // Promoted/challenger ML is active for this market — stop leaning on the hand-tuned calculator.
+            // Promoted ML is active for this market — stop leaning on the hand-tuned calculator.
             marketWeight = 0d;
         }
 
@@ -1404,12 +1416,13 @@ public class DataAnalyzerService : IDataAnalyzerService
         PartialMatchProbabilities? bookmakerSignal,
         PredictionMarket market,
         bool shrinkageApplied = false,
-        double? preShrinkageProbability = null)
+        double? preShrinkageProbability = null,
+        double? precomputedMlSignal = null)
     {
         var oneX2Available = match.TryGetNormalizedOneX2(out var oneX2);
         var over25Available = match.TryGetNormalizedOver25Pair(out var over25Pair);
         var bttsAvailable = match.TryGetNormalizedBttsPair(out var bttsPair);
-        var mlSignal = _marketPredictionModelService?.TryPredict(
+        var mlSignal = precomputedMlSignal ?? _marketPredictionModelService?.TryPredict(
             match,
             market,
             GetMarketProbability(calculatorSignal, market),

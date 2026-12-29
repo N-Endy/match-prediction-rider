@@ -93,7 +93,7 @@
             <div class="mp-stat-card">
                 <div class="mp-stat-label">Backtest Runs</div>
                 <div class="mp-stat-value mp-stat-figure mp-stat-value-compact">@totalBacktestRuns.ToString("N0")</div>
-                <div class="mp-stat-sublabel">Recorded walk-forwards</div>
+                <div class="mp-stat-sublabel">Recorded 30d backtests</div>
             </div>
             <div class="mp-stat-card">
                 <div class="mp-stat-label">Promoted ML Models</div>
@@ -108,7 +108,7 @@
             <div class="mp-stat-card">
                 <div class="mp-stat-label">Recommended Isotonic</div>
                 <div class="mp-stat-value mp-stat-figure mp-stat-value-compact">@Model.IsotonicProfiles.Values.Count(profile => profile.IsRecommended)</div>
-                <div class="mp-stat-sublabel">Cleared Wilcoxon p &lt; 0.05</div>
+                <div class="mp-stat-sublabel">Cleared paired Brier p &lt; 0.05</div>
             </div>
         </div>
 
@@ -165,7 +165,13 @@
             <div class="mp-category-stats mp-analytics-panel-gap">
                 <div class="mp-cat-header">
                     <h3 class="mp-analytics-panel-title">Self-Awareness: Error Attribution &amp; Bias (@awareness.WindowDays d)</h3>
-                    <span class="mp-cat-details">@awareness.TotalAttributedCount attributed · @awareness.TotalMissCount misses</span>
+                    <span class="mp-cat-details">
+                        @awareness.TotalAttributedCount attributed · @awareness.TotalMissCount misses
+                        @if (awareness.LastUpdatedUtc.HasValue)
+                        {
+                            <span> · Updated @MatchPredictor.Infrastructure.Utils.DateTimeProvider.ConvertUtcToLocal(awareness.LastUpdatedUtc.Value).ToString("dd MMM HH:mm")</span>
+                        }
+                    </span>
                 </div>
 
                 @if (awareness.TotalAttributedCount == 0)
@@ -244,7 +250,7 @@
                                 <span class="mp-cat-details">n &ge; 15 with ROI &lt; -5% or Bias &lt; -8%</span>
                             </div>
                             <div class="mp-diag-metric-grid">
-                                @foreach (var pocket in awareness.ColdPockets.Take(8))
+                                @foreach (var pocket in awareness.ColdPockets.Take(12))
                                 {
                                     var parts = pocket.SliceKey.Split('|', 2);
                                     var sliceTitle = parts.Length == 2 ? $"{parts[0]} · {parts[1]}" : pocket.SliceKey;
@@ -314,7 +320,7 @@
                                             <span class="mp-diag-metric-sample">n=@bucket.SampleCount</span>
                                         </div>
                                         <div class="mp-diag-metric-values">
-                                            <span>Hit <strong>@((bucket.HitRate * 100).ToString("F1"))%</strong></span>
+                                            <span>Hit <strong>@((bucket.HitRate * 100).ToString("F1"))%</strong> vs Exp <strong>@((bucket.ExpectedProbability * 100).ToString("F1"))%</strong></span>
                                             <span>Bias <strong>@bucket.CalibrationBias.ToString("+0.0%;-0.0%;0.0%")</strong>@(bucket.FlatStakeRoiPercent.HasValue ? $" · ROI {bucket.FlatStakeRoiPercent.Value:+0.0;-0.0;0.0}%" : "")</span>
                                         </div>
                                     </div>
@@ -382,7 +388,7 @@
                         <div class="mp-category-row">
                             <div class="mp-cat-header">
                                 <span class="mp-cat-name">Pipeline Layer Brier Progression (30d)</span>
-                                <span class="mp-cat-details">Lower Brier = sharper; negative delta = layer improved accuracy</span>
+                                <span class="mp-cat-details">All 30d settled forecasts · lower Brier = sharper; negative delta = layer improved accuracy</span>
                             </div>
                             <div class="mp-read-strip">
                                 @foreach (var stage in awareness.LayerProgression)
@@ -558,7 +564,9 @@
                     <div class="mp-category-row">
                         <div class="mp-cat-header">
                             <span class="mp-cat-name">@MatchPredictor.Infrastructure.Utils.DateTimeProvider.ConvertUtcToLocal(run.RunAtUtc).ToString("dd MMM HH:mm") · @run.LookbackDays d</span>
-                            <span class="mp-cat-details">@run.SampleCount samples · @run.StakeableBetCount stakeable</span>
+                            <span class="mp-cat-details">
+                                @run.SampleCount samples@(run.PricedBetCount > 0 ? $" · {run.PricedBetCount} priced" : string.Empty) · @run.StakeableBetCount +EV stakeable@(run.RealClvSampleCount > 0 ? $" · {run.RealClvSampleCount} real CLV" : string.Empty)
+                            </span>
                         </div>
                         <div class="mp-read-strip">
                             <span class="mp-telemetry-chip"><span>Brier</span><strong>@run.BrierScore.ToString("0.000")</strong></span>
@@ -580,7 +588,7 @@
         <div class="mp-category-stats mp-analytics-panel-gap">
             <h3 class="mp-analytics-panel-title">ML Promotion Status</h3>
             <p class="mp-read-detail" style="margin-bottom: 12px;">
-                Models are trained per-market on 180-day settled history against the Global ensemble baseline. Initial champions bootstrap on holdout improvement (&ge; +0.0015); challengers clearing the holdout floor (&ge; &minus;0.0005) run in live shadow mode across all forecasts until reaching 100+ distinct settled fixtures with statistically significant improvement (p &lt; 0.05).
+                Models are trained per-market on 180-day settled history against the Global ensemble baseline. Initial champions bootstrap on holdout improvement (&ge; +0.0015); challengers clearing the holdout floor (&ge; &minus;0.0005) run in live shadow mode across all forecasts until reaching 100+ distinct settled fixtures with statistically significant mean-Brier improvement (paired test p &lt; 0.05).
             </p>
             @if (Model.XgFeatureReadiness is not null)
             {
@@ -625,7 +633,7 @@
                 @foreach (var profile in Model.MarketMlProfiles)
                 {
                     var statusLabel = profile.IsPromoted ? "Champion" : (profile.IsShadow ? "Shadow Challenger" : "Candidate");
-                    var badgeClass = profile.IsPromoted ? "mp-read-badge-strong" : (profile.IsShadow ? "mp-read-badge-caution" : "");
+                    var badgeClass = profile.IsPromoted ? "mp-read-badge-strong" : (profile.IsShadow ? "mp-read-badge-caution" : "mp-read-badge-avoid");
                     <div class="mp-category-row">
                         <div class="mp-cat-header">
                             <span class="mp-cat-name">@profile.Market.ToDisplayName()</span>
@@ -675,7 +683,7 @@
         <div class="mp-category-stats">
             <h3 class="mp-analytics-panel-title">Isotonic Calibration Profiles</h3>
             <p class="mp-read-detail" style="margin-bottom: 12px;">
-                Tail-regularized non-parametric calibration (outputs clamped to [0.02, 0.98]). Evaluated nightly on a chronological 70/30 holdout split against the active baseline (Beta if promoted, else Bucket); requires paired Wilcoxon significance (p &lt; 0.05) and Brier improvement &gt; +0.00015 (or &gt; +0.0025 when N &lt; 100).
+                Tail-regularized non-parametric calibration (outputs clamped to [0.02, 0.98]). Evaluated nightly on a chronological 70/30 holdout split against the active baseline (Beta if promoted, else Bucket); requires paired mean-Brier significance (p &lt; 0.05) and Brier improvement &gt; +0.0003 (or &gt; +0.0025 when N &lt; 100), with hysteresis to prevent nightly flip-flops.
             </p>
             @if (Model.IsotonicProfiles.Any())
             {
@@ -708,7 +716,16 @@
                             <span class="mp-telemetry-chip"><span>Base (@baselineName)</span><strong>@profile.BaselineBrierScore.ToString("0.0000")</strong></span>
                             <span class="mp-telemetry-chip"><span>Iso</span><strong>@profile.ValidationBrierScore.ToString("0.0000")</strong></span>
                             <span class="mp-read-badge @(profile.Improvement > 0 ? "mp-read-badge-strong" : "mp-read-badge-avoid")">Delta @profile.Improvement.ToString("+0.0000;-0.0000;0.0000")</span>
-                            <span class="mp-read-badge @(profile.IsRecommended ? "mp-read-badge-strong" : "mp-read-badge-caution")">Gate: &gt; +0.00015 &amp; p &lt; 0.05</span>
+                            <span class="mp-read-badge @(profile.IsRecommended ? "mp-read-badge-strong" : "mp-read-badge-caution")">
+                                @if (profile.PromotionPValue.HasValue)
+                                {
+                                    <text>p = @profile.PromotionPValue.Value.ToString("0.000")</text>
+                                }
+                                else
+                                {
+                                    <text>Gate: &gt; +0.0003 &amp; p &lt; 0.05</text>
+                                }
+                            </span>
                         </div>
                     </div>
                 }

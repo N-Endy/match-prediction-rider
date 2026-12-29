@@ -31,7 +31,6 @@ internal static class HangfireRecurringJobs
         "sportybet-cache-warmup-job",
         "betslip-generation-job",
         "betslip-generation-midday-job",
-        "lineup-refresh-job",
         "interim-odds-snapshot-job",
         "challenger-training-job",
         "shadow-evaluation-settle-job",
@@ -47,7 +46,8 @@ internal static class HangfireRecurringJobs
     internal static readonly string[] LegacyRecurringJobIds =
     [
         "daily-prediction-job",
-        "prediction-generation-job-noon"
+        "prediction-generation-job-noon",
+        "lineup-refresh-job"
     ];
 
     internal static readonly string[] AllRecurringJobIds =
@@ -236,13 +236,6 @@ internal static class HangfireRecurringJobs
                 "betslip-generation-midday-job",
                 service => service.GenerateDailyBetslipsAsync(BetslipRunLabels.Midday),
                 middayCron,
-                new RecurringJobOptions { TimeZone = watTimeZone }));
-
-        TryWithLockRetry(logger, "register:lineup-refresh-job", () =>
-            recurringJobs.AddOrUpdate<ILineupAvailabilityService>(
-                "lineup-refresh-job",
-                service => service.ProcessUpcomingConfirmedLineupsAsync(75, CancellationToken.None),
-                "*/15 * * * *",
                 new RecurringJobOptions { TimeZone = watTimeZone }));
 
         TryWithLockRetry(logger, "register:interim-odds-snapshot-job", () =>

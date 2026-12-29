@@ -8,7 +8,7 @@ public class HangfireRecurringJobsTests
     [Fact]
     public void RegisteredRecurringJobIds_MatchJobsScheduledByRegister()
     {
-        Assert.Equal(24, HangfireRecurringJobs.RegisteredRecurringJobIds.Length);
+        Assert.Equal(23, HangfireRecurringJobs.RegisteredRecurringJobIds.Length);
         Assert.Contains("prediction-prewarm-job", HangfireRecurringJobs.RegisteredRecurringJobIds);
         Assert.Contains("prediction-generation-job", HangfireRecurringJobs.RegisteredRecurringJobIds);
         Assert.Contains("prediction-generation-post-analysis-job", HangfireRecurringJobs.RegisteredRecurringJobIds);
@@ -25,7 +25,8 @@ public class HangfireRecurringJobsTests
         Assert.Contains("sportybet-cache-warmup-job", HangfireRecurringJobs.RegisteredRecurringJobIds);
         Assert.Contains("betslip-generation-job", HangfireRecurringJobs.RegisteredRecurringJobIds);
         Assert.Contains("betslip-generation-midday-job", HangfireRecurringJobs.RegisteredRecurringJobIds);
-        Assert.Contains("lineup-refresh-job", HangfireRecurringJobs.RegisteredRecurringJobIds);
+        Assert.DoesNotContain("lineup-refresh-job", HangfireRecurringJobs.RegisteredRecurringJobIds);
+        Assert.Contains("lineup-refresh-job", HangfireRecurringJobs.LegacyRecurringJobIds);
         Assert.Contains("interim-odds-snapshot-job", HangfireRecurringJobs.RegisteredRecurringJobIds);
         Assert.Contains("challenger-training-job", HangfireRecurringJobs.RegisteredRecurringJobIds);
         Assert.Contains("shadow-evaluation-settle-job", HangfireRecurringJobs.RegisteredRecurringJobIds);

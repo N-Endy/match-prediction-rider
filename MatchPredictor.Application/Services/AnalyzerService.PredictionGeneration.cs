@@ -411,6 +411,35 @@ public partial class AnalyzerService
             {
                 try
                 {
+                    var shadowFixtureKeys = shadowRecords
+                        .Select(record => record.FixtureKey)
+                        .Where(key => !string.IsNullOrWhiteSpace(key))
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+
+                    if (shadowFixtureKeys.Count > 0)
+                    {
+                        // Replace prior unsettled shadow rows for superseded pre-kickoff revisions
+                        // so ModelShadowEvaluations does not accumulate permanently unsettled orphans.
+                        try
+                        {
+                            await _dbContext.ModelShadowEvaluations
+                                .Where(e => !e.IsSettled && shadowFixtureKeys.Contains(e.FixtureKey))
+                                .ExecuteDeleteAsync();
+                        }
+                        catch (InvalidOperationException)
+                        {
+                            var staleShadowRows = await _dbContext.ModelShadowEvaluations
+                                .Where(e => !e.IsSettled && shadowFixtureKeys.Contains(e.FixtureKey))
+                                .ToListAsync();
+                            if (staleShadowRows.Count > 0)
+                            {
+                                _dbContext.ModelShadowEvaluations.RemoveRange(staleShadowRows);
+                                await _dbContext.SaveChangesAsync();
+                            }
+                        }
+                    }
+
                     await _marketPredictionModelService.LogShadowPredictionsBatchAsync(shadowRecords);
                 }
                 catch (Exception ex)

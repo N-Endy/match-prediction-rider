@@ -162,8 +162,148 @@ public class HistoricalBacktestOddsResolutionIntegrationTests
 
         var summary = await dbContext.HistoricalBacktestSummaries.SingleAsync();
         Assert.Equal(32, summary.SampleCount);
+        Assert.Equal(32, summary.PricedBetCount);
+        Assert.Equal(32, summary.RealClvSampleCount);
+        Assert.Equal(32, summary.MovedClvSampleCount);
         Assert.Equal(32, summary.StakeableBetCount);
+        Assert.Equal(30, summary.LookbackDays);
         Assert.True(summary.FlatStakeRoiPercent > 0);
         Assert.True(summary.AverageClvPercent > 0, "Close PredictionOddsSnapshots must drive positive CLV.");
+    }
+
+    [Fact]
+    public async Task RunNightlyBacktestAsync_ExcludesSyntheticOdds_BlocksCrossSourceClv_AndRejectsNegativeEvFromStakeable()
+    {
+        using var dbContext = CreateInMemoryDbContext();
+        var runId = Guid.NewGuid();
+        var now = DateTime.UtcNow;
+
+        for (var i = 0; i < 36; i++)
+        {
+            var fixtureKey = $"hygiene_fx_{i}";
+            dbContext.ForecastObservations.Add(new ForecastObservation
+            {
+                Id = 500 + i,
+                FixtureKey = fixtureKey,
+                PredictionRunId = runId,
+                Market = PredictionMarket.HomeWin,
+                PredictedOutcome = "Home Win",
+                RawProbability = 0.54,
+                CalibratedProbability = 0.54,
+                IsPublished = true,
+                IsSettled = true,
+                OutcomeOccurred = i % 2 == 0,
+                CreatedAt = now.AddDays(-5),
+                SettledAt = now.AddDays(-4)
+            });
+
+            dbContext.Predictions.Add(new Prediction
+            {
+                Id = 600 + i,
+                PredictionRunId = runId,
+                FixtureKey = fixtureKey,
+                MatchLocalDate = DateOnly.FromDateTime(now.AddDays(-5)),
+                Date = now.AddDays(-5).ToString("dd-MM-yyyy"),
+                Time = "15:00",
+                League = "Premier League",
+                HomeTeam = $"Home{i}",
+                AwayTeam = $"Away{i}",
+                PredictionCategory = "StraightWin",
+                PredictedOutcome = "Home Win",
+                WasPublished = true,
+                IsCurrentRevision = true
+            });
+
+            if (i < 12)
+            {
+                // Synthetic "Stored sync snapshot" odds must be ignored for ROI/CLV
+                dbContext.PredictionOddsSnapshots.Add(new PredictionOddsSnapshot
+                {
+                    PredictionId = 600 + i,
+                    PredictionRunId = runId,
+                    SnapshotKind = PredictionOddsSnapshotKind.Publish,
+                    SourceName = HistoricalBacktestService.SyntheticOddsSourceName,
+                    DecimalOdds = 2.40,
+                    ImpliedProbability = 0.4167,
+                    CapturedAtUtc = now.AddDays(-5)
+                });
+            }
+            else if (i < 24)
+            {
+                // Real SportyBet odds at 1.80 (EV = 0.54 * 1.80 - 1 = -2.8% NEGATIVE EV!),
+                // even though fair prob is 0.50 (+4% fair edge). Must NOT count as Stakeable.
+                dbContext.PredictionOddsSnapshots.Add(new PredictionOddsSnapshot
+                {
+                    PredictionId = 600 + i,
+                    PredictionRunId = runId,
+                    SnapshotKind = PredictionOddsSnapshotKind.Publish,
+                    SourceName = "SportyBet",
+                    DecimalOdds = 1.80,
+                    ImpliedProbability = 0.5556,
+                    CapturedAtUtc = now.AddDays(-5)
+                });
+                // Different source Close snapshot must NOT create cross-source CLV
+                dbContext.PredictionOddsSnapshots.Add(new PredictionOddsSnapshot
+                {
+                    PredictionId = 600 + i,
+                    PredictionRunId = runId,
+                    SnapshotKind = PredictionOddsSnapshotKind.Close,
+                    SourceName = "OtherBookie",
+                    DecimalOdds = 1.50,
+                    ImpliedProbability = 0.6667,
+                    CapturedAtUtc = now.AddDays(-5).AddHours(2)
+                });
+                dbContext.MarketOddsSnapshots.Add(new MarketOddsSnapshot
+                {
+                    FixtureKey = fixtureKey,
+                    SourceName = "MarketFeed",
+                    CapturedAtUtc = now.AddDays(-5),
+                    HomeWinOdds = 1.80,
+                    FairHomeWin = 0.50
+                });
+            }
+            else
+            {
+                // Genuine positive-EV SportyBet bet (0.54 * 2.10 - 1 = +13.4% EV) with same-source close
+                dbContext.PredictionOddsSnapshots.AddRange(
+                    new PredictionOddsSnapshot
+                    {
+                        PredictionId = 600 + i,
+                        PredictionRunId = runId,
+                        SnapshotKind = PredictionOddsSnapshotKind.Publish,
+                        SourceName = "SportyBet",
+                        DecimalOdds = 2.10,
+                        ImpliedProbability = 0.4762,
+                        CapturedAtUtc = now.AddDays(-5)
+                    },
+                    new PredictionOddsSnapshot
+                    {
+                        PredictionId = 600 + i,
+                        PredictionRunId = runId,
+                        SnapshotKind = PredictionOddsSnapshotKind.Close,
+                        SourceName = "SportyBet",
+                        DecimalOdds = 2.00,
+                        ImpliedProbability = 0.50,
+                        CapturedAtUtc = now.AddDays(-5).AddHours(2)
+                    });
+            }
+        }
+
+        await dbContext.SaveChangesAsync();
+
+        var service = new HistoricalBacktestService(
+            dbContext,
+            NullLogger<HistoricalBacktestService>.Instance,
+            Options.Create(new PredictionSettings { ValueBetMinimumEdge = 0.03 }));
+
+        await service.RunNightlyBacktestAsync();
+
+        var summary = await dbContext.HistoricalBacktestSummaries.SingleAsync();
+        Assert.Equal(36, summary.SampleCount);
+        Assert.Equal(24, summary.PricedBetCount); // 12 synthetic excluded
+        Assert.Equal(12, summary.StakeableBetCount); // 12 negative-EV excluded
+        Assert.Equal(12, summary.RealClvSampleCount); // 12 cross-source close pairs excluded
+        Assert.Equal(12, summary.MovedClvSampleCount);
+        Assert.Equal(5.0, summary.AverageClvPercent, 2); // (2.10 / 2.00 - 1) * 100 = +5.0%
     }
 }

@@ -399,6 +399,7 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
             .Where(p => p.IsPromoted)
             .ToDictionaryAsync(p => p.Market, cancellationToken);
         var challengerProfiles = new List<MarketMlModelProfile>();
+        var candidateDiagnosticProfiles = new List<MarketMlModelProfile>();
         var rejectedShadowMarkets = new HashSet<PredictionMarket>();
 
         foreach (var market in targetMarkets)
@@ -453,6 +454,23 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
             if (improvement < MinimumShadowHoldoutImprovement || championCeilingExceeded)
             {
                 rejectedShadowMarkets.Add(market);
+                // Persist a lightweight Candidate diagnostic row (no model bytes) so Analytics displays
+                // all 8 markets with their actual holdout Brier & delta instead of hiding rejected markets.
+                candidateDiagnosticProfiles.Add(new MarketMlModelProfile
+                {
+                    Market = market,
+                    ModelBytes = [],
+                    TrainingSampleCount = training.Count,
+                    HoldoutSampleCount = holdout.Count,
+                    BaselineBrierScore = baselineBrier,
+                    CandidateBrierScore = candidateBrier,
+                    Improvement = improvement,
+                    IsPromoted = false,
+                    IsShadow = false,
+                    BaselineVersion = CurrentBaselineVersion,
+                    FeatureSchemaJson = _expectedFeatureSchemaJson,
+                    UpdatedAtUtc = DateTime.UtcNow
+                });
                 _logger.LogInformation(
                     "Skipping shadow challenger deployment for {Market}: holdout candidate Brier {Candidate:F4} vs baseline {Baseline:F4} (delta {Delta:+0.0000;-0.0000;0.0000}, floor {Floor:+0.0000;-0.0000;0.0000}).",
                     market,
@@ -487,9 +505,11 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
             .Concat(rejectedShadowMarkets)
             .Distinct()
             .ToList();
-        var existingChallengers = await _dbContext.MarketMlModelProfiles
-            .Where(p => p.IsShadow && marketsToReplace.Contains(p.Market))
+        var existingNonPromoted = await _dbContext.MarketMlModelProfiles
+            .Where(p => !p.IsPromoted && marketsToReplace.Contains(p.Market))
             .ToListAsync(cancellationToken);
+        var existingChallengers = existingNonPromoted.Where(p => p.IsShadow).ToList();
+        var existingCandidates = existingNonPromoted.Where(p => !p.IsShadow).ToList();
 
         // Preserve active shadow challengers that have not yet reached the promotion sample floor
         // (and are under 30 days old with a matching feature schema and baseline version) so weekly
@@ -505,24 +525,27 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
             .Select(existing => existing.Market)
             .ToHashSet();
 
-        var challengersToRemove = existingChallengers
+        var profilesToRemove = existingChallengers
             .Where(existing => !preservedMarkets.Contains(existing.Market))
+            .Concat(existingCandidates)
             .ToList();
-        var challengersToAdd = challengerProfiles
+        var profilesToAdd = challengerProfiles
             .Where(profile => !preservedMarkets.Contains(profile.Market))
+            .Concat(candidateDiagnosticProfiles.Where(profile => !activeChampionsByMarket.ContainsKey(profile.Market)))
             .ToList();
 
-        if (challengersToAdd.Count > 0 || challengersToRemove.Count > 0)
+        if (profilesToAdd.Count > 0 || profilesToRemove.Count > 0)
         {
-            _dbContext.MarketMlModelProfiles.RemoveRange(challengersToRemove);
-            await _dbContext.MarketMlModelProfiles.AddRangeAsync(challengersToAdd, cancellationToken);
+            _dbContext.MarketMlModelProfiles.RemoveRange(profilesToRemove);
+            await _dbContext.MarketMlModelProfiles.AddRangeAsync(profilesToAdd, cancellationToken);
             await _dbContext.SaveChangesAsync(cancellationToken);
             _challengerEngines = null;
         }
 
         _logger.LogInformation(
-            "Challenger ML training complete: replaced {ReplacedCount}, preserved in-progress {PreservedCount}.",
-            challengersToAdd.Count,
+            "Challenger ML training complete: replaced {ReplacedCount}, diagnostic candidates {CandidateCount}, preserved in-progress {PreservedCount}.",
+            challengerProfiles.Count(profile => !preservedMarkets.Contains(profile.Market)),
+            candidateDiagnosticProfiles.Count(profile => !activeChampionsByMarket.ContainsKey(profile.Market)),
             preservedMarkets.Count);
     }
 
@@ -584,6 +607,36 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
                     .ToDictionaryAsync(f => f.Id, cancellationToken)
                 : new Dictionary<int, ForecastObservation>();
 
+            // Fallback for superseded revision ForecastObservationIds that ScoreUpdater never settles:
+            // resolve outcome from the settled current-revision ForecastObservation for the same fixture/market/outcome.
+            var unresolvedFixtureKeys = unsettledEvals
+                .Where(e =>
+                    !string.IsNullOrWhiteSpace(e.FixtureKey) &&
+                    (!e.ForecastObservationId.HasValue ||
+                     !forecastsById.TryGetValue(e.ForecastObservationId.Value, out var f) ||
+                     !f.IsSettled ||
+                     !f.OutcomeOccurred.HasValue))
+                .Select(e => e.FixtureKey)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            var settledForecastsByKey = unresolvedFixtureKeys.Count > 0
+                ? (await _dbContext.ForecastObservations
+                    .AsNoTracking()
+                    .Where(f =>
+                        f.IsCurrentRevision &&
+                        f.IsSettled &&
+                        f.OutcomeOccurred != null &&
+                        unresolvedFixtureKeys.Contains(f.FixtureKey))
+                    .Select(f => new { f.FixtureKey, f.Market, f.PredictedOutcome, OutcomeOccurred = f.OutcomeOccurred!.Value })
+                    .ToListAsync(cancellationToken))
+                    .GroupBy(f => (
+                        FixtureKey: f.FixtureKey.Trim().ToLowerInvariant(),
+                        f.Market,
+                        Outcome: (f.PredictedOutcome ?? string.Empty).Trim().ToLowerInvariant()))
+                    .ToDictionary(g => g.Key, g => g.First().OutcomeOccurred)
+                : new Dictionary<(string FixtureKey, PredictionMarket Market, string Outcome), bool>();
+
             var predIds = unsettledEvals
                 .Where(e => !e.ForecastObservationId.HasValue && e.PredictionId > 0)
                 .Select(e => e.PredictionId)
@@ -597,17 +650,18 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
                 : new Dictionary<int, Prediction>();
 
             var settledCount = 0;
+            var staleOrphans = new List<ModelShadowEvaluation>();
+            var orphanCutoffUtc = DateTime.UtcNow.AddDays(-14);
+
             foreach (var eval in unsettledEvals)
             {
                 bool? outcomeOccurred = null;
-                if (eval.ForecastObservationId.HasValue)
+                if (eval.ForecastObservationId.HasValue &&
+                    forecastsById.TryGetValue(eval.ForecastObservationId.Value, out var forecast) &&
+                    forecast.IsSettled &&
+                    forecast.OutcomeOccurred.HasValue)
                 {
-                    if (forecastsById.TryGetValue(eval.ForecastObservationId.Value, out var forecast) &&
-                        forecast.IsSettled &&
-                        forecast.OutcomeOccurred.HasValue)
-                    {
-                        outcomeOccurred = forecast.OutcomeOccurred.Value;
-                    }
+                    outcomeOccurred = forecast.OutcomeOccurred.Value;
                 }
                 else if (eval.PredictionId > 0 &&
                          predictionsById.TryGetValue(eval.PredictionId, out var prediction) &&
@@ -616,9 +670,25 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
                 {
                     outcomeOccurred = string.Equals(prediction.ActualOutcome, eval.PredictedOutcome, StringComparison.OrdinalIgnoreCase);
                 }
+                else if (!string.IsNullOrWhiteSpace(eval.FixtureKey))
+                {
+                    var key = (
+                        FixtureKey: eval.FixtureKey.Trim().ToLowerInvariant(),
+                        eval.Market,
+                        Outcome: (eval.PredictedOutcome ?? string.Empty).Trim().ToLowerInvariant());
+                    if (settledForecastsByKey.TryGetValue(key, out var fallbackOutcome))
+                    {
+                        outcomeOccurred = fallbackOutcome;
+                    }
+                }
 
                 if (!outcomeOccurred.HasValue)
                 {
+                    if (eval.CapturedAtUtc < orphanCutoffUtc)
+                    {
+                        staleOrphans.Add(eval);
+                    }
+
                     continue;
                 }
 
@@ -631,10 +701,18 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
                 settledCount++;
             }
 
-            if (settledCount > 0)
+            if (staleOrphans.Count > 0)
+            {
+                _dbContext.ModelShadowEvaluations.RemoveRange(staleOrphans);
+            }
+
+            if (settledCount > 0 || staleOrphans.Count > 0)
             {
                 await _dbContext.SaveChangesAsync(cancellationToken);
-                _logger.LogInformation("Settled {Count} shadow model evaluations.", settledCount);
+                _logger.LogInformation(
+                    "Settled {Count} shadow model evaluation(s); purged {OrphanCount} stale unsettled orphan(s).",
+                    settledCount,
+                    staleOrphans.Count);
             }
         }
 
@@ -684,7 +762,7 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
             var champLosses = settledMarketEvals.Select(e => e.ChampionBrierLoss!.Value).ToList();
             var challLosses = settledMarketEvals.Select(e => e.ChallengerBrierLoss!.Value).ToList();
 
-            var gateResult = ModelPromotionGate.Evaluate(champLosses, challLosses);
+            var gateResult = ModelPromotionGate.EvaluateMeanLoss(champLosses, challLosses);
 
             shadowProfile.ShadowSampleCount = gateResult.SampleCount;
             shadowProfile.ShadowChampionBrierScore = gateResult.ChampionLoss;
@@ -700,6 +778,7 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
 
                 var currentChampion = await _dbContext.MarketMlModelProfiles
                     .FirstOrDefaultAsync(p => p.Market == market && p.IsPromoted, cancellationToken);
+                var previousLabel = currentChampion is not null ? "Champion (prev)" : "Ensemble";
                 if (currentChampion is not null)
                 {
                     _dbContext.MarketMlModelProfiles.Remove(currentChampion);
@@ -708,6 +787,18 @@ public sealed class MarketPredictionModelService : IMarketPredictionModelService
                 shadowProfile.IsPromoted = true;
                 shadowProfile.IsShadow = false;
                 shadowProfile.UpdatedAtUtc = DateTime.UtcNow;
+
+                _dbContext.PromotionHistories.Add(new PromotionHistory
+                {
+                    Market = market,
+                    ChangeType = "ML",
+                    PreviousValue = previousLabel,
+                    NewValue = "Champion",
+                    BaselineScore = gateResult.ChampionLoss,
+                    CandidateScore = gateResult.ChallengerLoss,
+                    Improvement = gateResult.Improvement,
+                    EffectiveAt = DateTime.UtcNow
+                });
 
                 _engines = null;
                 _challengerEngines = null;

@@ -135,6 +135,9 @@ namespace MatchPredictor.Infrastructure.Migrations
                     b.Property<int>("Market")
                         .HasColumnType("integer");
 
+                    b.Property<double?>("PromotionPValue")
+                        .HasColumnType("double precision");
+
                     b.Property<int>("TrainingSampleCount")
                         .HasColumnType("integer");
 
@@ -1018,6 +1021,15 @@ namespace MatchPredictor.Infrastructure.Migrations
                     b.Property<int>("LookbackDays")
                         .HasColumnType("integer");
 
+                    b.Property<int>("MovedClvSampleCount")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("PricedBetCount")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("RealClvSampleCount")
+                        .HasColumnType("integer");
+
                     b.Property<DateTime>("RunAtUtc")
                         .HasColumnType("timestamp with time zone");
 
@@ -1066,6 +1078,9 @@ namespace MatchPredictor.Infrastructure.Migrations
 
                     b.Property<int>("Market")
                         .HasColumnType("integer");
+
+                    b.Property<double?>("PromotionPValue")
+                        .HasColumnType("double precision");
 
                     b.Property<int>("TrainingSampleCount")
                         .HasColumnType("integer");

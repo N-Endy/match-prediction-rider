@@ -62,4 +62,34 @@ public class ModelPromotionGateTests
         Assert.True(ModelPromotionGate.NormalCdf(1.96) > 0.975 - 0.005);
         Assert.True(ModelPromotionGate.NormalCdf(-1.96) < 0.025 + 0.005);
     }
+
+    [Fact]
+    public void EvaluateMeanLoss_PromotesCalibratorThatReducesMeanBrier_EvenWhenMedianDiffIsSlightlyNegative()
+    {
+        // Skewed binary Brier scenario: 80% of rows lose 0.002, while 20% gain 0.015 (large tail fix).
+        // Rank sum W+ < meanW so Wilcoxon rejects (p > 0.99), while mean Brier improves by +0.0014 (p < 0.001).
+        var champ = new List<double>(400);
+        var chall = new List<double>(400);
+        for (var i = 0; i < 400; i++)
+        {
+            if (i % 5 != 0)
+            {
+                champ.Add(0.200);
+                chall.Add(0.202);
+            }
+            else
+            {
+                champ.Add(0.250);
+                chall.Add(0.235);
+            }
+        }
+
+        var wilcoxon = ModelPromotionGate.Evaluate(champ, chall, minSamples: 100);
+        var meanGate = ModelPromotionGate.EvaluateMeanLoss(champ, chall, minSamples: 100);
+
+        Assert.False(wilcoxon.ShouldPromote);
+        Assert.True(meanGate.ShouldPromote);
+        Assert.True(meanGate.Improvement > 0.001);
+        Assert.True(meanGate.PValue < 0.001);
+    }
 }

@@ -168,15 +168,18 @@ public sealed class ErrorAttributionService : IErrorAttributionService
             .ToList();
 
         var leaderboard = BuildLeaderboardRows(attributions);
+        // Keep Active Cold Pockets focused on actionable Market|League slices; ConfidenceBand and
+        // DisagreementBucket alerts are rendered in their own dedicated sections below.
         var coldPockets = slices
-            .Where(slice => slice.IsColdPocket)
+            .Where(slice => slice.IsColdPocket && slice.SliceDimension == SliceDimensionMarketLeague)
             .OrderBy(slice => slice.FlatStakeRoiPercent ?? 0.0)
             .ThenBy(slice => slice.CalibrationBias)
             .ToList();
 
         var confidenceBands = slices
             .Where(slice => slice.SliceDimension == SliceDimensionConfidenceBand)
-            .OrderBy(slice => slice.SliceKey)
+            .OrderBy(slice => ResolveConfidenceBandOrder(slice.SliceKey))
+            .ThenBy(slice => slice.SliceKey)
             .ToList();
 
         var disagreementBuckets = slices
@@ -506,11 +509,6 @@ public sealed class ErrorAttributionService : IErrorAttributionService
             return "OverconfidentVsBookmaker";
         }
 
-        if (!hasStatisticalSignal)
-        {
-            return "ThinStatisticalHistory";
-        }
-
         if (mlLoss.HasValue && bookmakerLoss.HasValue && (mlLoss.Value - bookmakerLoss.Value) >= 0.05)
         {
             return "MlSignalHurt";
@@ -519,6 +517,11 @@ public sealed class ErrorAttributionService : IErrorAttributionService
         if (statisticalLoss.HasValue && bookmakerLoss.HasValue && (statisticalLoss.Value - bookmakerLoss.Value) >= 0.05)
         {
             return "StatisticalSignalHurt";
+        }
+
+        if (!hasStatisticalSignal && !bookmakerLoss.HasValue)
+        {
+            return "ThinStatisticalHistory";
         }
 
         if (lineupAdjusted)
@@ -648,15 +651,17 @@ public sealed class ErrorAttributionService : IErrorAttributionService
         var marketLeagueSlices = slices
             .Where(s => s.SliceDimension == SliceDimensionMarketLeague && s.Market.HasValue)
             .ToList();
-        if (marketLeagueSlices.Count == 0)
+
+        var existingProfiles = await _dbContext.ColdPocketSuppressionProfiles
+            .ToListAsync(ct);
+        if (marketLeagueSlices.Count == 0 && existingProfiles.All(p => !p.IsSuppressed))
         {
             return;
         }
 
-        var existingProfiles = await _dbContext.ColdPocketSuppressionProfiles
-            .ToListAsync(ct);
         var profileByKey = existingProfiles
             .ToDictionary(p => (p.Market, p.League.Trim().ToLowerInvariant()));
+        var seenActiveSliceKeys = new HashSet<(PredictionMarket Market, string League)>();
         var promotions = new List<PromotionHistory>();
 
         foreach (var slice in marketLeagueSlices)
@@ -674,6 +679,7 @@ public sealed class ErrorAttributionService : IErrorAttributionService
                 continue;
             }
 
+            seenActiveSliceKeys.Add((market, league));
             profileByKey.TryGetValue((market, league), out var existing);
 
             if (slice.IsColdPocket)
@@ -733,10 +739,34 @@ public sealed class ErrorAttributionService : IErrorAttributionService
             }
             else if (existing is not null && existing.IsSuppressed)
             {
+                // Auto-expire low-volume leagues that dropped below the cold-pocket sample floor once
+                // cooldown has elapsed (unless a non-trivial subset n >= 5 is still severely biased).
+                var expiredLowVolume = slice.SampleCount < ColdPocketMinimumSamples &&
+                                       nowUtc >= existing.CooldownUntilUtc &&
+                                       !(slice.SampleCount >= 5 && slice.CalibrationBias < ColdPocketCalibrationBiasFloor);
+
                 var isHealthy = slice.CalibrationBias >= -0.02 &&
                                 (!slice.FlatStakeRoiPercent.HasValue || slice.FlatStakeRoiPercent.Value >= 0.0);
 
-                if (nowUtc >= existing.CooldownUntilUtc && isHealthy)
+                if (expiredLowVolume)
+                {
+                    var previousBoost = existing.ThresholdBoost;
+                    existing.IsSuppressed = false;
+                    existing.ThresholdBoost = 0.0;
+                    existing.BetslipPenalty = 0.0;
+                    existing.Reason = $"Expired after cooldown (low 30d volume n={slice.SampleCount} in {league})";
+                    promotions.Add(new PromotionHistory
+                    {
+                        Market = market,
+                        ChangeType = "ColdPocket",
+                        PreviousValue = $"Suppressed ({league})",
+                        NewValue = "Recovered (expired)",
+                        PreviousNumericValue = previousBoost,
+                        NewNumericValue = 0.0,
+                        EffectiveAt = nowUtc
+                    });
+                }
+                else if (nowUtc >= existing.CooldownUntilUtc && isHealthy)
                 {
                     existing.ConsecutiveHealthyRuns++;
                     if (existing.ConsecutiveHealthyRuns >= 2)
@@ -768,6 +798,44 @@ public sealed class ErrorAttributionService : IErrorAttributionService
                 existing.RecentCalibrationBias = slice.CalibrationBias;
                 existing.UpdatedAtUtc = nowUtc;
             }
+        }
+
+        // Auto-recover zombie suppressions for leagues that completely dropped out of the 30d window
+        // once their 7-day cooldown has elapsed so they do not stay permanently suppressed.
+        foreach (var stale in existingProfiles)
+        {
+            if (!stale.IsSuppressed)
+            {
+                continue;
+            }
+
+            var key = (stale.Market, stale.League.Trim().ToLowerInvariant());
+            if (seenActiveSliceKeys.Contains(key) || nowUtc < stale.CooldownUntilUtc)
+            {
+                continue;
+            }
+
+            var previousBoost = stale.ThresholdBoost;
+            stale.IsSuppressed = false;
+            stale.ThresholdBoost = 0.0;
+            stale.BetslipPenalty = 0.0;
+            stale.SampleCount = 0;
+            stale.RecentRoiPercent = null;
+            stale.RecentCalibrationBias = 0.0;
+            stale.ConsecutiveHealthyRuns = 0;
+            stale.Reason = $"Expired after cooldown (no 30d activity in {stale.League})";
+            stale.UpdatedAtUtc = nowUtc;
+
+            promotions.Add(new PromotionHistory
+            {
+                Market = stale.Market,
+                ChangeType = "ColdPocket",
+                PreviousValue = $"Suppressed ({stale.League})",
+                NewValue = "Recovered (expired)",
+                PreviousNumericValue = previousBoost,
+                NewNumericValue = 0.0,
+                EffectiveAt = nowUtc
+            });
         }
 
         if (promotions.Count > 0)
@@ -913,6 +981,18 @@ public sealed class ErrorAttributionService : IErrorAttributionService
             _ => "90-100%"
         };
     }
+
+    private static int ResolveConfidenceBandOrder(string sliceKey) =>
+        sliceKey switch
+        {
+            "<50%" => 0,
+            "50-60%" => 1,
+            "60-70%" => 2,
+            "70-80%" => 3,
+            "80-90%" => 4,
+            "90-100%" => 5,
+            _ => 99
+        };
 
     private static string ResolveDisagreementBucketKey(double gap)
     {

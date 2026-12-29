@@ -16,5 +16,8 @@ public class HistoricalBacktestSummary
     public int StakeableBetCount { get; set; }
     public double StakeableFlatStakeRoiPercent { get; set; }
     public double StakeableAverageClvPercent { get; set; }
+    public int PricedBetCount { get; set; }
+    public int RealClvSampleCount { get; set; }
+    public int MovedClvSampleCount { get; set; }
     public int LookbackDays { get; set; }
 }

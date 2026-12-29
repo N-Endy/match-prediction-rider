@@ -165,7 +165,7 @@ public class CalibrationServiceTests
             BaselineBrierScore = 0.230,
             ValidationBrierScore = 0.210,
             Improvement = 0.020,
-            IsRecommended = true,
+            IsRecommended = false,
             LastUpdated = now
         });
 
@@ -453,14 +453,16 @@ public class CalibrationServiceTests
         await using var context = new ApplicationDbContext(options);
         var now = DateTime.UtcNow;
 
-        // 600 settled observations spanning 0.15..0.85 where true probability follows a smooth continuous curve
-        // shifted from rawP — continuous Beta/Isotonic beats coarse 5%-bin Bucket consistently on validation (N=180).
-        for (var i = 0; i < 600; i++)
+        // 1200 settled observations spanning 0.15..0.85 where true probability follows a steep smooth
+        // logistic curve — continuous Beta captures intra-bucket slope and beats coarse 5%-bin Bucket
+        // significantly on validation (N=360) via the paired mean-Brier test.
+        for (var i = 0; i < 1200; i++)
         {
             var rawP = 0.15 + ((i % 70) * 0.01); // 0.15..0.84
-            var trueProb = Math.Clamp(0.08 + (rawP * 0.84), 0.05, 0.95);
+            var rawLogit = Math.Log(rawP / (1.0 - rawP));
+            var trueProb = Math.Clamp(1.0 / (1.0 + Math.Exp(-(2.4 * rawLogit + 0.35))), 0.03, 0.97);
             var occurred = ((i * 29) % 100) < (int)Math.Round(trueProb * 100);
-            var forecast = CreateForecast(now.AddHours(-600 + i), rawP, occurred, i);
+            var forecast = CreateForecast(now.AddHours(-1200 + i), rawP, occurred, i);
             forecast.Market = PredictionMarket.HomeWin;
             forecast.PredictedOutcome = "Home Win";
             context.ForecastObservations.Add(forecast);
@@ -474,8 +476,8 @@ public class CalibrationServiceTests
         var beta = await context.BetaCalibrationProfiles.SingleAsync(p => p.Market == PredictionMarket.HomeWin);
         var isotonic = await context.IsotonicCalibrationProfiles.SingleAsync(p => p.Market == PredictionMarket.HomeWin);
 
-        Assert.Equal(180, beta.ValidationSampleCount);
-        Assert.Equal(180, isotonic.ValidationSampleCount);
+        Assert.Equal(360, beta.ValidationSampleCount);
+        Assert.Equal(360, isotonic.ValidationSampleCount);
 
         // Verify regularized Isotonic knots stay strictly clamped within [0.02, 0.98]
         using var knotsDoc = System.Text.Json.JsonDocument.Parse(isotonic.KnotsJson);
@@ -485,11 +487,58 @@ public class CalibrationServiceTests
         Assert.NotEmpty(outputs);
         Assert.All(outputs, o => Assert.InRange(o, 0.02, 0.98));
 
-        // Verify paired Wilcoxon gate promotes Beta when it beats Bucket significantly even below the old 0.0025 bar
+        // Verify paired mean-loss gate promotes Beta when it beats Bucket significantly even below the old 0.0025 bar
         Assert.True(beta.Improvement > CalibrationService.MinimumBetaBrierImprovement,
             $"Expected positive Beta improvement > {CalibrationService.MinimumBetaBrierImprovement}, got {beta.Improvement:F5}");
         Assert.True(beta.IsRecommended,
-            $"Expected Beta to promote via paired Wilcoxon gate (delta={beta.Improvement:F5}, valN={beta.ValidationSampleCount}).");
+            $"Expected Beta to promote via paired mean-loss gate (delta={beta.Improvement:F5}, valN={beta.ValidationSampleCount}).");
+        Assert.NotNull(beta.PromotionPValue);
+        Assert.True(beta.PromotionPValue!.Value < 0.05);
+    }
+
+    [Fact]
+    public async Task RebuildProfilesAsync_CanonicalizesBothTeamsScoreToBttsYes_AndHoldoutGatesNoisyLeagues()
+    {
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString("N"))
+            .Options;
+
+        await using var context = new ApplicationDbContext(options);
+        var now = DateTime.UtcNow;
+
+        // 90 fixtures with BOTH "BTTS" and "No BTTS" observations for the same FixtureKey.
+        // Without canonicalization, No BTTS rows could collide with or pollute the BTTS Yes curve.
+        for (var i = 0; i < 90; i++)
+        {
+            var settledAt = now.AddDays(-90 + i);
+            var bttsOccurred = i % 2 == 0;
+            var rawYes = bttsOccurred ? 0.68 : 0.42;
+
+            var yesRow = CreateForecast(settledAt, rawYes, bttsOccurred, i);
+            yesRow.Market = PredictionMarket.BothTeamsScore;
+            yesRow.PredictedOutcome = "BTTS";
+            yesRow.League = "Noisy League";
+
+            var noRow = CreateForecast(settledAt, 1.0 - rawYes, !bttsOccurred, i);
+            noRow.Market = PredictionMarket.BothTeamsScore;
+            noRow.PredictedOutcome = "No BTTS";
+            noRow.League = "Noisy League";
+
+            context.ForecastObservations.AddRange(yesRow, noRow);
+        }
+
+        await context.SaveChangesAsync();
+
+        var service = new CalibrationService(context);
+        await service.RebuildProfilesAsync();
+
+        var totalBucketCount = await context.MarketCalibrationProfiles
+            .Where(p => p.Market == PredictionMarket.BothTeamsScore)
+            .SumAsync(p => p.ObservationCount);
+        Assert.Equal(90, totalBucketCount);
+
+        // Noisy League has zero league-specific residual over the global calibrator -> holdout gate must NOT persist an override
+        Assert.False(await context.LeagueCalibrationProfiles.AnyAsync(p => p.League == "noisy league"));
     }
 
     private static ForecastObservation CreateForecast(

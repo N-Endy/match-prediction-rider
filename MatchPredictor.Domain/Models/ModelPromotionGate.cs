@@ -155,6 +155,150 @@ public static class ModelPromotionGate
     }
 
     /// <summary>
+    /// Evaluates whether <paramref name="challengerLosses"/> achieves a statistically significant
+    /// reduction in mean loss (e.g., Brier score) versus <paramref name="championLosses"/> using
+    /// a one-tailed weighted paired Diebold-Mariano / z-test on paired differences
+    /// d_i = champion_i - challenger_i with Kish effective sample size n_eff = (sum w)^2 / sum(w^2).
+    /// Unlike Wilcoxon signed-rank (which tests the median difference and can reject smooth
+    /// calibrators on skewed binary squared errors), this directly tests E[d] &gt; 0.
+    /// </summary>
+    public static ModelPromotionGateResult EvaluateMeanLoss(
+        IReadOnlyList<double> championLosses,
+        IReadOnlyList<double> challengerLosses,
+        IReadOnlyList<double>? weights = null,
+        int minSamples = DefaultMinimumSampleCount,
+        double alpha = DefaultAlpha)
+    {
+        ArgumentNullException.ThrowIfNull(championLosses);
+        ArgumentNullException.ThrowIfNull(challengerLosses);
+
+        if (championLosses.Count != challengerLosses.Count)
+        {
+            throw new ArgumentException("Champion and challenger loss collections must have equal sample counts.");
+        }
+
+        if (weights is not null && weights.Count != championLosses.Count)
+        {
+            throw new ArgumentException("Weights collection must match loss collection length.");
+        }
+
+        var n = championLosses.Count;
+        if (n == 0)
+        {
+            return new ModelPromotionGateResult(
+                ShouldPromote: false,
+                PValue: 1.0,
+                ChampionLoss: 0.0,
+                ChallengerLoss: 0.0,
+                Improvement: 0.0,
+                SampleCount: 0,
+                TestStatistic: 0.0,
+                Summary: $"Insufficient samples: 0 < {minSamples} required.");
+        }
+
+        var sumW = 0.0;
+        var sumW2 = 0.0;
+        var weightedChamp = 0.0;
+        var weightedChall = 0.0;
+        var diffs = new double[n];
+        var effectiveWeights = new double[n];
+
+        for (var i = 0; i < n; i++)
+        {
+            var w = weights is not null ? Math.Max(weights[i], 1e-6) : 1.0;
+            effectiveWeights[i] = w;
+            sumW += w;
+            sumW2 += w * w;
+            weightedChamp += w * championLosses[i];
+            weightedChall += w * challengerLosses[i];
+            diffs[i] = championLosses[i] - challengerLosses[i];
+        }
+
+        var champMean = weightedChamp / Math.Max(sumW, 1e-12);
+        var challMean = weightedChall / Math.Max(sumW, 1e-12);
+        var meanDiff = champMean - challMean;
+
+        if (n < minSamples)
+        {
+            return new ModelPromotionGateResult(
+                ShouldPromote: false,
+                PValue: 1.0,
+                ChampionLoss: champMean,
+                ChallengerLoss: challMean,
+                Improvement: meanDiff,
+                SampleCount: n,
+                TestStatistic: 0.0,
+                Summary: $"Insufficient samples: {n} < {minSamples} required.");
+        }
+
+        if (meanDiff <= 0)
+        {
+            return new ModelPromotionGateResult(
+                ShouldPromote: false,
+                PValue: 1.0,
+                ChampionLoss: champMean,
+                ChallengerLoss: challMean,
+                Improvement: meanDiff,
+                SampleCount: n,
+                TestStatistic: 0.0,
+                Summary: $"Challenger mean loss ({challMean:F4}) did not beat champion mean loss ({champMean:F4}).");
+        }
+
+        var nEff = (sumW * sumW) / Math.Max(sumW2, 1e-12);
+        if (nEff <= 1.0)
+        {
+            return new ModelPromotionGateResult(
+                ShouldPromote: false,
+                PValue: 1.0,
+                ChampionLoss: champMean,
+                ChallengerLoss: challMean,
+                Improvement: meanDiff,
+                SampleCount: n,
+                TestStatistic: 0.0,
+                Summary: "Effective sample size too small for paired mean-loss test.");
+        }
+
+        var weightedSqDev = 0.0;
+        for (var i = 0; i < n; i++)
+        {
+            var centered = diffs[i] - meanDiff;
+            weightedSqDev += effectiveWeights[i] * centered * centered;
+        }
+
+        var weightedVar = (weightedSqDev / Math.Max(sumW, 1e-12)) * (nEff / (nEff - 1.0));
+        if (weightedVar <= 1e-15)
+        {
+            return new ModelPromotionGateResult(
+                ShouldPromote: true,
+                PValue: 0.0,
+                ChampionLoss: champMean,
+                ChallengerLoss: challMean,
+                Improvement: meanDiff,
+                SampleCount: n,
+                TestStatistic: double.PositiveInfinity,
+                Summary: $"Challenger consistently beat champion: improvement = {meanDiff:F4}, p-value = 0.0000, N = {n}.");
+        }
+
+        var standardError = Math.Sqrt(weightedVar / nEff);
+        var z = meanDiff / standardError;
+        var pValue = Math.Clamp(1.0 - NormalCdf(z), 0.0, 1.0);
+        var shouldPromote = pValue < alpha && meanDiff > 0;
+        var summary = shouldPromote
+            ? $"Challenger cleared mean-loss gate: improvement = {meanDiff:F4}, p-value = {pValue:F4} (< {alpha:F2}), N = {n} (n_eff = {nEff:F0})."
+            : $"Promotion rejected: mean improvement = {meanDiff:F4}, p-value = {pValue:F4} (threshold = {alpha:F2}), N = {n}.";
+
+        return new ModelPromotionGateResult(
+            ShouldPromote: shouldPromote,
+            PValue: pValue,
+            ChampionLoss: champMean,
+            ChallengerLoss: challMean,
+            Improvement: meanDiff,
+            SampleCount: n,
+            TestStatistic: z,
+            Summary: summary);
+    }
+
+    /// <summary>
     /// Cumulative distribution function for standard normal distribution N(0, 1).
     /// </summary>
     public static double NormalCdf(double z)

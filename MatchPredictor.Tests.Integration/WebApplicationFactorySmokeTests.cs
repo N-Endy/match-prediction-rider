@@ -389,8 +389,8 @@ public class WebApplicationFactorySmokeTests
         Assert.Contains("42/100 settled live", html);
         Assert.Contains("Live Champ Brier</span><strong>0.1900</strong>", html);
         Assert.Contains("Live Shadow Brier</span><strong>0.1820</strong>", html);
-        Assert.Contains("Cleared Wilcoxon p &lt; 0.05", html);
-        Assert.Contains("Gate: &gt; +0.00015 &amp; p &lt; 0.05", html);
+        Assert.Contains("Cleared paired Brier p &lt; 0.05", html);
+        Assert.Contains("Gate: &gt; +0.0003 &amp; p &lt; 0.05", html);
         Assert.Contains("1X2-Derived", html);
         Assert.Contains("Threshold boost &#x2B;0.04, betslip penalty 15 (7d cooldown)", html);
         Assert.Contains("Dampened 0.5x", html);

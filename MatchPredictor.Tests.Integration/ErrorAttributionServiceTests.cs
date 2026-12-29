@@ -752,4 +752,96 @@ public class ErrorAttributionServiceTests
             summary.SignalLeaderboard.ToList().IndexOf(bookmakerRow) <
             summary.SignalLeaderboard.ToList().IndexOf(blendedRow));
     }
+
+    [Fact]
+    public async Task RunNightlyAttributionAsync_ExpiresZombieColdPockets_SeparatesMarketLeagueColdPockets_AndSortsConfidenceBands()
+    {
+        await using var context = CreateContext();
+        var today = DateTimeProvider.GetLocalDate();
+        var nowUtc = DateTime.UtcNow;
+
+        // Zombie suppression for a league with ZERO activity in the last 30 days and elapsed cooldown
+        context.ColdPocketSuppressionProfiles.Add(new ColdPocketSuppressionProfile
+        {
+            Market = PredictionMarket.BothTeamsScore,
+            League = "england - fa cup",
+            IsSuppressed = true,
+            ThresholdBoost = 0.04,
+            BetslipPenalty = 15.0,
+            SampleCount = 20,
+            TriggeredAtUtc = nowUtc.AddDays(-20),
+            CooldownUntilUtc = nowUtc.AddDays(-13),
+            Reason = "Old cold pocket"
+        });
+
+        // 16 losing Draw picks at <50% confidence (creates ConfidenceBand cold pocket too)
+        for (var i = 0; i < 16; i++)
+        {
+            context.ForecastObservations.Add(new ForecastObservation
+            {
+                Id = 1200 + i,
+                MatchLocalDate = today.AddDays(-2),
+                MatchDateTime = nowUtc.AddDays(-2),
+                FixtureKey = $"fx-band-{i}",
+                League = "Premier League",
+                HomeTeam = $"Home{i}",
+                AwayTeam = $"Away{i}",
+                Market = PredictionMarket.Draw,
+                PredictedOutcome = "Draw",
+                RawProbability = 0.35,
+                CorrectedProbability = 0.35,
+                CalibratedProbability = 0.35,
+                OutcomeOccurred = false,
+                IsPublished = true,
+                IsSettled = true,
+                IsCurrentRevision = true,
+                PredictionRunId = Guid.NewGuid(),
+                CreatedAt = nowUtc.AddDays(-2),
+                SettledAt = nowUtc.AddDays(-1),
+                FeatureContributionsJson = "{}"
+            });
+        }
+
+        // 1 high-confidence pick in 80-90% band to verify <50% sorts before 80-90%
+        context.ForecastObservations.Add(new ForecastObservation
+        {
+            Id = 1250,
+            MatchLocalDate = today.AddDays(-2),
+            MatchDateTime = nowUtc.AddDays(-2),
+            FixtureKey = "fx-band-high",
+            League = "Premier League",
+            HomeTeam = "HighHome",
+            AwayTeam = "HighAway",
+            Market = PredictionMarket.Over15Goals,
+            PredictedOutcome = "Over 1.5",
+            RawProbability = 0.85,
+            CorrectedProbability = 0.85,
+            CalibratedProbability = 0.85,
+            OutcomeOccurred = true,
+            IsPublished = true,
+            IsSettled = true,
+            IsCurrentRevision = true,
+            PredictionRunId = Guid.NewGuid(),
+            CreatedAt = nowUtc.AddDays(-2),
+            SettledAt = nowUtc.AddDays(-1),
+            FeatureContributionsJson = "{}"
+        });
+
+        await context.SaveChangesAsync();
+
+        var service = new ErrorAttributionService(context, NullLogger<ErrorAttributionService>.Instance);
+        await service.RunNightlyAttributionAsync();
+
+        var zombie = await context.ColdPocketSuppressionProfiles
+            .SingleAsync(p => p.League == "england - fa cup");
+        Assert.False(zombie.IsSuppressed);
+        Assert.Equal(0.0, zombie.ThresholdBoost);
+
+        var summary = await service.GetSelfAwarenessSummaryAsync(30);
+        // Active Cold Pockets must ONLY contain MarketLeague slices (never ConfidenceBand or DisagreementBucket)
+        Assert.All(summary.ColdPockets, p => Assert.Equal(ErrorAttributionService.SliceDimensionMarketLeague, p.SliceDimension));
+        // Confidence bands must sort numerically: <50% before 80-90%
+        Assert.Equal("<50%", summary.ConfidenceBands[0].SliceKey);
+        Assert.Equal("80-90%", summary.ConfidenceBands[^1].SliceKey);
+    }
 }

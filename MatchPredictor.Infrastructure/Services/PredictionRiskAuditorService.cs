@@ -48,9 +48,8 @@ public sealed class PredictionRiskAuditorService : IPredictionRiskAuditorService
 
         var (awareness, memory) = await LoadSelfAwarenessContextAsync(cancellationToken);
 
-        var batches = publishedCandidates
-            .Take(MaxCandidatesPerRun)
-            .Chunk(MaxCandidatesPerBatch);
+        var selectedCandidates = SelectStratifiedCandidates(publishedCandidates, MaxCandidatesPerRun);
+        var batches = selectedCandidates.Chunk(MaxCandidatesPerBatch);
 
         foreach (var batch in batches)
         {
@@ -66,6 +65,54 @@ public sealed class PredictionRiskAuditorService : IPredictionRiskAuditorService
                 _logger.LogWarning(ex, "Prediction risk audit batch failed; publish flow was not affected.");
             }
         }
+    }
+
+    /// <summary>
+    /// Selects up to <paramref name="maxCount"/> candidates evenly across all active markets using
+    /// round-robin stratification (prioritizing borderline picks closest to each market's threshold
+    /// first) so later-generated markets (Over 1.5, Double Chance, Over 0.5 HT) are not starved.
+    /// </summary>
+    internal static IReadOnlyList<PredictionCandidate> SelectStratifiedCandidates(
+        IReadOnlyCollection<PredictionCandidate> publishedCandidates,
+        int maxCount)
+    {
+        if (publishedCandidates.Count <= maxCount)
+        {
+            return publishedCandidates.ToList();
+        }
+
+        var queues = publishedCandidates
+            .GroupBy(c => c.PredictionCategory ?? string.Empty, StringComparer.OrdinalIgnoreCase)
+            .Select(group => new Queue<PredictionCandidate>(
+                group.OrderBy(c => c.CalibratedProbability - c.ThresholdUsed)))
+            .ToList();
+
+        var selected = new List<PredictionCandidate>(maxCount);
+        while (selected.Count < maxCount)
+        {
+            var addedThisRound = false;
+            foreach (var queue in queues)
+            {
+                if (queue.Count == 0)
+                {
+                    continue;
+                }
+
+                selected.Add(queue.Dequeue());
+                addedThisRound = true;
+                if (selected.Count >= maxCount)
+                {
+                    break;
+                }
+            }
+
+            if (!addedThisRound)
+            {
+                break;
+            }
+        }
+
+        return selected;
     }
 
     private async Task<(SelfAwarenessSummaryDto? Awareness, TipsterEpisodicMemoryDto? Memory)> LoadSelfAwarenessContextAsync(

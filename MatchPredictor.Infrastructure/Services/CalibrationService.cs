@@ -12,12 +12,17 @@ public class CalibrationService : ICalibrationService
 {
     private const double BucketSize = 0.05;
     private const int MinimumBetaSampleCount = 40;
-    private const int MinimumLeagueSegmentSampleCount = 40;
+    private const int MinimumLeagueSegmentSampleCount = 80;
+    private const int MinimumLeagueTrainingSampleCount = 55;
+    private const int MinimumLeagueHoldoutSampleCount = 25;
+    private const double LeagueShrinkagePriorWeight = 100.0;
+    private const double MinimumLeagueHoldoutBrierImprovement = 0.0005;
     private const int RebuildWindowDays = 120;
     private const double RecencyHalfLifeDays = 30.0;
-    private const double MaxLeagueLogitAdjustment = 0.25;
-    internal const double MinimumBetaBrierImprovement = 0.0001;
-    internal const double MinimumIsotonicBrierImprovement = 0.00015;
+    private const double MaxLeagueLogitAdjustment = 0.20;
+    internal const double MinimumBetaBrierImprovement = 0.0002;
+    internal const double MinimumIsotonicBrierImprovement = 0.0003;
+    private const double IncumbentRetentionAlpha = 0.10;
     private const double SmallSampleFallbackBrierImprovement = 0.0025;
     private const double MinValidInputProbability = 0.001;
     private const double MaxValidInputProbability = 0.999;
@@ -146,7 +151,8 @@ public class CalibrationService : ICalibrationService
                 p.OutcomeOccurred != null &&
                 (p.SettledAt ?? p.CreatedAt) >= DateTime.UtcNow.AddDays(-RebuildWindowDays))
             .ToListAsync();
-        var pointInTimeForecasts = PointInTimeBacktestingSelector.SelectForecasts(settledForecasts)
+        var canonicalForecasts = CanonicalizeCalibrationForecasts(settledForecasts);
+        var pointInTimeForecasts = PointInTimeBacktestingSelector.SelectForecasts(canonicalForecasts)
             .Where(forecast => ActiveCalibrationMarkets.Contains(forecast.Market) && !IsZeroSignalArtifact(forecast))
             .ToList();
 
@@ -186,8 +192,8 @@ public class CalibrationService : ICalibrationService
             })
             .ToList();
 
-        var betaProfiles = BuildBetaCalibrationProfiles(pointInTimeForecasts);
-        var isotonicProfiles = BuildIsotonicCalibrationProfiles(pointInTimeForecasts, betaProfiles);
+        var betaProfiles = BuildBetaCalibrationProfiles(pointInTimeForecasts, previousCalibratorByMarket);
+        var isotonicProfiles = BuildIsotonicCalibrationProfiles(pointInTimeForecasts, betaProfiles, previousCalibratorByMarket);
         var promotionHistory = BuildPromotionHistory(previousCalibratorByMarket, betaProfiles, isotonicProfiles);
 
         try
@@ -228,7 +234,11 @@ public class CalibrationService : ICalibrationService
         var existingLeague = await _dbContext.LeagueCalibrationProfiles.ToListAsync();
         _dbContext.LeagueCalibrationProfiles.RemoveRange(existingLeague);
 
-        var leagueProfiles = BuildLeagueCalibrationProfiles(pointInTimeForecasts);
+        var leagueProfiles = BuildLeagueCalibrationProfiles(
+            pointInTimeForecasts,
+            rebuiltProfiles,
+            betaProfiles,
+            isotonicProfiles);
         await _dbContext.LeagueCalibrationProfiles.AddRangeAsync(leagueProfiles);
 
         if (promotionHistory.Count > 0)
@@ -245,45 +255,147 @@ public class CalibrationService : ICalibrationService
     }
 
     private static List<LeagueCalibrationProfile> BuildLeagueCalibrationProfiles(
-        IReadOnlyCollection<ForecastObservation> forecasts)
+        IReadOnlyCollection<ForecastObservation> forecasts,
+        IReadOnlyCollection<MarketCalibrationProfile> bucketProfiles,
+        IReadOnlyCollection<BetaCalibrationProfile> betaProfiles,
+        IReadOnlyCollection<IsotonicCalibrationProfile> isotonicProfiles)
     {
         var profiles = new List<LeagueCalibrationProfile>();
         var nowUtc = DateTime.UtcNow;
+
+        var isotonicKnotsByMarket = isotonicProfiles
+            .Where(p => p.IsRecommended)
+            .ToDictionary(p => p.Market, p => DeserializeKnots(p.KnotsJson));
+        var betaByMarket = betaProfiles
+            .Where(p => p.IsRecommended)
+            .ToDictionary(p => p.Market);
+        var bucketsByMarket = bucketProfiles
+            .GroupBy(p => p.Market)
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        double ApplyGlobalCalibrator(PredictionMarket market, double input)
+        {
+            if (isotonicKnotsByMarket.TryGetValue(market, out var knots) && knots.Count > 0)
+            {
+                return IsotonicRegression.Apply(input, knots);
+            }
+
+            if (betaByMarket.TryGetValue(market, out var beta))
+            {
+                return ApplyBetaCalibration(input, beta.Alpha, beta.Beta, beta.Gamma);
+            }
+
+            if (bucketsByMarket.TryGetValue(market, out var marketBuckets))
+            {
+                return CalibrateWithBucket(input, marketBuckets);
+            }
+
+            return input;
+        }
+
         foreach (var group in forecasts
                      .Where(forecast => !string.IsNullOrWhiteSpace(forecast.League))
                      .GroupBy(forecast => (forecast.Market, League: NormalizeLeagueKey(forecast.League))))
         {
-            if (group.Count() < MinimumLeagueSegmentSampleCount)
+            var ordered = group
+                .OrderBy(forecast => forecast.SettledAt ?? forecast.CreatedAt)
+                .ToList();
+            if (ordered.Count < MinimumLeagueSegmentSampleCount)
             {
                 continue;
             }
 
-            var weightedPredicted = 0.0;
-            var weightedOutcome = 0.0;
-            var totalWeight = 0.0;
-            foreach (var forecast in group)
+            var splitIndex = Math.Clamp(
+                (int)Math.Round(ordered.Count * 0.7),
+                MinimumLeagueTrainingSampleCount,
+                ordered.Count - MinimumLeagueHoldoutSampleCount);
+            if (splitIndex < MinimumLeagueTrainingSampleCount ||
+                ordered.Count - splitIndex < MinimumLeagueHoldoutSampleCount)
+            {
+                continue;
+            }
+
+            var training = ordered.Take(splitIndex).ToList();
+            var holdout = ordered.Skip(splitIndex).ToList();
+
+            var trainWeightedPredicted = 0.0;
+            var trainWeightedOutcome = 0.0;
+            var trainTotalWeight = 0.0;
+            foreach (var forecast in training)
             {
                 var weight = CalculateRecencyWeight(forecast.SettledAt ?? forecast.CreatedAt);
-                var predicted = Math.Clamp(GetCalibrationInput(forecast), 0.02, 0.98);
-                weightedPredicted += predicted * weight;
-                weightedOutcome += (forecast.OutcomeOccurred == true ? 1.0 : 0.0) * weight;
-                totalWeight += weight;
+                var globalCal = Math.Clamp(ApplyGlobalCalibrator(group.Key.Market, GetCalibrationInput(forecast)), 0.02, 0.98);
+                trainWeightedPredicted += globalCal * weight;
+                trainWeightedOutcome += (forecast.OutcomeOccurred == true ? 1.0 : 0.0) * weight;
+                trainTotalWeight += weight;
             }
 
-            if (totalWeight <= 0)
+            if (trainTotalWeight <= 0)
             {
                 continue;
             }
 
-            var meanPredicted = weightedPredicted / totalWeight;
-            var empiricalRate = weightedOutcome / totalWeight;
-            var adjustment = ToLogit(empiricalRate) - ToLogit(meanPredicted);
+            var trainMeanPredicted = trainWeightedPredicted / trainTotalWeight;
+            var trainEmpiricalRate = trainWeightedOutcome / trainTotalWeight;
+            var rawTrainAdjustment = ToLogit(trainEmpiricalRate) - ToLogit(trainMeanPredicted);
+            var trainShrinkage = trainTotalWeight / (trainTotalWeight + LeagueShrinkagePriorWeight);
+            var candidateAdjustment = Math.Clamp(rawTrainAdjustment * trainShrinkage, -MaxLeagueLogitAdjustment, MaxLeagueLogitAdjustment);
+
+            // Chronological holdout gate: only persist league logit overrides that genuinely
+            // reduce out-of-sample Brier on top of the active global calibrator.
+            var holdoutWeight = 0.0;
+            var holdoutBaseSum = 0.0;
+            var holdoutAdjSum = 0.0;
+            foreach (var forecast in holdout)
+            {
+                var weight = CalculateRecencyWeight(forecast.SettledAt ?? forecast.CreatedAt);
+                var globalCal = Math.Clamp(ApplyGlobalCalibrator(group.Key.Market, GetCalibrationInput(forecast)), 0.02, 0.98);
+                var adjusted = ApplyLeagueLogitAdjustment(globalCal, candidateAdjustment);
+                var outcome = forecast.OutcomeOccurred == true;
+                holdoutBaseSum += SquaredError(globalCal, outcome) * weight;
+                holdoutAdjSum += SquaredError(adjusted, outcome) * weight;
+                holdoutWeight += weight;
+            }
+
+            if (holdoutWeight <= 0)
+            {
+                continue;
+            }
+
+            var holdoutImprovement = (holdoutBaseSum - holdoutAdjSum) / holdoutWeight;
+            if (holdoutImprovement < MinimumLeagueHoldoutBrierImprovement)
+            {
+                continue;
+            }
+
+            // Re-estimate the shrunk adjustment on the full window for deployment once holdout clears.
+            var fullWeightedPredicted = 0.0;
+            var fullWeightedOutcome = 0.0;
+            var fullTotalWeight = 0.0;
+            foreach (var forecast in ordered)
+            {
+                var weight = CalculateRecencyWeight(forecast.SettledAt ?? forecast.CreatedAt);
+                var globalCal = Math.Clamp(ApplyGlobalCalibrator(group.Key.Market, GetCalibrationInput(forecast)), 0.02, 0.98);
+                fullWeightedPredicted += globalCal * weight;
+                fullWeightedOutcome += (forecast.OutcomeOccurred == true ? 1.0 : 0.0) * weight;
+                fullTotalWeight += weight;
+            }
+
+            if (fullTotalWeight <= 0)
+            {
+                continue;
+            }
+
+            var fullRawAdjustment = ToLogit(fullWeightedOutcome / fullTotalWeight) - ToLogit(fullWeightedPredicted / fullTotalWeight);
+            var fullShrinkage = fullTotalWeight / (fullTotalWeight + LeagueShrinkagePriorWeight);
+            var deployedAdjustment = Math.Clamp(fullRawAdjustment * fullShrinkage, -MaxLeagueLogitAdjustment, MaxLeagueLogitAdjustment);
+
             profiles.Add(new LeagueCalibrationProfile
             {
                 Market = group.Key.Market,
                 League = group.Key.League,
-                LogitAdjustment = Math.Clamp(adjustment, -MaxLeagueLogitAdjustment, MaxLeagueLogitAdjustment),
-                SampleCount = group.Count(),
+                LogitAdjustment = deployedAdjustment,
+                SampleCount = ordered.Count,
                 LastUpdated = nowUtc
             });
         }
@@ -307,11 +419,16 @@ public class CalibrationService : ICalibrationService
 
     private static List<IsotonicCalibrationProfile> BuildIsotonicCalibrationProfiles(
         IReadOnlyCollection<ForecastObservation> settledForecasts,
-        IReadOnlyCollection<BetaCalibrationProfile> betaProfiles)
+        IReadOnlyCollection<BetaCalibrationProfile> betaProfiles,
+        IReadOnlyDictionary<PredictionMarket, string> previousCalibratorByMarket)
     {
         return settledForecasts
             .GroupBy(forecast => forecast.Market)
-            .Select(group => BuildIsotonicProfile(group.Key, group.OrderBy(forecast => forecast.SettledAt ?? forecast.CreatedAt).ToList(), betaProfiles))
+            .Select(group => BuildIsotonicProfile(
+                group.Key,
+                group.OrderBy(forecast => forecast.SettledAt ?? forecast.CreatedAt).ToList(),
+                betaProfiles,
+                previousCalibratorByMarket.TryGetValue(group.Key, out var prev) && string.Equals(prev, "Isotonic", StringComparison.Ordinal)))
             .Where(profile => profile != null)
             .Cast<IsotonicCalibrationProfile>()
             .ToList();
@@ -320,7 +437,8 @@ public class CalibrationService : ICalibrationService
     private static IsotonicCalibrationProfile? BuildIsotonicProfile(
         PredictionMarket market,
         IReadOnlyList<ForecastObservation> forecasts,
-        IReadOnlyCollection<BetaCalibrationProfile> betaProfiles)
+        IReadOnlyCollection<BetaCalibrationProfile> betaProfiles,
+        bool isIncumbent)
     {
         if (forecasts.Count < MinimumBetaSampleCount)
         {
@@ -362,6 +480,7 @@ public class CalibrationService : ICalibrationService
         var validationWeight = validation.Sum(item => item.Weight);
         var baselineLosses = new List<double>(validation.Count);
         var isotonicLosses = new List<double>(validation.Count);
+        var validationWeights = new List<double>(validation.Count);
         var weightedBaselineSum = 0.0;
         var weightedIsotonicSum = 0.0;
         foreach (var item in validation)
@@ -370,24 +489,27 @@ public class CalibrationService : ICalibrationService
                 ? ApplyBetaCalibration(item.RawProbability, betaParams.alpha, betaParams.beta, betaParams.gamma)
                 : CalibrateWithBucket(item.RawProbability, trainingBucketProfiles);
             var isoProb = IsotonicRegression.Apply(item.RawProbability, trainingKnots);
-            var baseLoss = SquaredError(baseProb, item.Outcome) * item.Weight;
-            var isoLoss = SquaredError(isoProb, item.Outcome) * item.Weight;
-            baselineLosses.Add(baseLoss);
-            isotonicLosses.Add(isoLoss);
-            weightedBaselineSum += baseLoss;
-            weightedIsotonicSum += isoLoss;
+            var rawBaseLoss = SquaredError(baseProb, item.Outcome);
+            var rawIsoLoss = SquaredError(isoProb, item.Outcome);
+            baselineLosses.Add(rawBaseLoss);
+            isotonicLosses.Add(rawIsoLoss);
+            validationWeights.Add(item.Weight);
+            weightedBaselineSum += rawBaseLoss * item.Weight;
+            weightedIsotonicSum += rawIsoLoss * item.Weight;
         }
 
         var baselineBrier = validationWeight <= 0 ? 0.0 : weightedBaselineSum / validationWeight;
         var isotonicBrier = validationWeight <= 0 ? 0.0 : weightedIsotonicSum / validationWeight;
         var improvement = baselineBrier - isotonicBrier;
-        var shouldPromote = ShouldPromoteCalibrator(
+        var (shouldPromote, promotionPValue) = EvaluateCalibratorPromotion(
             baselineLosses,
             isotonicLosses,
+            validationWeights,
             improvement,
             isotonicBrier,
             baselineBrier,
-            MinimumIsotonicBrierImprovement);
+            MinimumIsotonicBrierImprovement,
+            isIncumbent);
         var deployedKnots = IsotonicRegression.FitRegularized(forecasts
             .Select(forecast => (
                 RawProbability: GetCalibrationInput(forecast),
@@ -404,6 +526,7 @@ public class CalibrationService : ICalibrationService
             BaselineBrierScore = baselineBrier,
             ValidationBrierScore = isotonicBrier,
             Improvement = improvement,
+            PromotionPValue = promotionPValue,
             IsRecommended = shouldPromote,
             LastUpdated = DateTime.UtcNow
         };
@@ -429,13 +552,16 @@ public class CalibrationService : ICalibrationService
         }
     }
 
-    private static List<BetaCalibrationProfile> BuildBetaCalibrationProfiles(IReadOnlyCollection<ForecastObservation> settledForecasts)
+    private static List<BetaCalibrationProfile> BuildBetaCalibrationProfiles(
+        IReadOnlyCollection<ForecastObservation> settledForecasts,
+        IReadOnlyDictionary<PredictionMarket, string> previousCalibratorByMarket)
     {
         return settledForecasts
             .GroupBy(forecast => forecast.Market)
-            .Select(group => BuildBetaProfile(group.Key, group
-                .OrderBy(forecast => forecast.SettledAt ?? forecast.CreatedAt)
-                .ToList()))
+            .Select(group => BuildBetaProfile(
+                group.Key,
+                group.OrderBy(forecast => forecast.SettledAt ?? forecast.CreatedAt).ToList(),
+                previousCalibratorByMarket.TryGetValue(group.Key, out var prev) && string.Equals(prev, "Beta", StringComparison.Ordinal)))
             .Where(profile => profile != null)
             .Cast<BetaCalibrationProfile>()
             .ToList();
@@ -512,7 +638,10 @@ public class CalibrationService : ICalibrationService
         return history;
     }
 
-    private static BetaCalibrationProfile? BuildBetaProfile(PredictionMarket market, IReadOnlyList<ForecastObservation> forecasts)
+    private static BetaCalibrationProfile? BuildBetaProfile(
+        PredictionMarket market,
+        IReadOnlyList<ForecastObservation> forecasts,
+        bool isIncumbent)
     {
         if (forecasts.Count < MinimumBetaSampleCount)
         {
@@ -550,30 +679,34 @@ public class CalibrationService : ICalibrationService
         var validationWeight = validation.Sum(item => item.Weight);
         var baselineLosses = new List<double>(validation.Count);
         var betaLosses = new List<double>(validation.Count);
+        var validationWeights = new List<double>(validation.Count);
         var weightedBaselineSum = 0.0;
         var weightedBetaSum = 0.0;
         foreach (var item in validation)
         {
             var baseProb = CalibrateWithBucket(item.RawProbability, trainingBucketProfiles);
             var betaProb = ApplyBetaCalibration(item.RawProbability, bestValidationParameters.alpha, bestValidationParameters.beta, bestValidationParameters.gamma);
-            var baseLoss = SquaredError(baseProb, item.Outcome) * item.Weight;
-            var betaLoss = SquaredError(betaProb, item.Outcome) * item.Weight;
-            baselineLosses.Add(baseLoss);
-            betaLosses.Add(betaLoss);
-            weightedBaselineSum += baseLoss;
-            weightedBetaSum += betaLoss;
+            var rawBaseLoss = SquaredError(baseProb, item.Outcome);
+            var rawBetaLoss = SquaredError(betaProb, item.Outcome);
+            baselineLosses.Add(rawBaseLoss);
+            betaLosses.Add(rawBetaLoss);
+            validationWeights.Add(item.Weight);
+            weightedBaselineSum += rawBaseLoss * item.Weight;
+            weightedBetaSum += rawBetaLoss * item.Weight;
         }
 
         var baselineBrier = validationWeight <= 0 ? 0.0 : weightedBaselineSum / validationWeight;
         var betaBrier = validationWeight <= 0 ? 0.0 : weightedBetaSum / validationWeight;
         var improvement = baselineBrier - betaBrier;
-        var shouldPromote = ShouldPromoteCalibrator(
+        var (shouldPromote, promotionPValue) = EvaluateCalibratorPromotion(
             baselineLosses,
             betaLosses,
+            validationWeights,
             improvement,
             betaBrier,
             baselineBrier,
-            MinimumBetaBrierImprovement);
+            MinimumBetaBrierImprovement,
+            isIncumbent);
         var deployedParameters = FitBetaCalibration(forecasts
             .Select(forecast => (
                 RawProbability: GetCalibrationInput(forecast),
@@ -592,6 +725,7 @@ public class CalibrationService : ICalibrationService
             BaselineBrierScore = baselineBrier,
             ValidationBrierScore = betaBrier,
             Improvement = improvement,
+            PromotionPValue = promotionPValue,
             IsRecommended = shouldPromote,
             LastUpdated = DateTime.UtcNow
         };
@@ -667,8 +801,8 @@ public class CalibrationService : ICalibrationService
         var bestScore = ScoreBetaParameters(training, alpha, beta, gamma);
         var best = (alpha, beta, gamma);
 
-        var learningRate = 0.1;
-        for (var iter = 0; iter < 120; iter++)
+        var learningRate = 1.0;
+        for (var iter = 0; iter < 250; iter++)
         {
             var gradAlpha = 0.0;
             var gradBeta = 0.0;
@@ -696,11 +830,17 @@ public class CalibrationService : ICalibrationService
             var newScore = ScoreBetaParameters(training, newAlpha, newBeta, newGamma);
             if (newScore < bestScore)
             {
+                var delta = bestScore - newScore;
                 bestScore = newScore;
                 best = (Math.Round(newAlpha, 4), Math.Round(newBeta, 4), Math.Round(newGamma, 4));
                 alpha = newAlpha;
                 beta = newBeta;
                 gamma = newGamma;
+                learningRate = Math.Min(learningRate * 1.2, 16.0);
+                if (delta < 1e-10)
+                {
+                    break;
+                }
             }
             else
             {
@@ -747,38 +887,134 @@ public class CalibrationService : ICalibrationService
     }
 
     /// <summary>
-    /// The probability that calibration actually receives at inference time is the
-    /// meta-corrected one. Legacy rows (before CorrectedProbability existed) fall back to raw.
+    /// Ensures BothTeamsScore calibration trains strictly on canonical P(BTTS = Yes) observations,
+    /// matching inference in DataAnalyzerService (which calibrates BTTS Yes and derives No BTTS as 1 - p).
+    /// When a fixture already has a BTTS Yes observation, companion No BTTS rows are dropped; if only
+    /// a No BTTS row exists, it is inverted back onto the P(BTTS = Yes) scale.
     /// </summary>
-    private static bool ShouldPromoteCalibrator(
-        IReadOnlyList<double> baselineLosses,
-        IReadOnlyList<double> candidateLosses,
-        double improvement,
-        double candidateBrier,
-        double baselineBrier,
-        double minPairedImprovement)
+    internal static IReadOnlyList<ForecastObservation> CanonicalizeCalibrationForecasts(
+        IReadOnlyCollection<ForecastObservation> forecasts)
     {
-        if (candidateBrier >= baselineBrier)
+        if (forecasts.Count == 0)
+        {
+            return [];
+        }
+
+        var fixturesWithBttsYes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var forecast in forecasts)
+        {
+            if (forecast.Market == PredictionMarket.BothTeamsScore && !IsBttsNoOutcome(forecast.PredictedOutcome))
+            {
+                fixturesWithBttsYes.Add(BuildCanonicalFixtureIdentity(forecast));
+            }
+        }
+
+        var result = new List<ForecastObservation>(forecasts.Count);
+        foreach (var forecast in forecasts)
+        {
+            if (forecast.Market == PredictionMarket.BothTeamsScore && IsBttsNoOutcome(forecast.PredictedOutcome))
+            {
+                if (fixturesWithBttsYes.Contains(BuildCanonicalFixtureIdentity(forecast)))
+                {
+                    continue;
+                }
+
+                result.Add(new ForecastObservation
+                {
+                    Id = forecast.Id,
+                    Date = forecast.Date,
+                    Time = forecast.Time,
+                    MatchLocalDate = forecast.MatchLocalDate,
+                    MatchLocalTime = forecast.MatchLocalTime,
+                    MatchDateTime = forecast.MatchDateTime,
+                    FixtureKey = forecast.FixtureKey,
+                    League = forecast.League,
+                    HomeTeam = forecast.HomeTeam,
+                    AwayTeam = forecast.AwayTeam,
+                    Market = forecast.Market,
+                    PredictedOutcome = "BTTS",
+                    RawProbability = Math.Clamp(1.0 - forecast.RawProbability, 0.0, 1.0),
+                    CorrectedProbability = forecast.CorrectedProbability > 0
+                        ? Math.Clamp(1.0 - forecast.CorrectedProbability, 0.0, 1.0)
+                        : 0.0,
+                    CalibratedProbability = forecast.CalibratedProbability > 0
+                        ? Math.Clamp(1.0 - forecast.CalibratedProbability, 0.0, 1.0)
+                        : 0.0,
+                    OutcomeOccurred = forecast.OutcomeOccurred.HasValue ? !forecast.OutcomeOccurred.Value : null,
+                    IsSettled = forecast.IsSettled,
+                    IsPublished = forecast.IsPublished,
+                    IsCurrentRevision = forecast.IsCurrentRevision,
+                    RevisionNumber = forecast.RevisionNumber,
+                    CreatedAt = forecast.CreatedAt,
+                    SettledAt = forecast.SettledAt
+                });
+                continue;
+            }
+
+            result.Add(forecast);
+        }
+
+        return result;
+    }
+
+    private static string BuildCanonicalFixtureIdentity(ForecastObservation forecast)
+    {
+        if (!string.IsNullOrWhiteSpace(forecast.FixtureKey))
+        {
+            return forecast.FixtureKey.Trim();
+        }
+
+        return $"{forecast.MatchLocalDate:yyyy-MM-dd}|{forecast.League?.Trim()}|{forecast.HomeTeam?.Trim()}|{forecast.AwayTeam?.Trim()}";
+    }
+
+    private static bool IsBttsNoOutcome(string? outcome)
+    {
+        if (string.IsNullOrWhiteSpace(outcome))
         {
             return false;
         }
 
-        if (baselineLosses.Count >= ModelPromotionGate.DefaultMinimumSampleCount)
-        {
-            if (improvement <= minPairedImprovement)
-            {
-                return false;
-            }
+        var normalized = outcome.Trim().ToLowerInvariant();
+        return normalized is "no btts" or "btts no" or "no";
+    }
 
-            var gate = ModelPromotionGate.Evaluate(
-                baselineLosses,
-                candidateLosses,
-                minSamples: ModelPromotionGate.DefaultMinimumSampleCount,
-                alpha: ModelPromotionGate.DefaultAlpha);
-            return gate.ShouldPromote;
+    private static (bool ShouldPromote, double? PValue) EvaluateCalibratorPromotion(
+        IReadOnlyList<double> baselineLosses,
+        IReadOnlyList<double> candidateLosses,
+        IReadOnlyList<double> weights,
+        double improvement,
+        double candidateBrier,
+        double baselineBrier,
+        double minPairedImprovement,
+        bool isIncumbent)
+    {
+        if (candidateBrier >= baselineBrier)
+        {
+            return (false, 1.0);
         }
 
-        return improvement > SmallSampleFallbackBrierImprovement;
+        if (baselineLosses.Count >= ModelPromotionGate.DefaultMinimumSampleCount)
+        {
+            var gate = ModelPromotionGate.EvaluateMeanLoss(
+                baselineLosses,
+                candidateLosses,
+                weights,
+                minSamples: ModelPromotionGate.DefaultMinimumSampleCount,
+                alpha: ModelPromotionGate.DefaultAlpha);
+
+            if (isIncumbent)
+            {
+                // Hysteresis: retain the incumbent calibrator while it still improves mean Brier
+                // and remains directionally significant (p < 0.10), preventing nightly flip-flops.
+                var retain = improvement > 0 && gate.PValue < IncumbentRetentionAlpha;
+                return (retain, gate.PValue);
+            }
+
+            var promote = improvement > minPairedImprovement && gate.ShouldPromote;
+            return (promote, gate.PValue);
+        }
+
+        return (improvement > SmallSampleFallbackBrierImprovement, null);
     }
 
     internal static bool IsZeroSignalArtifact(ForecastObservation forecast)
