@@ -212,6 +212,22 @@ public static class ConfigurationFlagExtensions
     }
 
     /// <summary>
+    /// Checks whether /aitipster requires operator Basic Auth (defaults to true when unset).
+    /// Mirror of AiChatRequireLogin. Supports Railway env vars:
+    /// AiTipsterRequireLogin, AI_TIPSTER_REQUIRE_LOGIN, AITIPSTER_REQUIRE_LOGIN, AiTipster__RequireLogin.
+    /// </summary>
+    public static bool IsAiTipsterLoginRequired(this IConfiguration configuration)
+    {
+        return configuration.GetBooleanFlag(
+            "AiTipsterRequireLogin",
+            defaultValue: true,
+            "AI_TIPSTER_REQUIRE_LOGIN",
+            "AITIPSTER_REQUIRE_LOGIN",
+            "AiTipster:RequireLogin",
+            "AiTipster__RequireLogin");
+    }
+
+    /// <summary>
     /// Gets the maximum allowed selections for SportyBet booking slip generation.
     /// Supports Railway environment variables: SPORTYBET_MAX_BOOKING_SELECTIONS, MAX_BOOKING_SELECTIONS.
     /// </summary>

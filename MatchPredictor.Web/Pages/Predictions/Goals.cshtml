@@ -4,6 +4,11 @@
 @{
     ViewData["Title"] = "Goals (Over / Under)";
     ViewData["Description"] = "Today’s calibrated Goals predictions from MatchPredictor — switch between Over 2.5, Under 2.5, Over 1.5, and Over 0.5 Half-Time in one view.";
+    ViewData["Robots"] = "noindex, follow";
+    if (Model.VisibleMatchCount == 0)
+    {
+        ViewData["HideAds"] = true;
+    }
     var today = MatchPredictor.Infrastructure.Utils.DateTimeProvider.GetLocalTime().ToString("dd MMM yyyy");
     var activeOutcome = Model.NormalizedOutcomeFilter;
     var over25Count = Model.CountByOutcome("over25");

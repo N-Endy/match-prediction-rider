@@ -548,9 +548,11 @@ app.MapGet("/sitemap.xml", async (
         ($"{origin}/", "daily", "1.0", null),
         ($"{origin}/betslips", "daily", "0.9", null),
         ($"{origin}/results", "daily", "0.9", null),
-        ($"{origin}/guides", "weekly", "0.9", "2026-12-07"),
-        ($"{origin}/predictions/matchresult", "daily", "0.8", null),
-        ($"{origin}/predictions/goals", "daily", "0.8", null),
+        ($"{origin}/guides", "weekly", "0.9", "2026-12-29"),
+        ($"{origin}/tools", "monthly", "0.9", "2026-12-29"),
+        ($"{origin}/tools/poisson-calculator", "monthly", "0.9", "2026-12-29"),
+        ($"{origin}/tools/fair-odds-calculator", "monthly", "0.9", "2026-12-29"),
+        ($"{origin}/tools/calibration-calculator", "monthly", "0.9", "2026-12-29"),
         ($"{origin}/predictions/btts", "daily", "0.8", null),
         ($"{origin}/predictions/straightwin", "daily", "0.8", null),
         ($"{origin}/predictions/over15", "daily", "0.8", null),
@@ -559,12 +561,12 @@ app.MapGet("/sitemap.xml", async (
         ($"{origin}/predictions/under2", "daily", "0.8", null),
         ($"{origin}/predictions/doublechance", "daily", "0.8", null),
         ($"{origin}/predictions/draw", "daily", "0.8", null),
-        ($"{origin}/about", "monthly", "0.7", "2026-12-07"),
-        ($"{origin}/methodology", "monthly", "0.7", "2026-12-07"),
-        ($"{origin}/faq", "monthly", "0.6", "2026-12-07"),
+        ($"{origin}/about", "monthly", "0.7", "2026-12-29"),
+        ($"{origin}/methodology", "monthly", "0.7", "2026-12-29"),
+        ($"{origin}/faq", "monthly", "0.6", "2026-12-29"),
         ($"{origin}/contact", "monthly", "0.5", "2026-12-10"),
-        ($"{origin}/terms", "yearly", "0.4", "2026-09-19"),
-        ($"{origin}/privacy", "yearly", "0.4", "2026-09-03")
+        ($"{origin}/terms", "yearly", "0.4", "2026-12-29"),
+        ($"{origin}/privacy", "yearly", "0.4", "2026-12-29")
     };
 
     var seenSlugs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

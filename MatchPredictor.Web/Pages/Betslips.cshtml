@@ -30,31 +30,27 @@
     <nav class="mp-betslip-jump-nav" aria-label="Jump to section">
         @if (Model.RolloverSlip is not null)
         {
-            <a class="mp-jump-pill" href="#section-rollover">Rollover</a>
+            <a class="mp-jump-pill" href="#section-rollover">@(reviewSafe ? "Top Anchor Pick" : "Rollover")</a>
         }
         @if (Model.CurrentSet is not null && Model.CurrentSet.SlipCount > 0)
         {
-            <a class="mp-jump-pill" href="#section-banker">Banker</a>
+            <a class="mp-jump-pill" href="#section-banker">@(reviewSafe ? "Consensus List" : "Banker")</a>
         }
         @if (Model.SmartAccaSlip is not null)
         {
-            <a class="mp-jump-pill mp-jump-pill-smart" href="#section-smart-acca">Smart Acca</a>
-        }
-        @if (Model.BetBuilderSlip is not null)
-        {
-            <a class="mp-jump-pill" href="#section-bet-builder">Bet Builder</a>
+            <a class="mp-jump-pill mp-jump-pill-smart" href="#section-smart-acca">@(reviewSafe ? "Multi-Match Portfolio" : "Smart Acca")</a>
         }
         @if (Model.OtherSlips.Count > 0)
         {
-            <a class="mp-jump-pill" href="#section-ladder">Ladder</a>
+            <a class="mp-jump-pill" href="#section-ladder">@(reviewSafe ? "Tiered Lists" : "Ladder")</a>
         }
         @if (Model.AiDrawsSlip is not null)
         {
-            <a class="mp-jump-pill" href="#section-ai-draws">AI Draws</a>
+            <a class="mp-jump-pill" href="#section-ai-draws">@(reviewSafe ? "Draw Watchlist" : "AI Draws")</a>
         }
         @if (Model.ValueSingles.Count > 0)
         {
-            <a class="mp-jump-pill mp-jump-pill-value" href="#section-value-singles">@(reviewSafe ? "Edge Picks" : "Value Singles")</a>
+            <a class="mp-jump-pill mp-jump-pill-value" href="#section-value-singles">@(reviewSafe ? "Model Edge Spotlight" : "Value Singles")</a>
         }
         <a class="mp-jump-pill" href="#section-records">Records</a>
     </nav>
@@ -81,7 +77,7 @@
         <div class="mp-page-meta-strip mp-betslip-meta-strip">
             <div class="mp-betslip-meta-items">
                 <span>@Model.CurrentSet.DayKind · @BetslipsModel.FormatRunLabel(Model.CurrentSet.RunLabel) run</span>
-                <span>@Model.CurrentSet.SlipCount slip@(Model.CurrentSet.SlipCount == 1 ? "" : "s")</span>
+                <span>@Model.CurrentSet.SlipCount @(reviewSafe ? "list" : "slip")@(Model.CurrentSet.SlipCount == 1 ? "" : "s")</span>
                 <span>@Model.CurrentSet.SlipLocalDate.ToString("ddd d MMM")</span>
                 <span class="mp-betslip-meta-schedule">4:45 AM &amp; 1:00 PM WAT</span>
             </div>
@@ -102,20 +98,22 @@
 
         @if (Model.RolloverSlip is not null)
         {
-            <section id="section-rollover" class="mp-betslip-board-section" aria-label="Rollover">
-                <h2 class="mp-betslip-board-label">Rollover</h2>
+            <section id="section-rollover" class="mp-betslip-board-section" aria-label="@(reviewSafe ? "Top Anchor Pick" : "Rollover")">
+                <h2 class="mp-betslip-board-label">@(reviewSafe ? "Top Anchor Pick" : "Rollover")</h2>
                 <div class="mp-betslip-banker-wrap">
                     <partial name="_BetslipCard" model="Model.RolloverSlip" />
                 </div>
             </section>
         }
 
-        <section id="section-banker" class="mp-betslip-board-section" aria-label="Banker">
-            <h2 class="mp-betslip-board-label">Banker</h2>
+        <section id="section-banker" class="mp-betslip-board-section" aria-label="@(reviewSafe ? "High-Confidence Consensus" : "Banker")">
+            <h2 class="mp-betslip-board-label">@(reviewSafe ? "High-Confidence Consensus" : "Banker")</h2>
             @if (Model.BankerSlip is null)
             {
                 <div class="mp-betslip-no-banker">
-                    No banker today — no combination met the quality and odds bar.
+                    @(reviewSafe
+                        ? "No consensus list today — no fixture combination cleared the model calibration bar."
+                        : "No banker today — no combination met the quality and odds bar.")
                 </div>
             }
             else
@@ -128,28 +126,18 @@
 
         @if (Model.SmartAccaSlip is not null)
         {
-            <section id="section-smart-acca" class="mp-betslip-board-section" aria-label="Smart Acca">
-                <h2 class="mp-betslip-board-label">Smart Acca (8x–20x)</h2>
+            <section id="section-smart-acca" class="mp-betslip-board-section" aria-label="@(reviewSafe ? "Multi-Match Portfolio" : "Smart Acca")">
+                <h2 class="mp-betslip-board-label">@(reviewSafe ? "Multi-Match Portfolio" : "Smart Acca (8x–20x)")</h2>
                 <div class="mp-betslip-banker-wrap">
                     <partial name="_BetslipCard" model="Model.SmartAccaSlip" />
                 </div>
             </section>
         }
 
-        @if (Model.BetBuilderSlip is not null)
-        {
-            <section id="section-bet-builder" class="mp-betslip-board-section" aria-label="Bet Builder">
-                <h2 class="mp-betslip-board-label">Bet Builder (SGM)</h2>
-                <div class="mp-betslip-banker-wrap">
-                    <partial name="_BetslipCard" model="Model.BetBuilderSlip" />
-                </div>
-            </section>
-        }
-
         @if (Model.OtherSlips.Count > 0)
         {
-            <section id="section-ladder" class="mp-betslip-board-section" aria-label="Ladder">
-                <h2 class="mp-betslip-board-label">Ladder</h2>
+            <section id="section-ladder" class="mp-betslip-board-section" aria-label="@(reviewSafe ? "Tiered Probability Lists" : "Ladder")">
+                <h2 class="mp-betslip-board-label">@(reviewSafe ? "Tiered Probability Lists" : "Ladder")</h2>
                 <div class="mp-betslip-grid">
                     @foreach (var slip in Model.OtherSlips)
                     {
@@ -161,8 +149,8 @@
 
         @if (Model.AiDrawsSlip is not null)
         {
-            <section id="section-ai-draws" class="mp-betslip-board-section" aria-label="AI Draws">
-                <h2 class="mp-betslip-board-label">AI Draws</h2>
+            <section id="section-ai-draws" class="mp-betslip-board-section" aria-label="@(reviewSafe ? "Draw Value Watchlist" : "AI Draws")">
+                <h2 class="mp-betslip-board-label">@(reviewSafe ? "Draw Value Watchlist" : "AI Draws")</h2>
                 <div class="mp-betslip-banker-wrap">
                     <partial name="_BetslipCard" model="Model.AiDrawsSlip" />
                 </div>
@@ -269,25 +257,22 @@
                 <i class="fa-regular fa-calendar" aria-hidden="true"></i>
                 Records
             </h2>
-            <nav class="mp-betslip-record-tabs" aria-label="Betslip type">
+            <nav class="mp-betslip-record-tabs" aria-label="Selection list type">
                 <a class="mp-tab-btn @(Model.RecordSection == BetslipRecordSection.Rollover ? "active" : "")"
                    data-record-section="rollover"
-                   href="@BetslipsModel.RecordUrl(BetslipRecordSection.Rollover)">Rollover</a>
+                   href="@BetslipsModel.RecordUrl(BetslipRecordSection.Rollover)">@(reviewSafe ? "Top Anchor" : "Rollover")</a>
                 <a class="mp-tab-btn @(Model.RecordSection == BetslipRecordSection.Banker ? "active" : "")"
                    data-record-section="banker"
-                   href="@BetslipsModel.RecordUrl(BetslipRecordSection.Banker)">Banker</a>
+                   href="@BetslipsModel.RecordUrl(BetslipRecordSection.Banker)">@(reviewSafe ? "Consensus" : "Banker")</a>
                 <a class="mp-tab-btn @(Model.RecordSection == BetslipRecordSection.SmartAcca ? "active" : "")"
                    data-record-section="smartacca"
-                   href="@BetslipsModel.RecordUrl(BetslipRecordSection.SmartAcca)">Smart Acca</a>
-                <a class="mp-tab-btn @(Model.RecordSection == BetslipRecordSection.BetBuilder ? "active" : "")"
-                   data-record-section="betbuilder"
-                   href="@BetslipsModel.RecordUrl(BetslipRecordSection.BetBuilder)">Bet Builder</a>
+                   href="@BetslipsModel.RecordUrl(BetslipRecordSection.SmartAcca)">@(reviewSafe ? "Portfolio" : "Smart Acca")</a>
                 <a class="mp-tab-btn @(Model.RecordSection == BetslipRecordSection.Ladder ? "active" : "")"
                    data-record-section="ladder"
-                   href="@BetslipsModel.RecordUrl(BetslipRecordSection.Ladder)">Ladder</a>
+                   href="@BetslipsModel.RecordUrl(BetslipRecordSection.Ladder)">@(reviewSafe ? "Tiered" : "Ladder")</a>
                 <a class="mp-tab-btn @(Model.RecordSection == BetslipRecordSection.AiDraws ? "active" : "")"
                    data-record-section="draws"
-                   href="@BetslipsModel.RecordUrl(BetslipRecordSection.AiDraws)">AI Draws</a>
+                   href="@BetslipsModel.RecordUrl(BetslipRecordSection.AiDraws)">@(reviewSafe ? "Draws" : "AI Draws")</a>
             </nav>
         </header>
 
@@ -300,6 +285,27 @@
             </div>
         </div>
     </section>
+
+    <section class="mp-market-explainer" aria-labelledby="selections-explainer-heading">
+        <h2 id="selections-explainer-heading">How curated selection lists are built</h2>
+        <p>
+            Every selection list on this page is assembled automatically from today's calibrated probability card —
+            strictly after fixtures clear our Dixon-Coles, Shin de-vigged consensus, and threshold promotion gates.
+            Each list groups fixtures by risk-profile tier, from a single highest-conviction anchor pick to
+            multi-match portfolios where combined hit probability decreases naturally with leg count.
+        </p>
+        <p>
+            To explore the underlying probability math yourself, try our interactive
+            <a href="/tools/poisson-calculator">Poisson &amp; Dixon-Coles Scoreline Calculator</a> or
+            <a href="/tools/fair-odds-calculator">No-Vig Fair Odds Calculator</a>. Every historical list is logged
+            in the Records calendar above and reconciled against official full-time scores — including misses.
+        </p>
+        <p>
+            MatchPredictor is an informational football statistics publication intended for adults aged 18 and over.
+            We are not a bookmaker and do not accept stakes. See <a href="/methodology">Methodology</a> and
+            <a href="/Privacy#responsible-use">Responsible use</a>.
+        </p>
+    </section>
 </div>
 
 @section Scripts {
@@ -310,7 +316,7 @@
 
             const calendarHost = document.getElementById('betslip-record-calendar');
             const resultsHost = document.getElementById('betslip-record-results');
-            const emptyResults = '<p class="mp-betslip-records-empty">Pick a highlighted date to see booked slips.</p>';
+            const emptyResults = '<p class="mp-betslip-records-empty">Pick a highlighted date to view historical selection lists.</p>';
             let section = root.getAttribute('data-record-section') || 'banker';
             let month = root.getAttribute('data-record-month') || '';
             let selectedDate = root.getAttribute('data-record-date')

@@ -1,0 +1,151 @@
+@page "/tools/fair-odds-calculator"
+@model MatchPredictor.Web.Pages.Tools.FairOddsCalculatorModel
+
+@{
+    var origin = $"{HttpContext.Request.Scheme}://{HttpContext.Request.Host.Value}";
+}
+
+<script type="application/ld+json">
+{
+  "@@context": "https://schema.org",
+  "@@type": "WebApplication",
+  "name": "No-Vig Fair Odds & Shin Margin Removal Calculator",
+  "url": "@origin/tools/fair-odds-calculator",
+  "applicationCategory": "SportsAnalyticsApplication",
+  "operatingSystem": "Web",
+  "offers": { "@@type": "Offer", "price": "0", "priceCurrency": "USD" },
+  "description": "Strip bookmaker margin from 2-way and 3-way decimal odds using Proportional, Power, and Shin's Method to find true fair probabilities and statistical edge."
+}
+</script>
+<script type="application/ld+json">
+{
+  "@@context": "https://schema.org",
+  "@@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@@type": "Question",
+      "name": "Why is Shin's method better than proportional normalization for 1X2 football odds?",
+      "acceptedAnswer": {
+        "@@type": "Answer",
+        "text": "Proportional normalization divides every implied probability by the same factor, ignoring the favorite-longshot bias. Shin's method models the presence of informed traders (parameter z) and assigns a larger share of the overround to longshots and underdogs, yielding sharper fair probabilities."
+      }
+    },
+    {
+      "@@type": "Question",
+      "name": "What is a typical bookmaker margin in major football leagues?",
+      "acceptedAnswer": {
+        "@@type": "Answer",
+        "text": "Sharp exchange and top-tier European 1X2 markets typically carry 2% to 4% overround, while retail sportsbooks and secondary domestic leagues often price 5% to 9% overround."
+      }
+    }
+  ]
+}
+</script>
+
+<div class="mp-container mp-tool-page" id="fairOddsCalculatorApp">
+    <nav class="mp-breadcrumb" aria-label="Breadcrumb">
+        <ol>
+            <li><a href="/">Home</a></li>
+            <li><a href="/tools">Tools</a></li>
+            <li aria-current="page">No-Vig Fair Odds Calculator</li>
+        </ol>
+    </nav>
+
+    <header class="mp-page-header">
+        <div>
+            <p class="mp-page-kicker">Market De-Vigging Utility</p>
+            <div class="mp-page-title">
+                <h1>No-Vig Fair Odds &amp; Shin Margin Calculator</h1>
+            </div>
+            <p class="mp-page-subtext">
+                Strip bookmaker overround from 2-way or 3-way decimal prices and compare Proportional, Power, and Shin's Method true probabilities side by side.
+            </p>
+        </div>
+    </header>
+
+    <section class="mp-tool-panel">
+        <div class="mp-tool-presets" role="group" aria-label="Market structure">
+            <span class="mp-tool-preset-label">Market Type:</span>
+            <button type="button" class="mp-filter-pill active" data-devig-mode="3way">3-Way (1X2 Match Result)</button>
+            <button type="button" class="mp-filter-pill" data-devig-mode="2way">2-Way (BTTS / Over-Under)</button>
+        </div>
+
+        <div class="mp-tool-inputs-grid">
+            <div class="mp-tool-field">
+                <label for="foOdds1" id="foLabel1">Home Win (1) Odds</label>
+                <input type="number" id="foOdds1" class="mp-contact-input" value="2.10" min="1.01" max="100" step="0.01" />
+            </div>
+            <div class="mp-tool-field">
+                <label for="foOdds2" id="foLabel2">Draw (X) Odds</label>
+                <input type="number" id="foOdds2" class="mp-contact-input" value="3.40" min="1.01" max="100" step="0.01" />
+            </div>
+            <div class="mp-tool-field" id="foThirdOutcomeWrap">
+                <label for="foOdds3">Away Win (2) Odds</label>
+                <input type="number" id="foOdds3" class="mp-contact-input" value="3.50" min="1.01" max="100" step="0.01" />
+            </div>
+            <div class="mp-tool-field">
+                <label for="foModelProb">Optional: Your Model Prob for Outcome 1 (%)</label>
+                <input type="number" id="foModelProb" class="mp-contact-input" value="49.5" min="1" max="99" step="0.5" placeholder="e.g. 50.0" />
+            </div>
+        </div>
+
+        <p id="foErrorBox" class="mp-tool-error" style="display:none;">All decimal odds must be greater than 1.01.</p>
+
+        <div class="mp-tool-1x2-grid">
+            <div class="mp-tool-kpi-card">
+                <span class="mp-tool-kpi-label">Total Implied Book</span>
+                <strong class="mp-tool-kpi-val" id="foOverround">—</strong>
+                <span class="mp-tool-kpi-sub">100% = zero-margin market</span>
+            </div>
+            <div class="mp-tool-kpi-card">
+                <span class="mp-tool-kpi-label">Bookmaker Margin (Vig)</span>
+                <strong class="mp-tool-kpi-val" id="foMargin">—</strong>
+                <span class="mp-tool-kpi-sub">Embedded pricing spread</span>
+            </div>
+            <div class="mp-tool-kpi-card">
+                <span class="mp-tool-kpi-label">Shin Parameter (z)</span>
+                <strong class="mp-tool-kpi-val" id="foShinZ">—</strong>
+                <span class="mp-tool-kpi-sub">Implied insider-flow share</span>
+            </div>
+        </div>
+
+        <div class="mp-legal-table-wrap" style="margin-top: 1.25rem;">
+            <table class="mp-legal-table">
+                <thead>
+                    <tr>
+                        <th>Outcome</th>
+                        <th>Quoted Odds</th>
+                        <th>Raw Implied</th>
+                        <th>Proportional Fair</th>
+                        <th>Power Fair</th>
+                        <th>Shin Fair (Recommended)</th>
+                    </tr>
+                </thead>
+                <tbody id="foResultTableBody"></tbody>
+            </table>
+        </div>
+
+        <div id="foEdgeReadout" class="mp-tool-edge-banner"></div>
+    </section>
+
+    <section class="mp-market-explainer" aria-labelledby="fo-guide-heading">
+        <h2 id="fo-guide-heading">Comparing de-vigging methods in quantitative football analysis</h2>
+        <p>
+            Before comparing any statistical forecast against market pricing, you must remove the built-in overround (the sum
+            of inverse decimal odds above 100%). The three primary methods behave differently on longshots:
+        </p>
+        <ul>
+            <li><strong>Proportional (Basic Normalization):</strong> Divides every raw implied probability by the total book sum. Simple, but systematically overestimates longshot probabilities.</li>
+            <li><strong>Power Method:</strong> Raises every implied probability to a solved exponent <code>k</code> so that probabilities sum to 1.0, shifting more margin away from favorites onto underdogs.</li>
+            <li><strong>Shin's Method (1993):</strong> Solves for the proportion of informed insider volume <code>z</code>, accounting for favorite-longshot bias in 3-way football markets. MatchPredictor uses Shin de-vigging on 1X2 anchors and Power de-vigging on 2-way totals and BTTS lines.</li>
+        </ul>
+        <p>
+            Dive deeper in our guide <a href="/guides/understanding-market-odds-margin-removal-and-shins-method">Why Bookmaker Odds Are Biased: Margin Removal &amp; Shin's Method</a>,
+            or generate independent probabilities first with our <a href="/tools/poisson-calculator">Poisson &amp; Dixon-Coles Calculator</a>.
+        </p>
+    </section>
+</div>
+
+@section Scripts {
+    <script src="~/js/tools-calculators.js" asp-append-version="true"></script>
+}

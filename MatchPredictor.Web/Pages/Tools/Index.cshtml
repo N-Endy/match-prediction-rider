@@ -1,0 +1,83 @@
+@page "/tools"
+@model MatchPredictor.Web.Pages.Tools.IndexModel
+
+@{
+    var origin = $"{HttpContext.Request.Scheme}://{HttpContext.Request.Host.Value}";
+}
+
+<script type="application/ld+json">
+{
+  "@@context": "https://schema.org",
+  "@@type": "CollectionPage",
+  "name": "MatchPredictor Football Analytics & Probability Calculators",
+  "url": "@origin/tools",
+  "description": "Free interactive football math tools for Poisson & Dixon-Coles scoreline modeling, Shin margin removal, and Brier score calibration evaluation.",
+  "publisher": {
+    "@@type": "Organization",
+    "name": "MatchPredictor",
+    "url": "@origin"
+  }
+}
+</script>
+
+<div class="mp-container mp-tools-hub">
+    <header class="mp-guides-header">
+        <span class="mp-hero-badge">Free Quantitative Utilities</span>
+        <h1>Football Analytics &amp; Probability Calculators</h1>
+        <p>
+            Run the exact mathematical models behind MatchPredictor directly in your browser. No login required — all calculations execute instantaneously with full formula transparency.
+        </p>
+    </header>
+
+    <div class="mp-guides-grid">
+        <a href="/tools/poisson-calculator" class="mp-guide-card">
+            <span class="mp-guide-category">Scoreline Simulation</span>
+            <h2>Poisson &amp; Dixon-Coles Match Calculator</h2>
+            <p>
+                Input home and away Expected Goals (xG) with league presets and Dixon-Coles low-score correlation (&rho;) to generate a live 6&times;6 scoreline heatmap, 1X2 fair odds, BTTS, Double Chance, and Over/Under goal probabilities.
+            </p>
+            <div class="mp-guide-meta">
+                <span>6&times;6 Heatmap · League Presets</span>
+                <span class="mp-read-more">Open Calculator &rarr;</span>
+            </div>
+        </a>
+
+        <a href="/tools/fair-odds-calculator" class="mp-guide-card">
+            <span class="mp-guide-category">Market De-Vigging</span>
+            <h2>No-Vig Fair Odds &amp; Shin Margin Calculator</h2>
+            <p>
+                Compare Proportional, Power, and Shin's Method side by side on 2-way or 3-way markets. Strip bookmaker overround, inspect Shin's informed-trader parameter (z), and measure statistical edge vs. market consensus.
+            </p>
+            <div class="mp-guide-meta">
+                <span>2-Way &amp; 3-Way · Edge &amp; EV</span>
+                <span class="mp-read-more">Open Calculator &rarr;</span>
+            </div>
+        </a>
+
+        <a href="/tools/calibration-calculator" class="mp-guide-card">
+            <span class="mp-guide-category">Forecast Auditing</span>
+            <h2>Brier Score &amp; Calibration Evaluator</h2>
+            <p>
+                Paste or edit a sample of forecast probabilities and binary outcomes (0/1) to compute Brier Score, Log Loss, Expected Calibration Error (ECE), and a live reliability diagram across probability bands.
+            </p>
+            <div class="mp-guide-meta">
+                <span>Brier · Log Loss · Reliability</span>
+                <span class="mp-read-more">Open Calculator &rarr;</span>
+            </div>
+        </a>
+    </div>
+
+    <section class="mp-market-explainer" style="margin-top: 2.5rem;" aria-labelledby="tools-why-heading">
+        <h2 id="tools-why-heading">Why we publish our math openly</h2>
+        <p>
+            Most sports prediction websites present opaque picks without showing how probabilities are computed or verified.
+            MatchPredictor publishes both our daily threshold-gated cards and the underlying mathematical tools so analysts,
+            students, and football fans can independently test scoreline assumptions, strip bookmaker margins, and score
+            forecast calibration honestly.
+        </p>
+        <p>
+            Pair these tools with our <a href="/guides">Quantitative Research Library</a> and our live
+            <a href="/results">Settled Results Ledger</a> to see how theory performs against real full-time scores.
+        </p>
+    </section>
+</div>

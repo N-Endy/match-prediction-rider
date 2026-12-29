@@ -9,6 +9,10 @@
     var count1X = Model.CountByOutcome("1x");
     var countX2 = Model.CountByOutcome("x2");
     var count12 = Model.CountByOutcome("12");
+    if (Model.VisibleMatchCount == 0)
+    {
+        ViewData["HideAds"] = true;
+    }
 }
 
 <div class="mp-container">
@@ -52,14 +56,18 @@
             }
         </div>
     }
-    else
+    else if (Model.TotalMatchCount > 0)
     {
         <div class="mp-empty-state">
             <div class="mp-empty-state-icon">🛡️</div>
-            <p>@(Model.TotalMatchCount > 0 ? "No Double Chance predictions match the current filters." : "No Double Chance predictions available for today yet.")</p>
-            <p class="mp-empty-state-hint">
-                @(Model.TotalMatchCount > 0 ? "Try widening the filters or checking another kickoff window." : "Predictions are updated daily. Check back soon!")
-            </p>
+            <p>No Double Chance predictions match the current filters.</p>
+            <p class="mp-empty-state-hint">Try widening the filters or checking another kickoff window.</p>
         </div>
     }
+    else
+    {
+        <partial name="_EmptyMarketFallback" model='@("Double Chance")' />
+    }
+
+    <partial name="_ExplainerDoubleChance" />
 </div>

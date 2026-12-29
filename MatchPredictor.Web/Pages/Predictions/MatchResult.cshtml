@@ -4,6 +4,11 @@
 @{
     ViewData["Title"] = "Match Result (1X2)";
     ViewData["Description"] = "Today’s calibrated Match Result (1X2) predictions from MatchPredictor — switch between Home Win, Away Win, and Draw picks in one view.";
+    ViewData["Robots"] = "noindex, follow";
+    if (Model.VisibleMatchCount == 0)
+    {
+        ViewData["HideAds"] = true;
+    }
     var today = MatchPredictor.Infrastructure.Utils.DateTimeProvider.GetLocalTime().ToString("dd MMM yyyy");
     var activeOutcome = Model.NormalizedOutcomeFilter;
     var homeCount = Model.CountByOutcome("home");

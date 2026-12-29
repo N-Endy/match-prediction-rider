@@ -312,7 +312,7 @@ public class BetslipsRecordsDateTests
         await page.OnGetAsync("banker", date: yesterday, month: null, run: null, ct: CancellationToken.None);
 
         Assert.True(page.IsShowingFallbackPreviousDay);
-        Assert.NotNull(page.BetBuilderSlip);
+        Assert.NotNull(page.BankerSlip);
 
         var run = Assert.Single(page.Results.Runs);
         var card = Assert.Single(run.Slips);

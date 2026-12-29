@@ -1,0 +1,30 @@
+<section class="mp-market-explainer" aria-labelledby="over15-explainer-heading">
+    <h2 id="over15-explainer-heading">How Over 1.5 Goals picks are built</h2>
+    <p>
+        Over 1.5 Goals settles as correct whenever a football match finishes with <strong>two or more total goals</strong>
+        within 90 minutes plus stoppage time (for example 2–0, 1–1, 2–1, or 0–2). Only 0–0, 1–0, and 0–1 scorelines lose.
+        Because roughly 74% to 78% of major European league fixtures produce at least two goals, Over 1.5 is a high-frequency
+        probability market where <strong>tail calibration</strong> matters far more than simple headline hit rate.
+    </p>
+
+    <h3>How our model filters Over 1.5 fixtures</h3>
+    <p>
+        MatchPredictor computes Over 1.5 probability directly from the bivariate Dixon-Coles scoreline matrix by subtracting
+        the joint likelihood of the three low-scoring outcomes: <code>P(Over 1.5) = 1 - P(0–0) - P(1–0) - P(0–1)</code>.
+        That statistical estimate is blended with power de-vigged multi-line Over/Under market curves and a chronological
+        LightGBM classifier when promoted on holdout Brier score.
+    </p>
+    <ul>
+        <li>Low-scoring derbies and compact tactical matchups are suppressed even when one club is a short-priced favorite.</li>
+        <li>Dixon-Coles low-score correlation (&rho;) explicitly inflates 0–0, 1–0, and 0–1 likelihood so Over 1.5 probabilities are never naively overstated.</li>
+        <li>Every published pick clears a market-specific calibrated confidence threshold audited nightly against real scores.</li>
+    </ul>
+
+    <h3>Explore the math and track record</h3>
+    <p>
+        Test how team expected goals (&lambda;, &mu;) shift Over 1.5 probabilities using our free
+        <a href="/tools/poisson-calculator">Poisson &amp; Dixon-Coles Scoreline Calculator</a>, read our deep dive on
+        <a href="/guides/over-1-5-vs-over-2-5-goals-poisson-tail-probabilities">Over 1.5 vs. Over 2.5 Poisson Tail Probabilities</a>,
+        or audit recent settled outcomes on <a href="/results">Settled Results</a>. Informational sports statistics only (18+).
+    </p>
+</section>

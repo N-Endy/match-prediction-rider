@@ -422,10 +422,11 @@ public class PredictionPipelineGuardTests
         Assert.Contains("https://matchpredictor.dev/predictions/over05ht", sitemap);
         Assert.Contains("https://matchpredictor.dev/predictions/over2", sitemap);
         Assert.Contains("https://matchpredictor.dev/predictions/under2", sitemap);
-        Assert.Contains("https://matchpredictor.dev/predictions/matchresult", sitemap);
-        Assert.Contains("https://matchpredictor.dev/predictions/goals", sitemap);
+        Assert.DoesNotContain("https://matchpredictor.dev/predictions/matchresult", sitemap);
+        Assert.DoesNotContain("https://matchpredictor.dev/predictions/goals", sitemap);
         Assert.Contains("https://matchpredictor.dev/predictions/doublechance", sitemap);
         Assert.Contains("https://matchpredictor.dev/predictions/draw", sitemap);
+        Assert.Contains("https://matchpredictor.dev/tools", sitemap);
         Assert.Contains("https://matchpredictor.dev/privacy", sitemap);
 
         string[] routes =
@@ -441,6 +442,10 @@ public class PredictionPipelineGuardTests
             "/predictions/doublechance",
             "/predictions/draw",
             "/betslips",
+            "/tools",
+            "/tools/poisson-calculator",
+            "/tools/fair-odds-calculator",
+            "/tools/calibration-calculator",
             "/guides",
             "/aichat",
             "/health"

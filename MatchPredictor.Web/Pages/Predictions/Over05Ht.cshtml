@@ -5,6 +5,10 @@
     ViewData["Title"] = "Over 0.5 Half-Time";
     ViewData["Description"] = "Today’s calibrated Over 0.5 Half-Time (1st Half Goals) card from MatchPredictor — targeting fast-starting fixtures projected for at least one goal before the break.";
     var today = MatchPredictor.Infrastructure.Utils.DateTimeProvider.GetLocalTime().ToString("dd MMM yyyy");
+    if (Model.VisibleMatchCount == 0)
+    {
+        ViewData["HideAds"] = true;
+    }
 }
 
 <div class="mp-container">
@@ -38,14 +42,18 @@
             }
         </div>
     }
-    else
+    else if (Model.TotalMatchCount > 0)
     {
         <div class="mp-empty-state">
             <div class="mp-empty-state-icon">⏱️</div>
-            <p>@(Model.TotalMatchCount > 0 ? "No Over 0.5 Half-Time predictions match the current filters." : "No Over 0.5 Half-Time predictions published for today yet.")</p>
-            <p class="mp-empty-state-hint">
-                @(Model.TotalMatchCount > 0 ? "Try widening the filters or checking another kickoff window." : "Over 0.5 HT publishes automatically once its shadow calibration & settlement readiness gates are active.")
-            </p>
+            <p>No Over 0.5 Half-Time predictions match the current filters.</p>
+            <p class="mp-empty-state-hint">Try widening the filters or checking another kickoff window.</p>
         </div>
     }
+    else
+    {
+        <partial name="_EmptyMarketFallback" model='@("Over 0.5 Half-Time")' />
+    }
+
+    <partial name="_ExplainerOver05Ht" />
 </div>

@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using MatchPredictor.Infrastructure.Configuration;
 using MatchPredictor.Web.Services;
 
 namespace MatchPredictor.Web.Middleware;
@@ -68,7 +69,9 @@ public class AdminUsageBasicAuthMiddleware
         }
 
         var isProtected = ProtectedPathPrefixes.Any(prefix =>
-            context.Request.Path.StartsWithSegments(prefix, StringComparison.OrdinalIgnoreCase));
+            context.Request.Path.StartsWithSegments(prefix, StringComparison.OrdinalIgnoreCase))
+            || (_configuration.IsAiTipsterLoginRequired() &&
+                context.Request.Path.StartsWithSegments("/aitipster", StringComparison.OrdinalIgnoreCase));
         if (!isProtected)
         {
             await _next(context);

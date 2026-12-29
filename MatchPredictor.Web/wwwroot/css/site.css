@@ -9055,3 +9055,266 @@ a:hover {
     border-radius: 12px;
   }
 }
+
+/* ===== Interactive Quantitative Tools (/tools/*) ===== */
+.mp-tools-hub,
+.mp-tool-page {
+  padding-top: 1.5rem;
+  padding-bottom: 3.5rem;
+}
+
+.mp-tool-panel {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  padding: 1.5rem;
+  margin-bottom: 2rem;
+}
+
+.mp-tool-presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 1.25rem;
+}
+
+.mp-tool-preset-label {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-right: 0.25rem;
+}
+
+.mp-tool-inputs-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 1rem;
+  margin-bottom: 1.25rem;
+}
+
+.mp-tool-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.mp-tool-field label {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.mp-tool-range {
+  width: 100%;
+  accent-color: var(--accent-cyan);
+  margin-top: 0.35rem;
+}
+
+.mp-tool-1x2-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 1rem;
+  margin-bottom: 1.25rem;
+}
+
+.mp-tool-kpi-card {
+  background: var(--bg-input);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 1rem 1.15rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.mp-tool-kpi-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.mp-tool-kpi-val {
+  font-size: 1.65rem;
+  font-weight: 800;
+  color: var(--accent-cyan);
+  letter-spacing: -0.02em;
+}
+
+.mp-tool-kpi-sub {
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+
+.mp-tool-derived-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.65rem;
+  margin-bottom: 1.5rem;
+}
+
+.mp-tool-derived-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: rgba(15, 23, 42, 0.45);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  padding: 0.6rem 0.85rem;
+  font-size: 0.88rem;
+  color: var(--text-secondary);
+}
+
+.mp-tool-derived-row strong {
+  color: var(--text-primary);
+}
+
+.mp-tool-top-scores h3,
+.mp-tool-heatmap-wrap h3 {
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin: 1.25rem 0 0.75rem;
+}
+
+.mp-tool-score-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.mp-tool-score-pill {
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(16, 185, 129, 0.3);
+  color: var(--text-primary);
+  padding: 0.35rem 0.75rem;
+  border-radius: var(--radius-full);
+  font-size: 0.85rem;
+}
+
+.mp-tool-heatmap {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 4px;
+  text-align: center;
+  font-size: 0.84rem;
+}
+
+.mp-tool-heatmap th {
+  color: var(--text-muted);
+  font-weight: 700;
+  padding: 0.45rem 0.35rem;
+}
+
+.mp-tool-heatmap td {
+  padding: 0.55rem 0.4rem;
+  border-radius: 6px;
+  color: var(--text-primary);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.mp-tool-muted {
+  color: var(--text-muted);
+  font-size: 0.82rem;
+}
+
+.mp-tool-highlight-cell {
+  background: rgba(16, 185, 129, 0.08);
+  color: var(--accent-emerald);
+}
+
+.mp-tool-edge-banner {
+  margin-top: 1rem;
+  padding: 0.9rem 1.1rem;
+  background: rgba(6, 182, 212, 0.08);
+  border: 1px solid rgba(6, 182, 212, 0.25);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.5rem;
+  font-size: 0.9rem;
+  color: var(--text-secondary);
+}
+
+.mp-tool-positive {
+  color: var(--accent-emerald);
+}
+
+.mp-tool-negative {
+  color: var(--accent-rose);
+}
+
+.mp-tool-error {
+  color: var(--accent-rose);
+  font-size: 0.88rem;
+  font-weight: 600;
+  margin-bottom: 1rem;
+}
+
+.mp-cal-bins-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.mp-cal-bin-row {
+  background: var(--bg-input);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  padding: 0.75rem 1rem;
+}
+
+.mp-cal-bin-empty {
+  display: flex;
+  justify-content: space-between;
+  opacity: 0.65;
+}
+
+.mp-cal-bin-head {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+  margin-bottom: 0.5rem;
+}
+
+.mp-cal-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.mp-cal-bar-track {
+  height: 8px;
+  background: rgba(148, 163, 184, 0.14);
+  border-radius: var(--radius-full);
+  overflow: hidden;
+}
+
+.mp-cal-bar-pred {
+  height: 100%;
+  background: var(--accent-cyan);
+  border-radius: var(--radius-full);
+}
+
+.mp-cal-bar-actual {
+  height: 100%;
+  background: var(--accent-emerald);
+  border-radius: var(--radius-full);
+}
+
+/* Empty Market Analytical Fallback */
+.mp-empty-fallback-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.65rem;
+  margin-top: 1rem;
+}

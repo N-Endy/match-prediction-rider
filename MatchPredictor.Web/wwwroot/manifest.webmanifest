@@ -1,7 +1,7 @@
 {
   "name": "MatchPredictor",
   "short_name": "MatchPredictor",
-  "description": "Daily AI football predictions and betslips.",
+  "description": "Daily football analytics, probability models, and statistical tools.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

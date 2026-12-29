@@ -9,6 +9,7 @@ Disallow: /Analytics
 Disallow: /analytics
 Disallow: /hangfire
 Disallow: /health
+Disallow: /ScrapeStatus
 Disallow: /api/
 
 Sitemap: https://matchpredictor.dev/sitemap.xml

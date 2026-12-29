@@ -1,0 +1,29 @@
+<section class="mp-market-explainer" aria-labelledby="dc-explainer-heading">
+    <h2 id="dc-explainer-heading">How Double Chance picks are built</h2>
+    <p>
+        Double Chance covers <strong>two of the three full-time 1X2 outcomes</strong> in 90 minutes plus stoppage time:
+        <strong>1X</strong> (Home Win or Draw), <strong>X2</strong> (Away Win or Draw), or <strong>12</strong> (either side wins,
+        no draw). Covering the draw dramatically lowers single-match variance compared to Straight Win, making Double Chance
+        a structural tool for analyzing matchups where the underdog has minimal realistic upset probability.
+    </p>
+
+    <h3>Simplex-coherent 1X2 derivation</h3>
+    <p>
+        Rather than training a disconnected model that could contradict Straight Win or Draw probabilities, MatchPredictor derives
+        Double Chance directly from our calibrated, renormalised 1X2 simplex: <code>P(1X) = P(Home) + P(Draw)</code> and
+        <code>P(X2) = P(Away) + P(Draw)</code>. Those probabilities are anchored against Shin de-vigged 1X2 prices, Dixon-Coles
+        scorelines, and Elo-adjusted form.
+    </p>
+    <ul>
+        <li>Only fixtures where the combined two-outcome probability clears the market publish threshold appear on the card.</li>
+        <li>Upsets still happen in football — a single red card or clinical counterattack can break an 80%+ Double Chance forecast.</li>
+        <li>All published Double Chance rows settle automatically against full-time scores and remain permanently auditable on our ledger.</li>
+    </ul>
+
+    <h3>Explore the math and track record</h3>
+    <p>
+        Read <a href="/guides/double-chance-1x-x2-simplex-probability-math">Double Chance (1X &amp; X2) Simplex Probability Math</a>,
+        test 1X/X2 probabilities interactively in our <a href="/tools/poisson-calculator">Poisson &amp; Dixon-Coles Calculator</a>,
+        or inspect settled Double Chance performance on <a href="/results">Settled Results</a>. Informational sports statistics only (18+).
+    </p>
+</section>

@@ -5,6 +5,10 @@
     ViewData["Title"] = "Over 2.5 Goals";
     ViewData["Description"] = "Today’s calibrated Over 2.5 Goals card from MatchPredictor — filter totals picks by league and confidence, and learn how overs are published and settled.";
     var today = MatchPredictor.Infrastructure.Utils.DateTimeProvider.GetLocalTime().ToString("dd MMM yyyy");
+    if (Model.VisibleMatchCount == 0)
+    {
+        ViewData["HideAds"] = true;
+    }
 }
 
 <div class="mp-container">
@@ -38,15 +42,17 @@
             }
         </div>
     }
-    else
+    else if (Model.TotalMatchCount > 0)
     {
         <div class="mp-empty-state">
             <div class="mp-empty-state-icon">🎯</div>
-            <p>@(Model.TotalMatchCount > 0 ? "No Over 2.5 predictions match the current filters." : "No Over 2.5 goals predictions available for today yet.")</p>
-            <p class="mp-empty-state-hint">
-                @(Model.TotalMatchCount > 0 ? "Try widening the filters or checking another kickoff window." : "Predictions are updated daily. Check back soon!")
-            </p>
+            <p>No Over 2.5 predictions match the current filters.</p>
+            <p class="mp-empty-state-hint">Try widening the filters or checking another kickoff window.</p>
         </div>
+    }
+    else
+    {
+        <partial name="_EmptyMarketFallback" model='@("Over 2.5 Goals")' />
     }
 
     <partial name="_ExplainerOver2" />

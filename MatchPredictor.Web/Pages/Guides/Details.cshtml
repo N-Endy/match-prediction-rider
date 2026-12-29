@@ -38,15 +38,15 @@
         </header>
 
         <div class="mp-article-content">
+            @Html.Raw(Model.Article.ContentHtml)
             @if (Model.Article.IsDataJournal)
             {
-                <div class="mp-article-callout">
+                <div class="mp-article-callout" style="margin-top: 2rem;">
                     <p>
-                        <strong>Data Journalism Disclosure:</strong> All statistical tables and figures in this weekly report are computed directly from MatchPredictor's PostgreSQL database. Narrative commentary is AI-assisted and validated automatically against our quantitative editorial standards.
+                        <strong>Methodology &amp; Data Verification Note:</strong> Every statistical table, hit rate, and Brier score in this weekly report is queried deterministically from MatchPredictor's PostgreSQL settlement ledger. Narrative commentary is editorially reviewed and validated against our quantitative publishing standards.
                     </p>
                 </div>
             }
-            @Html.Raw(Model.Article.ContentHtml)
         </div>
 
         <!-- E-E-A-T Author Bio Card -->

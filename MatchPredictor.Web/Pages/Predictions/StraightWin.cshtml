@@ -5,6 +5,10 @@
     ViewData["Title"] = "Straight Win";
     ViewData["Description"] = "Today’s calibrated Straight Win card from MatchPredictor — home and away sides that cleared publish thresholds, with filters and methodology context.";
     var today = MatchPredictor.Infrastructure.Utils.DateTimeProvider.GetLocalTime().ToString("dd MMM yyyy");
+    if (Model.VisibleMatchCount == 0)
+    {
+        ViewData["HideAds"] = true;
+    }
 }
 
 <div class="mp-container">
@@ -38,15 +42,17 @@
             }
         </div>
     }
-    else
+    else if (Model.TotalMatchCount > 0)
     {
         <div class="mp-empty-state">
             <div class="mp-empty-state-icon">🏆</div>
-            <p>@(Model.TotalMatchCount > 0 ? "No straight-win predictions match the current filters." : "No straight-win predictions available for today yet.")</p>
-            <p class="mp-empty-state-hint">
-                @(Model.TotalMatchCount > 0 ? "Try relaxing the league, confidence, or status filters." : "Predictions are updated daily. Check back soon!")
-            </p>
+            <p>No straight-win predictions match the current filters.</p>
+            <p class="mp-empty-state-hint">Try relaxing the league, confidence, or status filters.</p>
         </div>
+    }
+    else
+    {
+        <partial name="_EmptyMarketFallback" model='@("Straight Win")' />
     }
 
     <partial name="_ExplainerStraightWin" />

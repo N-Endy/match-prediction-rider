@@ -1,0 +1,121 @@
+@page "/tools/calibration-calculator"
+@model MatchPredictor.Web.Pages.Tools.CalibrationCalculatorModel
+
+@{
+    var origin = $"{HttpContext.Request.Scheme}://{HttpContext.Request.Host.Value}";
+}
+
+<script type="application/ld+json">
+{
+  "@@context": "https://schema.org",
+  "@@type": "WebApplication",
+  "name": "Brier Score & Forecast Calibration Evaluator",
+  "url": "@origin/tools/calibration-calculator",
+  "applicationCategory": "SportsAnalyticsApplication",
+  "operatingSystem": "Web",
+  "offers": { "@@type": "Offer", "price": "0", "priceCurrency": "USD" },
+  "description": "Calculate Brier Score, Log Loss, Expected Calibration Error (ECE), and reliability bands from predicted probabilities and binary match outcomes."
+}
+</script>
+<script type="application/ld+json">
+{
+  "@@context": "https://schema.org",
+  "@@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@@type": "Question",
+      "name": "What is a good Brier score for football match predictions?",
+      "acceptedAnswer": {
+        "@@type": "Answer",
+        "text": "For binary football markets such as BTTS or Over/Under 2.5 goals, a naive 50/50 coin flip scores 0.2500. Well-calibrated statistical ensembles typically score between 0.1850 and 0.2250 depending on the market and league efficiency."
+      }
+    },
+    {
+      "@@type": "Question",
+      "name": "Why measure Brier score instead of simple win percentage?",
+      "acceptedAnswer": {
+        "@@type": "Answer",
+        "text": "Win percentage ignores confidence levels and rewards picking trivial heavy favorites. Brier score is a strictly proper scoring rule that penalizes confident misses heavily and rewards honest probability estimates."
+      }
+    }
+  ]
+}
+</script>
+
+<div class="mp-container mp-tool-page" id="calibrationCalculatorApp">
+    <nav class="mp-breadcrumb" aria-label="Breadcrumb">
+        <ol>
+            <li><a href="/">Home</a></li>
+            <li><a href="/tools">Tools</a></li>
+            <li aria-current="page">Brier Score &amp; Calibration Evaluator</li>
+        </ol>
+    </nav>
+
+    <header class="mp-page-header">
+        <div>
+            <p class="mp-page-kicker">Forecast Auditing Tool</p>
+            <div class="mp-page-title">
+                <h1>Brier Score &amp; Calibration Evaluator</h1>
+            </div>
+            <p class="mp-page-subtext">
+                Evaluate any set of probabilistic forecasts against real match outcomes (1 = landed, 0 = missed) using Brier Score, Log Loss, and reliability-bin calibration bars.
+            </p>
+        </div>
+    </header>
+
+    <section class="mp-tool-panel">
+        <div class="mp-tool-presets">
+            <span class="mp-tool-preset-label">Sample Datasets:</span>
+            <button type="button" class="mp-filter-pill" id="calPresetGood">Load Well-Calibrated Sample</button>
+            <button type="button" class="mp-filter-pill" id="calPresetOver">Load Overconfident Sample</button>
+        </div>
+
+        <div class="mp-tool-field">
+            <label for="calInputRows">Enter one forecast per line: <code>probability, outcome</code> (e.g. <code>0.72, 1</code> or <code>65, 0</code>)</label>
+            <textarea id="calInputRows" rows="8" class="mp-contact-input" style="font-family: ui-monospace, SFMono-Regular, Menlo, monospace;"></textarea>
+        </div>
+
+        <div class="mp-tool-1x2-grid" style="margin-top: 1.25rem;">
+            <div class="mp-tool-kpi-card">
+                <span class="mp-tool-kpi-label">Brier Score (Lower is Better)</span>
+                <strong class="mp-tool-kpi-val" id="calBrier">—</strong>
+                <span class="mp-tool-kpi-sub">0.0000 = perfect · 0.2500 = coin flip</span>
+            </div>
+            <div class="mp-tool-kpi-card">
+                <span class="mp-tool-kpi-label">Log Loss (Cross-Entropy)</span>
+                <strong class="mp-tool-kpi-val" id="calLogLoss">—</strong>
+                <span class="mp-tool-kpi-sub">Penalizes extreme misses sharply</span>
+            </div>
+            <div class="mp-tool-kpi-card">
+                <span class="mp-tool-kpi-label">Expected Calibration Error</span>
+                <strong class="mp-tool-kpi-val" id="calEce">—</strong>
+                <span class="mp-tool-kpi-sub" id="calCount">—</span>
+            </div>
+        </div>
+
+        <div id="calVerdict" class="mp-tool-edge-banner"></div>
+
+        <div class="mp-tool-heatmap-wrap">
+            <h3>Reliability Breakdown (Cyan = Predicted Probability · Emerald = Realized Hit Rate)</h3>
+            <div id="calBinsContainer" class="mp-cal-bins-list"></div>
+        </div>
+    </section>
+
+    <section class="mp-market-explainer" aria-labelledby="cal-guide-heading">
+        <h2 id="cal-guide-heading">How MatchPredictor uses Brier scores in production</h2>
+        <p>
+            Every night after matches finish and scores are reconciled, MatchPredictor computes held-out Brier scores across
+            each market and calibration model (Isotonic Regression, Beta Calibration, and Bucket Calibration). Candidate models
+            and machine-learning challengers are promoted into production <strong>only</strong> when they improve out-of-sample
+            Brier score with statistical significance.
+        </p>
+        <p>
+            Learn more in <a href="/guides/probability-calibration-and-brier-score-explained">Probability Calibration &amp; Brier Scores Explained</a>,
+            or inspect our unedited public track record on <a href="/results">Settled Results</a>.
+        </p>
+    </section>
+</div>
+
+@section Scripts {
+    <script src="~/js/tools-calculators.js" asp-append-version="true"></script>
+}

@@ -47,7 +47,6 @@ public class BetslipsModel : PageModel
     public Betslip? RolloverSlip { get; private set; }
     public Betslip? BankerSlip { get; private set; }
     public Betslip? SmartAccaSlip { get; private set; }
-    public Betslip? BetBuilderSlip { get; private set; }
     public Betslip? AiDrawsSlip { get; private set; }
     public IReadOnlyList<Betslip> OtherSlips { get; private set; } = [];
     public IReadOnlyList<ValueBetDto> ValueSingles { get; private set; } = [];
@@ -189,9 +188,6 @@ public class BetslipsModel : PageModel
 
         SmartAccaSlip = CurrentSet.Slips
             .FirstOrDefault(s => !s.IsPrivate && BetslipKinds.IsSmartAccaSlip(s));
-
-        BetBuilderSlip = CurrentSet.Slips
-            .FirstOrDefault(s => !s.IsPrivate && BetslipKinds.IsBetBuilderSlip(s));
 
         AiDrawsSlip = CurrentSet.Slips
             .FirstOrDefault(s => !s.IsPrivate && BetslipKinds.IsDrawSlip(s));

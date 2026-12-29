@@ -16,7 +16,7 @@
         </div>
     </div>
 
-    <p class="mp-legal-meta">Effective date: 3 September 2026 · Contact: <a href="mailto:hello@matchpredictor.dev">hello@matchpredictor.dev</a></p>
+    <p class="mp-legal-meta">Effective date: 29 December 2026 · Contact: <a href="mailto:hello@matchpredictor.dev">hello@matchpredictor.dev</a></p>
 
     <section class="mp-legal-section">
         <h2>Overview</h2>
@@ -60,12 +60,11 @@
             <li><strong>localStorage — <code>mp_cart</code>:</strong> stores your selection list on your device until you clear them</li>
         </ul>
 
-        <h3>AI Chat</h3>
+        <h3>AI Match Analyst</h3>
         <p>
-            The password-protected AI Chat feature sends your message text and recent conversation history
-            (up to 12 turns, 1,000 characters per message) to third-party language model providers —
+            When the AI Match Analyst feature is enabled, your message text and recent conversation history
+            (up to 12 turns, 1,000 characters per message) are processed via third-party language model providers —
             primarily <strong>OpenAI</strong>, with <strong>Google Gemini</strong> as a fallback.
-            Some requests may also use OpenAI web search, which forwards query context to OpenAI's search infrastructure.
         </p>
         <p>
             Conversations are cached in Redis (or in-memory cache when Redis is unavailable) for up to
@@ -73,12 +72,11 @@
             PostgreSQL database.
         </p>
 
-        <h3>Third-party slip export (SportyBet)</h3>
+        <h3>Interactive Calculators</h3>
         <p>
-            When you export a selection list, our server may send match selection data (teams, league, market,
-            prediction, kickoff time) to <strong>SportyBet</strong> to generate a slip code and deep link.
-            We do not send your name, email, or account credentials. Opening that link takes you to SportyBet,
-            which is governed by its own terms and privacy policy.
+            All inputs entered into our <a href="/tools">Football Analytics Calculators</a> (Poisson scoreline matrix,
+            fair-odds de-vigging, and Brier calibration evaluator) are computed locally in your browser. We do not
+            transmit or store your calculator inputs on our servers.
         </p>
     </section>
 
@@ -137,8 +135,7 @@
         <p>
             Third parties (including Google) may place and read cookies on your browser, use web beacons,
             or use IP addresses to collect information as a result of ad serving on this website.
-            Ads on MatchPredictor are served as <strong>non-personalized</strong> ads because the site includes
-            sports-selection and betting-adjacent tools; Google does not use activity on this site for
+            Ads on MatchPredictor are served as <strong>non-personalized</strong> ads; Google does not use activity on this site for
             interest-based advertising targeting.
         </p>
         <p>
@@ -152,9 +149,7 @@
         <ul>
             <li><strong>Google Analytics 4</strong> (measurement ID <code>G-ET4NE2RTGC</code>) — site usage analytics</li>
             <li><strong>Google AdSense</strong> (publisher ID <code>ca-pub-2894269106561971</code>) — non-personalized display advertising</li>
-            <li><strong>OpenAI / Google Gemini</strong> — AI Chat responses</li>
-            <li><strong>SportyBet</strong> — optional slip-code generation from your selections</li>
-            <li><strong>SportSRC</strong> (<code>api.sportsrc.org</code>) — optional live stream embeds; your browser connects directly to their servers</li>
+            <li><strong>OpenAI / Google Gemini</strong> — AI Match Analyst responses</li>
             <li><strong>Cloudflare CDN</strong> — Font Awesome icon stylesheet</li>
             <li><strong>Google Fonts</strong> — Inter typeface</li>
         </ul>
@@ -218,9 +213,8 @@
             seek help from a recognised support organisation in your country.
         </p>
         <p>
-            We are an informational statistics site. We are not a bookmaker, we do not accept stakes,
-            and we do not operate gambling services. Optional slip-export links open SportyBet
-            (or another linked sportsbook), governed by its own terms and licensing.
+            We are an informational sports statistics and quantitative modeling publication. We are not a bookmaker,
+            we do not accept stakes, and we do not operate gambling services.
         </p>
     </section>
 

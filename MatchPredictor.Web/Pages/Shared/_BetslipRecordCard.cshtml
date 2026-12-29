@@ -25,7 +25,10 @@
     var displayTierLabel = reviewSafe
         ? BetslipDisplayHelper.SanitizeTierLabel(slip.TierLabel)
         : slip.TierLabel;
-    var openSlipLabel = reviewSafe ? "Open slip" : "Open in SportyBet";
+    var displayTitle = reviewSafe
+        ? BetslipDisplayHelper.SanitizeTitle(slip.Title)
+        : slip.Title;
+    var openSlipLabel = reviewSafe ? "Open list" : "Open in SportyBet";
     var statusClass = slip.BookingStatus switch
     {
         BetslipBookingStatuses.Booked => "mp-betslip-status-booked",
@@ -83,14 +86,14 @@
             _ => "Pending"
         };
 
-    static string SlipHitLabel(BetslipHitStatus status) =>
+    static string SlipHitLabel(BetslipHitStatus status, bool reviewSafeMode) =>
         status switch
         {
-            BetslipHitStatus.Won => "Slip won",
-            BetslipHitStatus.Lost => "Slip lost",
-            BetslipHitStatus.Live => "Slip live",
+            BetslipHitStatus.Won => reviewSafeMode ? "All landed" : "Slip won",
+            BetslipHitStatus.Lost => reviewSafeMode ? "Missed leg" : "Slip lost",
+            BetslipHitStatus.Live => reviewSafeMode ? "In progress" : "Slip live",
             BetslipHitStatus.Partial => "Partial",
-            BetslipHitStatus.Void => "Slip void",
+            BetslipHitStatus.Void => "Void",
             _ => "Pending"
         };
 
@@ -110,11 +113,14 @@
     <header class="mp-betslip-card-header">
         <div>
             <span class="mp-betslip-tier">@displayTierLabel</span>
-            <h2 class="mp-betslip-title">@slip.Title</h2>
+            <h2 class="mp-betslip-title">@displayTitle</h2>
         </div>
         <div class="mp-betslip-status-stack">
-            <span class="mp-betslip-status @statusClass">@slip.BookingStatus</span>
-            <span class="mp-betslip-status @SlipHitClass(Model.SlipHitStatus)">@SlipHitLabel(Model.SlipHitStatus)</span>
+            @if (!reviewSafe && enableBooking)
+            {
+                <span class="mp-betslip-status @statusClass">@slip.BookingStatus</span>
+            }
+            <span class="mp-betslip-status @SlipHitClass(Model.SlipHitStatus)">@SlipHitLabel(Model.SlipHitStatus, reviewSafe)</span>
         </div>
     </header>
 
@@ -122,7 +128,7 @@
     {
         <div class="@(isRollover ? "mp-betslip-rollover-odds" : isSmartAcca ? "mp-betslip-smartacca-odds" : isSgm ? "mp-betslip-sgm-odds" : "mp-betslip-banker-odds")">
             <span class="@(isRollover ? "mp-betslip-rollover-odds-value" : isSmartAcca ? "mp-betslip-smartacca-odds-value" : isSgm ? "mp-betslip-sgm-odds-value" : "mp-betslip-banker-odds-value")">@effectiveOdds.Value.ToString("0.00")x</span>
-            <span class="@(isRollover ? "mp-betslip-rollover-odds-label" : isSmartAcca ? "mp-betslip-smartacca-odds-label" : isSgm ? "mp-betslip-sgm-odds-label" : "mp-betslip-banker-odds-label")">@(Model.HasVoidAdjustment ? "adjusted odds (post-void)" : isRollover ? "single-leg odds" : isSmartAcca ? "smart acca odds" : isSgm ? "fair builder odds" : "total odds")</span>
+            <span class="@(isRollover ? "mp-betslip-rollover-odds-label" : isSmartAcca ? "mp-betslip-smartacca-odds-label" : isSgm ? "mp-betslip-sgm-odds-label" : "mp-betslip-banker-odds-label")">@(Model.HasVoidAdjustment ? "adjusted index (post-void)" : reviewSafe ? (isRollover ? "single-pick index" : "combined index") : (isRollover ? "single-leg odds" : isSmartAcca ? "smart acca odds" : "total odds"))</span>
         </div>
     }
 
@@ -130,7 +136,7 @@
     {
         <div class="mp-betslip-payout-strip">
             <div>
-                <span class="mp-betslip-metric-label">@(Model.HasVoidAdjustment ? "Adjusted odds" : "Combined odds")</span>
+                <span class="mp-betslip-metric-label">@(Model.HasVoidAdjustment ? "Adjusted index" : (reviewSafe ? "Combined index" : "Combined odds"))</span>
                 <strong>@effectiveOdds!.Value.ToString("0.00")x</strong>
             </div>
             <div>
@@ -153,10 +159,13 @@
             <span class="mp-betslip-metric-label">Picks</span>
             <strong>@slip.SelectionCount</strong>
         </div>
-        <div>
-            <span class="mp-betslip-metric-label">Booked</span>
-            <strong>@bookedCount</strong>
-        </div>
+        @if (!reviewSafe && enableBooking)
+        {
+            <div>
+                <span class="mp-betslip-metric-label">Booked</span>
+                <strong>@bookedCount</strong>
+            </div>
+        }
     </div>
 
     @if (!string.IsNullOrWhiteSpace(slip.AiSummary))
@@ -164,7 +173,7 @@
         <p class="mp-betslip-ai-summary">@slip.AiSummary</p>
     }
 
-    @if (!string.IsNullOrWhiteSpace(slip.BookingCode))
+    @if (!reviewSafe && enableBooking && !string.IsNullOrWhiteSpace(slip.BookingCode))
     {
         <div class="mp-betslip-code-row">
             <code class="mp-betslip-code" id="record-betslip-code-@slip.Id">@slip.BookingCode</code>
@@ -180,15 +189,12 @@
                             ? slip.BookingUrl
                             : $"https://www.sportybet.com/ng/?shareCode={slip.BookingCode}";
                 }
-                @if (enableBooking)
-                {
-                    <a class="mp-book-btn"
-                       href="@resolvedBookingUrl"
-                       target="_blank"
-                       rel="noopener noreferrer">
-                        @openSlipLabel
-                    </a>
-                }
+                <a class="mp-book-btn"
+                   href="@resolvedBookingUrl"
+                   target="_blank"
+                   rel="noopener noreferrer">
+                    @openSlipLabel
+                </a>
             </div>
         </div>
     }

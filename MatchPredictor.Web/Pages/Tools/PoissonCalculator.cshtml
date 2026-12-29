@@ -1,0 +1,173 @@
+@page "/tools/poisson-calculator"
+@model MatchPredictor.Web.Pages.Tools.PoissonCalculatorModel
+
+@{
+    var origin = $"{HttpContext.Request.Scheme}://{HttpContext.Request.Host.Value}";
+}
+
+<script type="application/ld+json">
+{
+  "@@context": "https://schema.org",
+  "@@type": "WebApplication",
+  "name": "Football Poisson & Dixon-Coles Scoreline Calculator",
+  "url": "@origin/tools/poisson-calculator",
+  "applicationCategory": "SportsAnalyticsApplication",
+  "operatingSystem": "Web",
+  "offers": { "@@type": "Offer", "price": "0", "priceCurrency": "USD" },
+  "description": "Compute 1X2, Both Teams to Score, Over/Under goals, and a 6x6 scoreline probability heatmap from home and away expected goals (xG)."
+}
+</script>
+<script type="application/ld+json">
+{
+  "@@context": "https://schema.org",
+  "@@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@@type": "Question",
+      "name": "What is the difference between pure Poisson and Dixon-Coles in football modeling?",
+      "acceptedAnswer": {
+        "@@type": "Answer",
+        "text": "Pure independent Poisson assumes home and away goals are completely independent, which empirically underpredicts 0-0 and 1-1 draws. Dixon-Coles introduces a low-score correlation parameter rho (typically around -0.11) that adjusts 0-0, 1-0, 0-1, and 1-1 scorelines."
+      }
+    },
+    {
+      "@@type": "Question",
+      "name": "How do I choose Expected Goals (xG) inputs for a match?",
+      "acceptedAnswer": {
+        "@@type": "Answer",
+        "text": "Estimate each team's attack strength relative to the league average, multiply by the opponent's defensive concession ratio, and adjust for home advantage. Typical Premier League or Bundesliga matches average 1.50 to 1.65 home xG and 1.10 to 1.30 away xG."
+      }
+    }
+  ]
+}
+</script>
+
+<div class="mp-container mp-tool-page" id="poissonCalculatorApp">
+    <nav class="mp-breadcrumb" aria-label="Breadcrumb">
+        <ol>
+            <li><a href="/">Home</a></li>
+            <li><a href="/tools">Tools</a></li>
+            <li aria-current="page">Poisson &amp; Dixon-Coles Calculator</li>
+        </ol>
+    </nav>
+
+    <header class="mp-page-header">
+        <div>
+            <p class="mp-page-kicker">Interactive Football Model</p>
+            <div class="mp-page-title">
+                <h1>Poisson &amp; Dixon-Coles Scoreline Calculator</h1>
+            </div>
+            <p class="mp-page-subtext">
+                Convert Home and Away Expected Goals (&lambda;, &mu;) into exact 1X2, BTTS, Double Chance, Over/Under goal probabilities, and a live 6&times;6 scoreline heatmap.
+            </p>
+        </div>
+    </header>
+
+    <section class="mp-tool-panel">
+        <div class="mp-tool-presets" aria-label="League average presets">
+            <span class="mp-tool-preset-label">League Presets:</span>
+            <button type="button" class="mp-filter-pill" data-xg-preset data-home-xg="1.62" data-away-xg="1.28" data-rho="-0.11">Premier League Avg</button>
+            <button type="button" class="mp-filter-pill" data-xg-preset data-home-xg="1.78" data-away-xg="1.38" data-rho="-0.10">Bundesliga High-Tempo</button>
+            <button type="button" class="mp-filter-pill" data-xg-preset data-home-xg="1.38" data-away-xg="1.05" data-rho="-0.13">Serie A Compact</button>
+            <button type="button" class="mp-filter-pill" data-xg-preset data-home-xg="2.25" data-away-xg="0.75" data-rho="-0.11">Heavy Home Favorite</button>
+            <button type="button" class="mp-filter-pill" data-xg-preset data-home-xg="1.10" data-away-xg="1.10" data-rho="-0.14">Even Tight Derby</button>
+        </div>
+
+        <div class="mp-tool-inputs-grid">
+            <div class="mp-tool-field">
+                <label for="pcHomeXg">Home Expected Goals (&lambda;)</label>
+                <input type="number" id="pcHomeXg" class="mp-contact-input" value="1.62" min="0.10" max="5.50" step="0.05" />
+            </div>
+            <div class="mp-tool-field">
+                <label for="pcAwayXg">Away Expected Goals (&mu;)</label>
+                <input type="number" id="pcAwayXg" class="mp-contact-input" value="1.22" min="0.10" max="5.50" step="0.05" />
+            </div>
+            <div class="mp-tool-field">
+                <label for="pcRho">Dixon-Coles &rho; Adjustment (<strong id="pcRhoLabel">-0.11</strong> · set 0 for pure Poisson)</label>
+                <input type="range" id="pcRho" min="-0.25" max="0.10" step="0.01" value="-0.11" class="mp-tool-range" />
+            </div>
+        </div>
+
+        <div class="mp-tool-1x2-grid">
+            <div class="mp-tool-kpi-card">
+                <span class="mp-tool-kpi-label">Home Win (1)</span>
+                <strong class="mp-tool-kpi-val" id="pcHomeWinProb">—</strong>
+                <span class="mp-tool-kpi-sub">Fair odds: <strong id="pcHomeWinOdds">—</strong></span>
+            </div>
+            <div class="mp-tool-kpi-card">
+                <span class="mp-tool-kpi-label">Draw (X)</span>
+                <strong class="mp-tool-kpi-val" id="pcDrawProb">—</strong>
+                <span class="mp-tool-kpi-sub">Fair odds: <strong id="pcDrawOdds">—</strong></span>
+            </div>
+            <div class="mp-tool-kpi-card">
+                <span class="mp-tool-kpi-label">Away Win (2)</span>
+                <strong class="mp-tool-kpi-val" id="pcAwayWinProb">—</strong>
+                <span class="mp-tool-kpi-sub">Fair odds: <strong id="pcAwayWinOdds">—</strong></span>
+            </div>
+        </div>
+
+        <div class="mp-tool-derived-grid">
+            <div class="mp-tool-derived-row"><span>BTTS: Yes</span><strong id="pcBttsYes">—</strong></div>
+            <div class="mp-tool-derived-row"><span>BTTS: No</span><strong id="pcBttsNo">—</strong></div>
+            <div class="mp-tool-derived-row"><span>Over 1.5 Goals</span><strong id="pcOver15">—</strong></div>
+            <div class="mp-tool-derived-row"><span>Over 2.5 Goals</span><strong id="pcOver25">—</strong></div>
+            <div class="mp-tool-derived-row"><span>Under 2.5 Goals</span><strong id="pcUnder25">—</strong></div>
+            <div class="mp-tool-derived-row"><span>Over 3.5 Goals</span><strong id="pcOver35">—</strong></div>
+            <div class="mp-tool-derived-row"><span>Double Chance 1X</span><strong id="pcDc1X">—</strong></div>
+            <div class="mp-tool-derived-row"><span>Double Chance X2</span><strong id="pcDcX2">—</strong></div>
+        </div>
+
+        <div class="mp-tool-top-scores">
+            <h3>Most Likely Scorelines</h3>
+            <div id="pcTopScorelines" class="mp-tool-score-pills"></div>
+        </div>
+
+        <div class="mp-tool-heatmap-wrap">
+            <h3>6&times;6 Scoreline Probability Heatmap (Rows: Home Goals · Columns: Away Goals)</h3>
+            <div class="mp-legal-table-wrap">
+                <table class="mp-tool-heatmap">
+                    <thead>
+                        <tr>
+                            <th>H \ A</th>
+                            <th>A 0</th>
+                            <th>A 1</th>
+                            <th>A 2</th>
+                            <th>A 3</th>
+                            <th>A 4</th>
+                            <th>A 5</th>
+                        </tr>
+                    </thead>
+                    <tbody id="pcHeatmapBody"></tbody>
+                </table>
+            </div>
+        </div>
+    </section>
+
+    <section class="mp-market-explainer" aria-labelledby="pc-guide-heading">
+        <h2 id="pc-guide-heading">How this football probability calculator works</h2>
+        <p>
+            For any pair of expected goal intensities (&lambda; for the home side and &mu; for the away side), this calculator
+            evaluates a full 9&times;9 grid of discrete match scorelines (0–0 through 8–8) using the Poisson probability mass
+            function <code>P(k; &lambda;) = e<sup>-&lambda;</sup>&lambda;<sup>k</sup> / k!</code> and then applies the
+            <strong>Dixon-Coles (1997)</strong> low-score correlation adjustment &tau;(x, y, &lambda;, &mu;, &rho;) to the four
+            tightest outcomes (0–0, 1–0, 0–1, and 1–1).
+        </p>
+        <h3>Why &rho; (rho) matters for realistic football probabilities</h3>
+        <p>
+            In pure independent Poisson models (&rho; = 0), 0–0 and 1–1 draws are systematically underestimated because football
+            teams adapt their risk appetite to the live scoreline. Setting &rho; near <code>-0.11</code> raises the joint
+            probability of 0–0 and 1–1 slightly while balancing 1–0 and 0–1, bringing draw and Under 2.5 projections closer to
+            empirical European league data.
+        </p>
+        <h3>Continue exploring</h3>
+        <ul>
+            <li>Read the full mathematical derivation in <a href="/guides/the-math-of-football-predictions-poisson-and-dixon-coles">The Mathematics of Football: Poisson &amp; Dixon-Coles</a>.</li>
+            <li>Compare your fair odds against market quotes using our <a href="/tools/fair-odds-calculator">No-Vig Fair Odds &amp; Shin Margin Calculator</a>.</li>
+            <li>See how our live ensemble applies Dixon-Coles on today's <a href="/predictions/btts">BTTS</a> and <a href="/predictions/over2">Over 2.5 Goals</a> cards.</li>
+        </ul>
+    </section>
+</div>
+
+@section Scripts {
+    <script src="~/js/tools-calculators.js" asp-append-version="true"></script>
+}

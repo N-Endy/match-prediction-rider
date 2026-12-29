@@ -124,8 +124,68 @@ public class GuideContentService : IGuideContentService
                     <li><strong>Over 2.5 Goals:</strong> Sum of all cells where Home Goals + Away Goals &ge; 3.</li>
                     <li><strong>Both Teams to Score (BTTS):</strong> Sum of all cells where Home Goals &ge; 1 AND Away Goals &ge; 1.</li>
                 </ul>
+
+                <h2>5. Worked Match Example: Pure Poisson vs. Dixon-Coles (&rho; = -0.11)</h2>
                 <p>
-                    At MatchPredictor, Dixon-Coles provides our structural baseline. Because mathematical theory alone does not capture late lineup news or market consensus, this scoreline matrix is blended with de-vigged market prices and calibrated nightly via out-of-sample Brier scoring before any fixture reaches our public card.
+                    To make the low-score adjustment concrete, consider a balanced Premier League fixture where Home Attack vs. Away Defence produces <code>&lambda; = 1.60</code> and Away Attack vs. Home Defence produces <code>&mu; = 1.20</code>. Comparing independent Poisson (&rho; = 0) against Dixon-Coles (&rho; = -0.11) reveals how the scoreline probability mass shifts:
+                </p>
+                <div class="mp-legal-table-wrap">
+                    <table class="mp-legal-table">
+                        <thead>
+                            <tr>
+                                <th>Market / Scoreline</th>
+                                <th>Pure Poisson (&rho; = 0)</th>
+                                <th>Dixon-Coles (&rho; = -0.11)</th>
+                                <th>Analytical Impact</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td><strong>0–0 Scoreline</strong></td>
+                                <td>6.08%</td>
+                                <td>7.36%</td>
+                                <td>+1.28 pp uplift matching real scoreless draw frequency</td>
+                            </tr>
+                            <tr>
+                                <td><strong>1–1 Scoreline</strong></td>
+                                <td>11.68%</td>
+                                <td>12.96%</td>
+                                <td>+1.28 pp uplift correcting draw underpricing</td>
+                            </tr>
+                            <tr>
+                                <td><strong>1–0 Scoreline</strong></td>
+                                <td>9.73%</td>
+                                <td>8.45%</td>
+                                <td>-1.28 pp reduction balancing narrow low-scoring results</td>
+                            </tr>
+                            <tr>
+                                <td><strong>Draw (X) Total</strong></td>
+                                <td>23.9%</td>
+                                <td>26.4%</td>
+                                <td>Brings draw estimate inline with top-5 European averages</td>
+                            </tr>
+                            <tr>
+                                <td><strong>Under 2.5 Goals</strong></td>
+                                <td>46.9%</td>
+                                <td>47.0%</td>
+                                <td>Preserves total goals balance while sharpening exact score tails</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <h2>6. Common Pitfalls &amp; Interactive Testing</h2>
+                <p>
+                    Even a well-tuned Dixon-Coles engine has blind spots that require complementary signals:
+                </p>
+                <ul>
+                    <li><strong>Early-Season Cold Starts:</strong> Newly promoted clubs lack top-division scoring history in August and September; MatchPredictor applies Bayesian shrinkage toward league priors until at least 8–10 fixtures settle.</li>
+                    <li><strong>Cup Rotation &amp; Two-Legged Context:</strong> A club protecting a 2–0 first-leg advantage plays a completely different tempo than league-average attack/defense parameters assume.</li>
+                    <li><strong>Red Cards &amp; Late Injuries:</strong> Missing a primary striker or starting goalkeeper alters expected goal intensity immediately — which is why market odds provide an indispensable real-time anchor.</li>
+                </ul>
+                <p>
+                    Want to experiment with your own Expected Goals inputs and inspect a live 6&times;6 scoreline heatmap? Try our free
+                    <a href="/tools/poisson-calculator"><strong>Interactive Poisson &amp; Dixon-Coles Scoreline Calculator</strong></a>, or review how our calibrated probabilities perform against finished scores on <a href="/results">Settled Results</a>.
                 </p>
                 """
         },
@@ -190,9 +250,61 @@ public class GuideContentService : IGuideContentService
                     By solving for <code>z</code> using iterative root-finding (such as bisection or Brent's method) so that <code>&sum; &pi;<sub>i</sub> = 1</code>, Shin's de-vigging recovers substantially more accurate consensus probabilities across favorites, draws, and away underdogs alike.
                 </p>
 
-                <h2>4. The MatchPredictor Implementation</h2>
+                <h2>4. Worked Side-by-Side Comparison: Proportional vs. Power vs. Shin</h2>
                 <p>
-                    At MatchPredictor, every ingested market quote undergoes automated Shin margin removal before entering our ensemble. Only after stripping the overround and correcting favorite-longshot distortion do we blend market consensus with our independent Dixon-Coles and gradient-boosted signals. This ensures that every published probability represents a clean, simplex-valid estimate rather than a margin-inflated quote.
+                    Consider a lopsided European match priced at <strong>Home 1.35 / Draw 5.20 / Away 9.00</strong>. The raw implied probabilities sum to <code>74.07% + 19.23% + 11.11% = 104.41%</code> (a 4.41% overround). Notice how dramatically the three de-vigging methods diverge on the heavy favorite versus the longshot underdog:
+                </p>
+                <div class="mp-legal-table-wrap">
+                    <table class="mp-legal-table">
+                        <thead>
+                            <tr>
+                                <th>Outcome</th>
+                                <th>Quoted Odds</th>
+                                <th>Raw Implied</th>
+                                <th>Proportional</th>
+                                <th>Power Method</th>
+                                <th>Shin's Method</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td><strong>Home Win (1)</strong></td>
+                                <td>1.35</td>
+                                <td>74.07%</td>
+                                <td>70.94% (1.41)</td>
+                                <td>72.25% (1.38)</td>
+                                <td><strong>72.62% (1.38)</strong></td>
+                            </tr>
+                            <tr>
+                                <td><strong>Draw (X)</strong></td>
+                                <td>5.20</td>
+                                <td>19.23%</td>
+                                <td>18.42% (5.43)</td>
+                                <td>17.85% (5.60)</td>
+                                <td><strong>17.64% (5.67)</strong></td>
+                            </tr>
+                            <tr>
+                                <td><strong>Away Win (2)</strong></td>
+                                <td>9.00</td>
+                                <td>11.11%</td>
+                                <td>10.64% (9.40)</td>
+                                <td>9.90% (10.10)</td>
+                                <td><strong>9.74% (10.27)</strong></td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+                <p>
+                    Proportional scaling underestimates the heavy favorite by <strong>1.68 percentage points</strong> compared to Shin's Method and overestimates the 9.00 underdog by nearly a full percentage point. Over thousands of matches, that distortion systematically corrupts model calibration and creates phantom "edges" on longshots that do not exist in reality.
+                </p>
+
+                <h2>5. The MatchPredictor Implementation &amp; Interactive Calculator</h2>
+                <p>
+                    At MatchPredictor, every ingested 3-way 1X2 market quote undergoes automated Shin margin removal before entering our ensemble, while 2-way totals and BTTS quotes use Power de-vigging. Only after stripping the overround and correcting favorite-longshot distortion do we blend market consensus with our independent Dixon-Coles and gradient-boosted signals.
+                </p>
+                <p>
+                    Want to compare Proportional, Power, and Shin fair odds on any match yourself? Launch our free
+                    <a href="/tools/fair-odds-calculator"><strong>No-Vig Fair Odds &amp; Shin Margin Calculator</strong></a> to test 2-way and 3-way lines live.
                 </p>
                 """
         },
@@ -245,7 +357,56 @@ public class GuideContentService : IGuideContentService
                     The Brier score is a <em>strictly proper scoring rule</em>: the only way to minimize expected Brier loss is to report your true belief about each event's probability. Better yet, the Brier score decomposes mathematically into <strong>Reliability</strong> (calibration error), <strong>Resolution</strong> (sharpness of separation between true positives and negatives), and <strong>Uncertainty</strong> (inherent randomness of the sport).
                 </p>
 
-                <h2>4. Nightly Recalibration &amp; Out-of-Sample Promotion Gates</h2>
+                <h2>4. Reading Brier Score Benchmarks Across Football Markets</h2>
+                <p>
+                    Because base event frequencies vary across markets, Brier scores should always be evaluated relative to each market's naive climatology baseline (predicting the league average rate on every fixture):
+                </p>
+                <div class="mp-legal-table-wrap">
+                    <table class="mp-legal-table">
+                        <thead>
+                            <tr>
+                                <th>Market</th>
+                                <th>Typical Base Rate</th>
+                                <th>Naive Baseline Brier</th>
+                                <th>Strong Calibrated Ensemble</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td><strong>BTTS (Yes / No)</strong></td>
+                                <td>~52%</td>
+                                <td>0.2496</td>
+                                <td>0.2200 – 0.2350</td>
+                            </tr>
+                            <tr>
+                                <td><strong>Over / Under 2.5 Goals</strong></td>
+                                <td>~51%</td>
+                                <td>0.2499</td>
+                                <td>0.2150 – 0.2320</td>
+                            </tr>
+                            <tr>
+                                <td><strong>Over 1.5 Goals</strong></td>
+                                <td>~76%</td>
+                                <td>0.1824</td>
+                                <td>0.1600 – 0.1740</td>
+                            </tr>
+                            <tr>
+                                <td><strong>Home Win (1X2)</strong></td>
+                                <td>~45%</td>
+                                <td>0.2475</td>
+                                <td>0.1950 – 0.2120</td>
+                            </tr>
+                            <tr>
+                                <td><strong>Draw (1X2)</strong></td>
+                                <td>~26%</td>
+                                <td>0.1924</td>
+                                <td>0.1820 – 0.1900</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <h2>5. Nightly Recalibration &amp; Out-of-Sample Promotion Gates</h2>
                 <p>
                     At MatchPredictor, static parameters are never trusted indefinitely. Every night, our settlement pipeline reconciles finished full-time and half-time scores against recorded forecasts and evaluates two calibration families on strictly chronological holdout splits:
                 </p>
@@ -254,7 +415,8 @@ public class GuideContentService : IGuideContentService
                     <li><strong>Beta Calibration (Parametric):</strong> Applies a smooth log-odds curve that adjusts extreme tails without overfitting small sample pockets.</li>
                 </ol>
                 <p>
-                    Candidate calibrators are <strong>never promoted into production</strong> unless they outperform the incumbent model on unseen holdout Brier score. When league goal rates drift mid-season, our nightly audit detects the shift and recalibrates thresholds automatically.
+                    Candidate calibrators are <strong>never promoted into production</strong> unless they outperform the incumbent model on unseen holdout Brier score. Want to audit your own forecast probabilities? Open our free
+                    <a href="/tools/calibration-calculator"><strong>Brier Score &amp; Calibration Evaluator</strong></a> to compute Brier Score, Log Loss, and reliability bars interactively.
                 </p>
                 """
         },
@@ -307,9 +469,50 @@ public class GuideContentService : IGuideContentService
                     </p>
                 </div>
 
-                <h2>3. Publication Discipline at MatchPredictor</h2>
+                <h2>3. Symmetric vs. Asymmetric Goal Profiles: Why Total xG Alone Fails</h2>
                 <p>
-                    We never publish a BTTS selection merely because two teams traded goals the previous weekend. Each fixture must pass both calibration and league-tier threshold gates. When an afternoon slate lacks strong statistical separation, we publish fewer cards rather than diluting model integrity.
+                    One of the sharpest insights in BTTS modeling is comparing two fixtures that have the <strong>exact same total Expected Goals (2.80 xG)</strong>:
+                </p>
+                <div class="mp-legal-table-wrap">
+                    <table class="mp-legal-table">
+                        <thead>
+                            <tr>
+                                <th>Match Profile</th>
+                                <th>Home xG (&lambda;)</th>
+                                <th>Away xG (&mu;)</th>
+                                <th>Total xG</th>
+                                <th>Over 2.5 Prob</th>
+                                <th>BTTS Yes Prob</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td><strong>Balanced Open Match</strong></td>
+                                <td>1.45</td>
+                                <td>1.35</td>
+                                <td>2.80</td>
+                                <td>53.1%</td>
+                                <td><strong>56.9%</strong></td>
+                            </tr>
+                            <tr>
+                                <td><strong>Lopsided Favorite</strong></td>
+                                <td>2.35</td>
+                                <td>0.45</td>
+                                <td>2.80</td>
+                                <td>53.1%</td>
+                                <td><strong>33.2%</strong></td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+                <p>
+                    Both matches share an identical Over 2.5 Goals probability (53.1%), yet their BTTS probabilities differ by <strong>nearly 24 percentage points</strong>! That asymmetry is why naive "high-scoring team" filters routinely misfire on BTTS and why separate modeling of each club's scoring intensity is mandatory.
+                </p>
+
+                <h2>4. Publication Discipline at MatchPredictor</h2>
+                <p>
+                    We never publish a BTTS selection merely because two teams traded goals the previous weekend. Each fixture must pass both calibration and league-tier threshold gates — and must carry an explicit BTTS market quote rather than relying on Poisson estimates alone. Test these exact xG matchups interactively using our
+                    <a href="/tools/poisson-calculator"><strong>Poisson &amp; Dixon-Coles Scoreline Calculator</strong></a>, or view today's qualified <a href="/predictions/btts">BTTS Card</a>.
                 </p>
                 """
         },

@@ -85,16 +85,54 @@ public class AdminUsageBasicAuthMiddlewareTests
         Assert.Equal(StatusCodes.Status503ServiceUnavailable, context.Response.StatusCode);
     }
 
+    [Fact]
+    public async Task InvokeAsync_ForAiTipster_WhenLoginRequiredByDefault_ReturnsChallenge()
+    {
+        var middleware = CreateMiddleware();
+        var context = new DefaultHttpContext();
+        context.Request.Path = "/aitipster";
+
+        await middleware.InvokeAsync(context);
+
+        Assert.Equal(StatusCodes.Status401Unauthorized, context.Response.StatusCode);
+    }
+
+    [Fact]
+    public async Task InvokeAsync_ForAiTipster_WhenAiTipsterRequireLoginIsFalse_AllowsAnonymousRequest()
+    {
+        var nextCalled = false;
+        var middleware = CreateMiddleware(
+            () => nextCalled = true,
+            extraConfig: new Dictionary<string, string?> { ["AiTipsterRequireLogin"] = "false" });
+        var context = new DefaultHttpContext();
+        context.Request.Path = "/aitipster";
+
+        await middleware.InvokeAsync(context);
+
+        Assert.True(nextCalled);
+        Assert.NotEqual(StatusCodes.Status401Unauthorized, context.Response.StatusCode);
+    }
+
     private static AdminUsageBasicAuthMiddleware CreateMiddleware(
         Action? onNext = null,
-        IAdminUiTicketService? ticketService = null)
+        IAdminUiTicketService? ticketService = null,
+        IDictionary<string, string?>? extraConfig = null)
     {
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
+        var values = new Dictionary<string, string?>
+        {
+            ["UsageDashboard:Username"] = "usage-admin",
+            ["UsageDashboard:Password"] = "super-secret"
+        };
+        if (extraConfig is not null)
+        {
+            foreach (var kv in extraConfig)
             {
-                ["UsageDashboard:Username"] = "usage-admin",
-                ["UsageDashboard:Password"] = "super-secret"
-            })
+                values[kv.Key] = kv.Value;
+            }
+        }
+
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(values)
             .Build();
 
         return new AdminUsageBasicAuthMiddleware(

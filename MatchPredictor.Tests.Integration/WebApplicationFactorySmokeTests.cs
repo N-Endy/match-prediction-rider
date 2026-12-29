@@ -29,7 +29,7 @@ public class WebApplicationFactorySmokeTests
 
         bttsResponse.EnsureSuccessStatusCode();
         drawResponse.EnsureSuccessStatusCode();
-        aiTipsterResponse.EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.Unauthorized, aiTipsterResponse.StatusCode);
     }
 
     [Fact]
@@ -103,12 +103,71 @@ public class WebApplicationFactorySmokeTests
         var under = await client.GetStringAsync("/predictions/under2");
         var win = await client.GetStringAsync("/predictions/straightwin");
         var draw = await client.GetStringAsync("/predictions/draw");
+        var over15 = await client.GetStringAsync("/predictions/over15");
+        var over05ht = await client.GetStringAsync("/predictions/over05ht");
+        var doubleChance = await client.GetStringAsync("/predictions/doublechance");
 
         Assert.Contains("How Both Teams to Score picks are built", btts);
         Assert.Contains("How Over 2.5 Goals picks are built", over);
         Assert.Contains("How Under 2.5 Goals picks are built", under);
         Assert.Contains("How Straight Win picks are built", win);
         Assert.Contains("How Draw picks are built", draw);
+        Assert.Contains("How Over 1.5 Goals picks are built", over15);
+        Assert.Contains("How Over 0.5 Half-Time picks are built", over05ht);
+        Assert.Contains("How Double Chance picks are built", doubleChance);
+    }
+
+    [Fact]
+    public async Task InteractiveToolsPages_ReturnSuccess_WithSchemaMarkup()
+    {
+        await using var factory = CreateFactory();
+        using var client = CreateHttpsClient(factory);
+
+        var hub = await client.GetStringAsync("/tools");
+        var poisson = await client.GetStringAsync("/tools/poisson-calculator");
+        var fairOdds = await client.GetStringAsync("/tools/fair-odds-calculator");
+        var calibration = await client.GetStringAsync("/tools/calibration-calculator");
+
+        Assert.Contains("Football Analytics &amp; Probability Calculators", hub);
+        Assert.Contains("Poisson &amp; Dixon-Coles Scoreline Calculator", poisson);
+        Assert.Contains("WebApplication", poisson);
+        Assert.Contains("No-Vig Fair Odds &amp; Shin Margin Calculator", fairOdds);
+        Assert.Contains("Brier Score &amp; Calibration Evaluator", calibration);
+    }
+
+    [Fact]
+    public async Task AdSensePolicyRemediation_StripsStreamsBankNumbersBetBuilderAndPrematureAds()
+    {
+        await using var factory = CreateFactory();
+        using var client = CreateHttpsClient(factory);
+
+        var home = await client.GetStringAsync("/");
+        var betslips = await client.GetStringAsync("/betslips");
+        var privacy = await client.GetStringAsync("/Privacy");
+        var aiChat = await client.GetStringAsync("/aichat");
+
+        foreach (var html in new[] { home, betslips, privacy, aiChat })
+        {
+            Assert.DoesNotContain("sportsrc.org", html, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("1401602266", html);
+            Assert.DoesNotContain("1100979917", html);
+            Assert.DoesNotContain("Tip Creator", html);
+            Assert.DoesNotContain("help you win today", html, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("class=\"adsbygoogle", html);
+        }
+
+        // Head verification meta and script remain present even when manual ad units are off
+        Assert.Contains("name=\"google-adsense-account\"", home);
+        Assert.Contains("pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=", home);
+
+        // Bet Builder removed and review-safe labels applied on /betslips
+        Assert.DoesNotContain("Bet Builder", betslips, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("SportyBet", betslips, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("SportyBet", privacy, StringComparison.OrdinalIgnoreCase);
+
+        // Open AI Chat sanitized in review-safe mode
+        Assert.DoesNotContain("betting analyst", aiChat, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Rollover Plan", aiChat, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -123,8 +182,14 @@ public class WebApplicationFactorySmokeTests
         Assert.Contains("https://matchpredictor.dev/about", sitemap);
         Assert.Contains("https://matchpredictor.dev/results", sitemap);
         Assert.Contains("https://matchpredictor.dev/methodology", sitemap);
+        Assert.Contains("https://matchpredictor.dev/tools", sitemap);
+        Assert.Contains("https://matchpredictor.dev/tools/poisson-calculator", sitemap);
+        Assert.Contains("https://matchpredictor.dev/tools/fair-odds-calculator", sitemap);
+        Assert.Contains("https://matchpredictor.dev/tools/calibration-calculator", sitemap);
         Assert.Contains("https://matchpredictor.dev/guides/over-1-5-vs-over-2-5-goals-poisson-tail-probabilities", sitemap);
         Assert.DoesNotContain("https://matchpredictor.dev/match/", sitemap);
+        Assert.DoesNotContain("https://matchpredictor.dev/predictions/matchresult", sitemap);
+        Assert.DoesNotContain("https://matchpredictor.dev/predictions/goals", sitemap);
 
         Assert.Contains("Sitemap: https://matchpredictor.dev/sitemap.xml", robots);
         Assert.Contains("Allow: /css/", robots);
@@ -230,7 +295,29 @@ public class WebApplicationFactorySmokeTests
         var html = await client.GetStringAsync("/");
 
         Assert.Contains("requestNonPersonalizedAds = 1", html);
+        Assert.DoesNotContain("class=\"adsbygoogle", html);
+    }
+
+    [Fact]
+    public async Task AdBanner_RendersNonPersonalizedAttribute_WhenAdUnitsEnabled()
+    {
+        await using var factory = CreateFactory().WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration((_, config) =>
+            {
+                config.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["AdSense:EnableAdUnits"] = "true"
+                });
+            });
+        });
+        using var client = CreateHttpsClient(factory);
+
+        var html = await client.GetStringAsync("/about");
+
+        Assert.Contains("requestNonPersonalizedAds = 1", html);
         Assert.Contains("data-npa=\"1\"", html);
+        Assert.DoesNotContain("mp-ad-fallback", html);
     }
 
     [Fact]

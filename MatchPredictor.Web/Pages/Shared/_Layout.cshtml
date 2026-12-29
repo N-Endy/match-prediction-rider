@@ -1,11 +1,15 @@
 @using Microsoft.Extensions.Configuration
+@using MatchPredictor.Web.Services
 @inject IConfiguration Configuration
+@inject IAiChatAuthTicketService AiChatAuthTicketService
 @{
     var currentPath = Context.Request.Path.Value ?? "/";
     var reviewSafePublicUi = Configuration.IsReviewSafePublicUi();
     var enableBooking = Configuration.IsBookingEnabled();
     var enableAdUnits = Configuration.AreAdUnitsEnabled();
     var adClientId = Configuration.GetAdSenseClientId();
+    var showAiChatNav = !AiChatAuthTicketService.IsLoginRequired;
+    var showAiTipsterNav = !reviewSafePublicUi && !Configuration.IsAiTipsterLoginRequired();
     string NavClass(string href)
     {
         var isHome = href == "/";
@@ -89,7 +93,7 @@
     @Html.Raw(jsonLd)
     </script>
 
-    <!-- Google Consent Mode defaults (must run before gtag.js loads) -->
+    <!-- Google Consent Mode v2 defaults (strict EEA/UK/CH defaults; ad personalization always denied globally) -->
     <script>
         window.dataLayer = window.dataLayer || [];
         function gtag() { window.dataLayer.push(arguments); }
@@ -98,6 +102,14 @@
             ad_user_data: 'denied',
             ad_personalization: 'denied',
             analytics_storage: 'denied',
+            region: ['AT', 'BE', 'BG', 'HR', 'CY', 'CZ', 'DK', 'EE', 'FI', 'FR', 'DE', 'GR', 'HU', 'IS', 'IE', 'IT', 'LV', 'LI', 'LT', 'LU', 'MT', 'NL', 'NO', 'PL', 'PT', 'RO', 'SK', 'SI', 'ES', 'SE', 'GB', 'CH'],
+            wait_for_update: 500
+        });
+        gtag('consent', 'default', {
+            ad_storage: 'denied',
+            ad_user_data: 'denied',
+            ad_personalization: 'denied',
+            analytics_storage: 'granted',
             wait_for_update: 500
         });
     </script>
@@ -116,12 +128,12 @@
     <meta name="apple-mobile-web-app-title" content="MatchPredictor" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 
-    <!-- Google AdSense (non-personalized only — set before script load) -->
+    <!-- Google AdSense verification & non-personalized ads script (always loads in <head> when ClientId is set; manual <ins> units are separately gated by EnableAdUnits) -->
     <script>
         window.adsbygoogle = window.adsbygoogle || [];
         window.adsbygoogle.requestNonPersonalizedAds = 1;
     </script>
-    @if (enableAdUnits && !string.IsNullOrWhiteSpace(adClientId))
+    @if (!string.IsNullOrWhiteSpace(adClientId))
     {
         <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=@adClientId"
              crossorigin="anonymous"></script>
@@ -179,22 +191,19 @@
             <li class="mp-mobile-only"><a class="@NavClass("/predictions/btts")" href="/predictions/btts"><span class="mp-market-dot mp-dot-btts"></span>BTTS</a></li>
             <li class="mp-mobile-only mp-mobile-nav-section-label" aria-hidden="true">Explore</li>
             <li><a class="@NavClass("/betslips")" href="/betslips">Selections</a></li>
-            @if (!reviewSafePublicUi)
+            @if (showAiTipsterNav)
             {
                 <li><a class="@NavClass("/aitipster")" href="/aitipster">AI Tipster <span class="mp-nav-pro-badge">PRO</span></a></li>
             }
             <li><a class="@NavClass("/results")" href="/results">Results</a></li>
-            <li><a class="@NavClass("/aichat")" href="/aichat">AI Chat</a></li>
+            <li><a class="@NavClass("/tools")" href="/tools">Tools</a></li>
+            @if (showAiChatNav)
+            {
+                <li><a class="@NavClass("/aichat")" href="/aichat">AI Chat</a></li>
+            }
             <li><a class="@NavClass("/guides")" href="/guides">Guides</a></li>
             <li><a class="@NavClass("/about")" href="/about">About</a></li>
         </ul>
-
-        <div class="mp-nav-actions">
-            <button type="button" class="mp-nav-tip-btn" id="openSupportModalBtn" title="Support MatchPredictor / Send a Tip" aria-label="Support creator">
-                <span class="mp-nav-tip-icon" aria-hidden="true">💚</span>
-                <span class="mp-nav-tip-text">Tip Creator</span>
-            </button>
-        </div>
     </div>
 </nav>
 
@@ -203,7 +212,7 @@
     @RenderBody()
 </main>
 
-@if (ViewData["HideAds"] as bool? != true)
+@if (enableAdUnits && ViewData["HideAds"] as bool? != true)
 {
     <div class="mp-container mp-layout-ad">
         <partial name="_AdBanner" />
@@ -214,6 +223,7 @@
 <footer class="mp-footer">
     <div class="mp-footer-sitemap">
         <a href="/betslips">Selections</a> ·
+        <a href="/tools">Tools</a> ·
         <a href="/guides">Guides</a> ·
         <a href="/results">Results</a> ·
         <a href="/predictions/btts">BTTS</a> ·
@@ -227,6 +237,7 @@
     </div>
     <div class="mp-footer-legal">
         <a href="/about">About</a> ·
+        <a href="/tools">Calculators</a> ·
         <a href="/guides">Guides &amp; Analytics</a> ·
         <a href="/methodology">Methodology</a> ·
         <a href="/faq">FAQ</a> ·
@@ -244,8 +255,6 @@
 
 <!-- Scroll to Top -->
 <button class="mp-scroll-top" id="scrollTopBtn" aria-label="Scroll to top">↑</button>
-
-<partial name="_SupportModal" />
 
 <script src="~/js/site.js" asp-append-version="true"></script>
 
@@ -283,9 +292,6 @@
 <script src="~/js/cart.js" asp-append-version="true"></script>
 <script src="~/js/quick-slip.js" asp-append-version="true"></script>
 <script src="~/js/score-confirm.js" asp-append-version="true"></script>
-
-<partial name="_StreamModal" />
-<script src="~/js/livestream.js" asp-append-version="true"></script>
 
 <!-- PWA Install Banner -->
 <div id="pwaInstallBanner" class="mp-pwa-install-banner" style="display: none;" hidden>

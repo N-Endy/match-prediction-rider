@@ -1,8 +1,11 @@
 @page
 @model MatchPredictor.Web.Pages.AiChatModel
+@using MatchPredictor.Infrastructure.Configuration
+@inject Microsoft.Extensions.Configuration.IConfiguration Configuration
 
 @{
-    ViewData["Title"] = "AI Chat";
+    var reviewSafe = Configuration.IsReviewSafePublicUi();
+    ViewData["Title"] = reviewSafe ? "AI Match Analyst" : "AI Chat";
     ViewData["Robots"] = "noindex, follow";
     ViewData["HideAds"] = true;
 }
@@ -91,25 +94,40 @@
                     </div>
                     <div>
                         <h2>Meet Nelson</h2>
-                        <p>Your grounded AI betting analyst. Powered by live fixture probabilities, Poisson &amp; Dixon-Coles goal rates, and published track records without guesswork.</p>
+                        @if (reviewSafe)
+                        {
+                            <p>Your grounded AI football statistics analyst. Powered by live fixture probabilities, Poisson &amp; Dixon-Coles goal models, and our transparent settled ledger.</p>
+                        }
+                        else
+                        {
+                            <p>Your grounded AI betting analyst. Powered by live fixture probabilities, Poisson &amp; Dixon-Coles goal rates, and published track records without guesswork.</p>
+                        }
                     </div>
                 </div>
 
                 <!-- Categorized Prompts Grid -->
                 <div class="mp-welcome-grid">
-                    <!-- Category 1: Accumulator & Slip Builder -->
+                    <!-- Category 1: Match & Market Explorer -->
                     <div class="mp-welcome-card">
                         <div class="mp-welcome-card-header">
                             <div class="mp-card-icon mp-icon-emerald" aria-hidden="true">🎯</div>
-                            <h3>Slip &amp; Acca Builder</h3>
+                            <h3>@(reviewSafe ? "Match & Market Explorer" : "Slip & Acca Builder")</h3>
                         </div>
-                        <p>Build disciplined slips with custom odds targets and balanced markets.</p>
+                        <p>@(reviewSafe ? "Explore today's calibrated fixture cards by market, probability profile, and league." : "Build disciplined slips with custom odds targets and balanced markets.")</p>
                         <div class="mp-welcome-card-chips">
-                            <button type="button" class="mp-chat-chip" data-chat-prompt="Build a rollover from ₦1,000 to ₦100,000 with Day 1 slip">₦1k → ₦100k Rollover Plan</button>
-                            <button type="button" class="mp-chat-chip" data-chat-prompt="Give me 3 different slips today: Safe 2-odds, Balanced 4-odds, and Value slip">3 Curated Slips (Safe / Balanced / Value)</button>
-                            <button type="button" class="mp-chat-chip" data-chat-prompt="Best safe banker slip around 2.0 odds for today">Safe 2.0-Odds Banker Slip</button>
+                            @if (!reviewSafe)
+                            {
+                                <button type="button" class="mp-chat-chip" data-chat-prompt="Build a rollover from ₦1,000 to ₦100,000 with Day 1 slip">₦1k → ₦100k Rollover Plan</button>
+                                <button type="button" class="mp-chat-chip" data-chat-prompt="Give me 3 different slips today: Safe 2-odds, Balanced 4-odds, and Value slip">3 Curated Slips (Safe / Balanced / Value)</button>
+                                <button type="button" class="mp-chat-chip" data-chat-prompt="Best safe banker slip around 2.0 odds for today">Safe 2.0-Odds Banker Slip</button>
+                            }
+                            else
+                            {
+                                <button type="button" class="mp-chat-chip" data-chat-prompt="Show me today's highest-confidence straight win matches">Top Straight Win models today</button>
+                                <button type="button" class="mp-chat-chip" data-chat-prompt="Show me today's top Double Chance fixtures">High-floor Double Chance picks</button>
+                            }
                             <button type="button" class="mp-chat-chip" data-chat-prompt="Give me 10 of the best BTTS predictions">Top 10 BTTS picks</button>
-                            <button type="button" class="mp-chat-chip" data-chat-prompt="Give me 5 safe Over 1.5 goals picks for today">5 safe Over 1.5 picks</button>
+                            <button type="button" class="mp-chat-chip" data-chat-prompt="Give me 5 safe Over 1.5 goals picks for today">5 Over 1.5 goals picks</button>
                             <button type="button" class="mp-chat-chip" data-chat-prompt="Give me top Over 0.5 HT first half goal picks for today">Top Over 0.5 HT picks</button>
                             <button type="button" class="mp-chat-chip" data-chat-prompt="Give me a mixture of btts, over 2.5 and straight win">Mix BTTS, Over &amp; Straight Win</button>
                         </div>
@@ -119,13 +137,13 @@
                     <div class="mp-welcome-card">
                         <div class="mp-welcome-card-header">
                             <div class="mp-card-icon mp-icon-cyan" aria-hidden="true">💎</div>
-                            <h3>Value &amp; Edge Finder</h3>
+                            <h3>@(reviewSafe ? "Model Edge Finder" : "Value & Edge Finder")</h3>
                         </div>
-                        <p>Find matches where the algorithmic probability outprices bookmakers.</p>
+                        <p>@(reviewSafe ? "Identify fixtures where our calibrated model probability diverges most from implied market baselines." : "Find matches where the algorithmic probability outprices bookmakers.")</p>
                         <div class="mp-welcome-card-chips">
-                            <button type="button" class="mp-chat-chip" data-chat-prompt="Which draw games would you recommend?">Recommended Draw games</button>
-                            <button type="button" class="mp-chat-chip" data-chat-prompt="Which match is riskiest?">Riskiest matches to avoid</button>
-                            <button type="button" class="mp-chat-chip" data-chat-prompt="Which matches offer the highest statistical edge today?">Highest edge picks today</button>
+                            <button type="button" class="mp-chat-chip" data-chat-prompt="Which draw games would you recommend?">Recommended Draw fixtures</button>
+                            <button type="button" class="mp-chat-chip" data-chat-prompt="Which match is riskiest?">Highest-variance matches today</button>
+                            <button type="button" class="mp-chat-chip" data-chat-prompt="Which matches offer the highest statistical edge today?">Highest statistical edge today</button>
                         </div>
                     </div>
 
@@ -137,7 +155,7 @@
                         </div>
                         <p>Understand the mathematics, suppression filters, and model health.</p>
                         <div class="mp-welcome-card-chips">
-                            <button type="button" class="mp-chat-chip" data-chat-prompt="Why isn't this in value bets?">Why a game misses Value bar</button>
+                            <button type="button" class="mp-chat-chip" data-chat-prompt="@(reviewSafe ? "Why was a match suppressed from today's card?" : "Why isn't this in value bets?")">@(reviewSafe ? "Why a fixture misses the publish gate" : "Why a game misses Value bar")</button>
                             <button type="button" class="mp-chat-chip" data-chat-prompt="What does reliability mean?">What reliability score means</button>
                             <button type="button" class="mp-chat-chip" data-chat-prompt="Explain how Poisson and Dixon-Coles models predict goals">How goal models work</button>
                         </div>
@@ -158,7 +176,7 @@
         <div class="mp-chat-dock">
             <div class="mp-chat-composer" id="composerContainer">
                 <textarea id="chatInput" class="mp-chat-textarea"
-                          placeholder="Ask Nelson about today's picks, accumulator combinations, or match stats..."
+                          placeholder="@(reviewSafe ? "Ask Nelson about today's fixtures, model probabilities, or goal statistics..." : "Ask Nelson about today's picks, accumulator combinations, or match stats...")"
                           rows="1"
                           aria-label="Type your message"
                           autocomplete="off"></textarea>
@@ -785,7 +803,7 @@
         if (action.canBook === false && action.status === 'Live') {
             const inplayBadge = document.createElement('div');
             inplayBadge.style.cssText = 'margin-top: 6px; padding: 6px 12px; background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 6px; color: #fca5a5; font-size: 12px; font-weight: 500; text-align: center;';
-            inplayBadge.innerHTML = '⚡ <strong>Live In-Play</strong> • Bet live directly on bookmaker';
+            inplayBadge.innerHTML = '⚡ <strong>Live In-Play</strong> • Match currently underway';
             card.appendChild(inplayBadge);
         }
 
@@ -819,7 +837,7 @@
 
         const titleWrap = document.createElement('div');
         titleWrap.className = 'mp-chat-rollover-title';
-        titleWrap.textContent = `Rollover Plan · ${formatMoney(startStake, symbol)} → ${formatMoney(targetPayout, symbol)}`;
+        titleWrap.textContent = `@(reviewSafe ? "Multi-Day Plan" : "Rollover Plan") · ${formatMoney(startStake, symbol)} → ${formatMoney(targetPayout, symbol)}`;
         header.appendChild(titleWrap);
 
         const badges = document.createElement('div');
