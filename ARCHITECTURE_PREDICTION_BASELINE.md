@@ -127,11 +127,31 @@ Legacy string `Date`/`Time` are deprecated.
 | `MarketMlModelProfiles` | Promoted per-market LightGBM models and promotion metrics |
 | `HistoricalBacktestSummaries` | Nightly real-history rolling Brier/ECE/ROI/CLV summaries |
 | `PredictionOddsSnapshots` | Publish/close odds for CLV |
+| `SourceComparisons` | Pre-kickoff frozen snapshots of raw sports-ai.dev vs app calibrated picks + settlement Brier |
+| `LiveMatchTracks` | Change-only live state for published fixtures (minute, phase, goals, red cards, implied pre-match λ) |
+| `LiveModelSamples` | Periodic & event-driven shadow calibration samples for the in-play Poisson model |
+| `LiveRecommendations` | Shadow/visible in-play picks with expiry, rationale, and regular-time settlement |
+| `LiveMarketGateStates` | Nightly per-market shadow-to-visible promotion gate status |
 
 ## 6. KPI definitions
 
 See `ForecastEvaluationService` — accuracy, Brier, ECE, log-loss, flat-stake and Kelly
 ROI, max drawdown, CLV (taken vs closing bookmaker odds).
+
+### 6.1 Source vs App Comparison & In-Play Model
+
+- **Source Comparison (`/Admin/SourceComparison`):** compares raw normalized sports-ai.dev
+  Excel probabilities (`MatchData.TryGetNormalized*`) against final calibrated app candidates
+  across `Result`, `Goals25`, and `Btts`. Frozen at kickoff; tracks Flip win rate, Weaker vs
+  Agree source hit rate, and overall Brier edge (`SourceBrier - AppBrier`) with 1,000-resample
+  bootstrap 95% CI.
+- **In-Play Model (`/Admin/Live`, `InPlayProbabilityModel`):** time-decayed bivariate Poisson
+  seeded from implied pre-match goal expectations ($\lambda_H, \lambda_A$, solved from
+  calibrated app probabilities → Dixon-Coles → source fallback). Applies piecewise half-share
+  time decay, score-state multipliers, and red-card multipliers. Stays shadow-only until a
+  market passes nightly promotion gates (≥150 settled recs, ≥1,000 settled samples, ≤4pp max
+  bucket calibration error for N≥30, Brier ≤ baseline, chronological half-split stability,
+  and ≥30% 30-day recency). Auto-demotes on failure.
 
 ## 7. Status
 

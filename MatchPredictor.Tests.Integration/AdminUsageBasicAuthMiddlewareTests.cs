@@ -146,6 +146,22 @@ public class AdminUsageBasicAuthMiddlewareTests
             NullLogger<AdminUsageBasicAuthMiddleware>.Instance);
     }
 
+    [Theory]
+    [InlineData("/admin/sourcecomparison")]
+    [InlineData("/admin/live")]
+    public async Task InvokeAsync_ForPrivatePasskeyAdminPages_PassesThroughWithoutBasicAuthChallenge(string path)
+    {
+        var nextCalled = false;
+        var middleware = CreateMiddleware(() => nextCalled = true);
+        var context = new DefaultHttpContext();
+        context.Request.Path = path;
+
+        await middleware.InvokeAsync(context);
+
+        Assert.True(nextCalled);
+        Assert.NotEqual(StatusCodes.Status401Unauthorized, context.Response.StatusCode);
+    }
+
     private sealed class StubAdminUiTicketService : IAdminUiTicketService
     {
         public bool Authenticated { get; set; }

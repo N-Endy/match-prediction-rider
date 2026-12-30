@@ -1,0 +1,28 @@
+{
+  "Stages": [
+    {
+      "Cnm": "England",
+      "Snm": "Premier League",
+      "Events": [
+        {
+          "Eid": "2100001",
+          "Eps": "NS",
+          "Esd": 20261230200000,
+          "T1": [{ "ID": "1", "Nm": "Arsenal" }],
+          "T2": [{ "ID": "2", "Nm": "Chelsea" }]
+        },
+        {
+          "Eid": "2100002",
+          "Eps": "45+2'",
+          "Esd": 20261230190000,
+          "Tr1": "1",
+          "Tr2": "0",
+          "Trh1": "1",
+          "Trh2": "0",
+          "T1": [{ "ID": "3", "Nm": "Liverpool" }],
+          "T2": [{ "ID": "4", "Nm": "Everton" }]
+        }
+      ]
+    }
+  ]
+}

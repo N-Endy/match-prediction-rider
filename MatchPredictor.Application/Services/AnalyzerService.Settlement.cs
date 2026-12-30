@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Hangfire;
 using MatchPredictor.Application.Helpers;
+using MatchPredictor.Domain.Helpers;
 using MatchPredictor.Domain.Interfaces;
 using MatchPredictor.Domain.Models;
 using MatchPredictor.Domain.Sourcing;
@@ -87,6 +88,30 @@ public partial class AnalyzerService
             _logger.LogInformation(
                 "✅ Predictions updated with actual results for the {RunLabel} window.",
                 normalizedRunLabel);
+
+            if (_sourceComparisonService is not null)
+            {
+                try
+                {
+                    await _sourceComparisonService.SettlePendingAsync(CancellationToken.None);
+                }
+                catch (Exception compSettleEx)
+                {
+                    _logger.LogWarning(compSettleEx, "Source comparison settlement failed during {RunLabel} score update.", normalizedRunLabel);
+                }
+            }
+
+            if (_liveSettlementService is not null)
+            {
+                try
+                {
+                    await _liveSettlementService.SettlePendingAsync(CancellationToken.None);
+                }
+                catch (Exception liveSettleEx)
+                {
+                    _logger.LogWarning(liveSettleEx, "Live model settlement failed during {RunLabel} score update.", normalizedRunLabel);
+                }
+            }
 
             var statusMessage = shouldScrape
                 ? $"✅ {normalizedRunLabel} score updating completed successfully for the last {normalizedLookbackDays} day(s)."
@@ -1433,22 +1458,8 @@ public partial class AnalyzerService
             ?.SettledSourceEventId;
     }
     
-    private static bool TryParseScore(string score, out int home, out int away)
-    {
-        home = away = 0;
-        if (string.IsNullOrWhiteSpace(score)) return false;
-
-        // supports "1:0", "1 - 0", "1–0", "1—0", and spaces
-        var normalized = score.Replace("–", "-").Replace("—", "-").Trim();
-
-        var parts = normalized.Contains(':')
-            ? normalized.Split(':', StringSplitOptions.TrimEntries)
-            : normalized.Split('-', StringSplitOptions.TrimEntries);
-
-        if (parts.Length != 2) return false;
-
-        return int.TryParse(parts[0].Trim(), out home) && int.TryParse(parts[1].Trim(), out away);
-    }
+    private static bool TryParseScore(string score, out int home, out int away) =>
+        MarketOutcomeEvaluator.TryParseScore(score, out home, out away);
 
     private string DetermineDrawOutcome(string score)
     {
@@ -1771,85 +1782,13 @@ public partial class AnalyzerService
         forecast.ActualOutcome = DetermineForecastActualOutcome(forecast.Market, settlementScore, bttsLabel, resolvedHalfTime);
     }
 
-    private bool? DetermineForecastOutcomeOccurred(PredictionMarket market, string score, bool bttsLabel, string? predictedOutcome = null, string? halfTimeScore = null)
-    {
-        switch (market)
-        {
-            case PredictionMarket.BothTeamsScore:
-            {
-                var bttsYes = TryParseScore(score, out var homeGoals, out var awayGoals)
-                    ? homeGoals > 0 && awayGoals > 0
-                    : bttsLabel;
-                var normalized = (predictedOutcome ?? string.Empty).Trim();
-                var isNoBtts = normalized.Equals("No BTTS", StringComparison.OrdinalIgnoreCase) ||
-                               normalized.Equals("BTTS No", StringComparison.OrdinalIgnoreCase) ||
-                               normalized.Equals("No", StringComparison.OrdinalIgnoreCase);
-                return isNoBtts ? !bttsYes : bttsYes;
-            }
-
-            case PredictionMarket.Over25Goals:
-                return TryParseScore(score, out var homeOver, out var awayOver)
-                    ? homeOver + awayOver > 2
-                    : null;
-
-            case PredictionMarket.Under25Goals:
-                return TryParseScore(score, out var homeUnder, out var awayUnder)
-                    ? homeUnder + awayUnder <= 2
-                    : null;
-
-            case PredictionMarket.Draw:
-                return TryParseScore(score, out var homeDraw, out var awayDraw)
-                    ? homeDraw == awayDraw
-                    : null;
-
-            case PredictionMarket.HomeWin:
-                return TryParseScore(score, out var homeWin, out var awayWin)
-                    ? homeWin > awayWin
-                    : null;
-
-            case PredictionMarket.AwayWin:
-                return TryParseScore(score, out var homeAway, out var awayAway)
-                    ? awayAway > homeAway
-                    : null;
-
-            case PredictionMarket.StraightWin:
-                if (!string.IsNullOrWhiteSpace(predictedOutcome) && TryParseScore(score, out var swHome, out var swAway))
-                {
-                    if (predictedOutcome.Contains("Home", StringComparison.OrdinalIgnoreCase) || predictedOutcome == "1")
-                        return swHome > swAway;
-                    if (predictedOutcome.Contains("Away", StringComparison.OrdinalIgnoreCase) || predictedOutcome == "2")
-                        return swAway > swHome;
-                }
-                return DetermineStraightWinOutcome(score) == "Home Win" || DetermineStraightWinOutcome(score) == "Away Win";
-
-            case PredictionMarket.Over15Goals:
-                return TryParseScore(score, out var homeO15, out var awayO15)
-                    ? homeO15 + awayO15 >= 2
-                    : null;
-
-            case PredictionMarket.DoubleChance:
-                if (TryParseScore(score, out var homeDc, out var awayDc))
-                {
-                    var norm = (predictedOutcome ?? string.Empty).Trim().ToLowerInvariant();
-                    return norm switch
-                    {
-                        "1x" or "1/x" or "home or draw" or "home/draw" => homeDc >= awayDc,
-                        "x2" or "x/2" or "draw or away" or "draw/away" => awayDc >= homeDc,
-                        "12" or "1/2" or "home or away" or "home/away" => homeDc != awayDc,
-                        _ => homeDc >= awayDc
-                    };
-                }
-                return null;
-
-            case PredictionMarket.Over05HalfTime:
-                return !string.IsNullOrWhiteSpace(halfTimeScore) && TryParseScore(halfTimeScore, out var htHome, out var htAway)
-                    ? htHome + htAway >= 1
-                    : null;
-
-            default:
-                return null;
-        }
-    }
+    private static bool? DetermineForecastOutcomeOccurred(
+        PredictionMarket market,
+        string score,
+        bool bttsLabel,
+        string? predictedOutcome = null,
+        string? halfTimeScore = null) =>
+        MarketOutcomeEvaluator.EvaluateForecastOutcome(market, score, bttsLabel, predictedOutcome, halfTimeScore);
 
     private string? DetermineForecastActualOutcome(PredictionMarket market, string score, bool bttsLabel, string? halfTimeScore = null)
     {
@@ -2167,16 +2106,8 @@ public partial class AnalyzerService
 
         await _dbContext.SaveChangesAsync();
     }
-    private static bool IsVoidOrPostponedScore(string? score)
-    {
-        var normalized = (score ?? string.Empty).Trim().ToLowerInvariant();
-        return normalized is "postp." or "postp" or "postponed" or "pst"
-            or "susp." or "susp" or "suspended"
-            or "canc." or "canc" or "cancelled" or "canceled"
-            or "abandoned" or "abd" or "abd." or "aband."
-            or "int." or "int" or "interrupted"
-            or "void" or "awd" or "wo";
-    }
+    private static bool IsVoidOrPostponedScore(string? score) =>
+        MarketOutcomeEvaluator.IsVoidOrPostponedScore(score);
 
     private static string Norm(string? s) =>
         (s ?? "").Trim().ToLowerInvariant();

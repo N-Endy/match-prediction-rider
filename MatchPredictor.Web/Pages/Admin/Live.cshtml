@@ -1,0 +1,435 @@
+@page "/Admin/Live"
+@model MatchPredictor.Web.Pages.Admin.LiveModel
+@using MatchPredictor.Domain.Models
+@using MatchPredictor.Infrastructure.Utils
+@{
+    ViewData["Title"] = "Live Match Tracker & In-Play Lab · Private Admin";
+    ViewData["Robots"] = "noindex, nofollow";
+    var state = Model.State;
+}
+
+@section Head {
+    <meta name="robots" content="noindex, nofollow" />
+    <link rel="stylesheet" href="~/css/admin-live-comparison.css" asp-append-version="true" />
+}
+
+<div class="mp-container mp-admin-shell" id="mpLiveApp" data-state-url="/Admin/Live?handler=State">
+    <header class="mp-page-header mp-admin-header">
+        <div class="mp-admin-title-wrap">
+            <div class="mp-admin-kicker">
+                <span class="mp-live-pulse-dot"></span>
+                <span>PRIVATE LIVE TRACKER · SHADOW IN-PLAY MODEL LAB</span>
+            </div>
+            <h1 class="mp-admin-heading">Live Match Tracker</h1>
+            <p class="mp-admin-lead">
+                Tracks published predictions during active match windows using zero-cost public feeds, plus shadow in-play Poisson probabilities gated by strict calibration checks.
+            </p>
+        </div>
+
+        <div class="mp-admin-header-actions">
+            <nav class="mp-op-nav-switch" aria-label="Admin sections">
+                <a href="/Admin/Operations" class="mp-op-nav-pill">AI Tipster</a>
+                <a href="/Admin/Selections" class="mp-op-nav-pill">Synergy Hub</a>
+                <a href="/Admin/SourceComparison" class="mp-op-nav-pill">Source vs App</a>
+                <a href="/Admin/Live" class="mp-op-nav-pill active">Live Tracker</a>
+                <a href="/Admin/TwitterStudio" class="mp-op-nav-pill">Twitter Studio</a>
+            </nav>
+            <button type="button" class="mp-sc-nav-btn" id="mpLiveManualRefresh">Refresh</button>
+            <form method="post" asp-page-handler="Logout" class="mp-inline-form">
+                <button type="submit" class="mp-btn-lock" title="Lock private portal session">Lock</button>
+            </form>
+        </div>
+    </header>
+
+    @if (!state.TrackerEnabled)
+    {
+        <div class="mp-live-banner is-info" role="status">
+            <div>
+                <strong>Live polling is currently disabled</strong> (`LIVE_TRACKER_ENABLED=false`).
+                Enable `LIVE_TRACKER_ENABLED=true` on the worker to start window-gated polling (and `LIVE_MODEL_ENABLED=true` to collect shadow calibration data).
+            </div>
+        </div>
+    }
+
+    <div class="mp-live-banner is-warn @(state.IsFeedStale ? "" : "d-none")" id="mpLiveStaleBanner" role="alert">
+        <div>
+            <strong>Live feed stale</strong> — last update was more than 3 minutes ago. In-play recommendations pause automatically until fresh scores arrive.
+        </div>
+        <span id="mpLiveLastUpdated">@(state.LastFeedUpdateUtc.HasValue ? DateTimeProvider.ConvertUtcToLocal(state.LastFeedUpdateUtc.Value).ToString("HH:mm:ss") + " WAT" : "No feed yet")</span>
+    </div>
+
+    <!-- Tabs -->
+    <div class="mp-live-tabs" role="tablist" aria-label="Live tracker sections">
+        <button type="button" class="mp-live-tab active" role="tab" aria-selected="true" data-tab="live">
+            Live Now (<span id="mpCountLive">@state.LiveNow.Count</span>)
+        </button>
+        <button type="button" class="mp-live-tab" role="tab" aria-selected="false" data-tab="upcoming">
+            Upcoming 3h (<span id="mpCountUpcoming">@state.Upcoming.Count</span>)
+        </button>
+        <button type="button" class="mp-live-tab" role="tab" aria-selected="false" data-tab="finished">
+            Finished Today (<span id="mpCountFinished">@state.FinishedToday.Count</span>)
+        </button>
+        @if (state.ModelEnabled)
+        {
+            <button type="button" class="mp-live-tab" role="tab" aria-selected="false" data-tab="lab">
+                Model Lab (<span id="mpCountShadow">@state.RecentShadowRecs.Count</span>)
+            </button>
+        }
+        @if (state.PicksVisible)
+        {
+            <button type="button" class="mp-live-tab" role="tab" aria-selected="false" data-tab="picks">
+                Live Picks (<span id="mpCountPicks">@state.VisiblePicks.Count</span>)
+            </button>
+        }
+        <span class="mp-sc-muted" style="margin-left:auto; align-self:center;" id="mpLivePollStatus">
+            Auto-refresh: 30s (pauses in background tabs)
+        </span>
+    </div>
+
+    <!-- Tab 1: Live Now -->
+    <section class="mp-live-panel" data-panel="live">
+        <div id="mpLiveNowContainer">
+            @if (state.LiveNow.Count == 0)
+            {
+                <div class="mp-empty-state">
+                    <h2>No tracked matches currently in play</h2>
+                    <p>Published fixtures appear here automatically as soon as kickoff enters the active live window.</p>
+                </div>
+            }
+            else
+            {
+                <div class="mp-live-grid">
+                    @foreach (var track in state.LiveNow)
+                    {
+                        <article class="mp-live-card is-inplay">
+                            <div class="mp-live-card-head">
+                                <span>@track.League</span>
+                                <span class="mp-live-phase-pill @LiveModel.FormatPhaseCss(track.Phase)">@LiveModel.FormatMinuteBadge(track)</span>
+                            </div>
+
+                            <div class="mp-live-scoreboard">
+                                <div class="mp-live-team">
+                                    @track.HomeTeam
+                                    @for (var c = 0; c < track.HomeRedCards; c++)
+                                    {
+                                        <span class="mp-live-redcard" title="Red card"></span>
+                                    }
+                                </div>
+                                <div class="mp-live-score">@track.HomeGoals - @track.AwayGoals</div>
+                                <div class="mp-live-team away">
+                                    @track.AwayTeam
+                                    @for (var c = 0; c < track.AwayRedCards; c++)
+                                    {
+                                        <span class="mp-live-redcard" title="Red card"></span>
+                                    }
+                                </div>
+                            </div>
+
+                            <div class="mp-live-picks">
+                                @foreach (var pick in track.Picks)
+                                {
+                                    var statusCss = "status-" + pick.Status.Kind.ToString().ToLowerInvariant();
+                                    <div class="mp-live-pick-row @statusCss">
+                                        <div>
+                                            <div><strong>@pick.PredictedOutcome</strong> <small class="mp-sc-muted">(@pick.Category)</small></div>
+                                            <div class="mp-live-pick-headline">@pick.Status.Headline</div>
+                                        </div>
+                                        @if (pick.LiveModelProbability.HasValue)
+                                        {
+                                            <span class="mp-live-model-pill" title="In-play Poisson probability">
+                                                @pick.LiveModelProbability.Value.ToString("P0") @(pick.IsModelPromoted ? "model" : "model · unproven")
+                                            </span>
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        </article>
+                    }
+                </div>
+            }
+        </div>
+    </section>
+
+    <!-- Tab 2: Upcoming -->
+    <section class="mp-live-panel d-none" data-panel="upcoming">
+        <div id="mpUpcomingContainer">
+            @if (state.Upcoming.Count == 0)
+            {
+                <div class="mp-empty-state">
+                    <h2>No upcoming tracked fixtures in the next 3 hours</h2>
+                    <p>The poller sleeps with zero outbound requests until 5 minutes before the next published kickoff.</p>
+                </div>
+            }
+            else
+            {
+                <div class="mp-live-grid">
+                    @foreach (var track in state.Upcoming)
+                    {
+                        var kickoff = track.KickoffUtc.HasValue
+                            ? DateTimeProvider.ConvertUtcToLocal(track.KickoffUtc.Value).ToString("HH:mm") + " WAT"
+                            : "TBD";
+                        <article class="mp-live-card">
+                            <div class="mp-live-card-head">
+                                <span>@track.League</span>
+                                <span class="mp-live-phase-pill is-ft">@kickoff</span>
+                            </div>
+                            <div class="mp-live-scoreboard">
+                                <div class="mp-live-team">@track.HomeTeam</div>
+                                <div class="mp-live-score">vs</div>
+                                <div class="mp-live-team away">@track.AwayTeam</div>
+                            </div>
+                            <div class="mp-live-picks">
+                                @foreach (var pick in track.Picks)
+                                {
+                                    <div class="mp-live-pick-row">
+                                        <div><strong>@pick.PredictedOutcome</strong> <small class="mp-sc-muted">(@pick.Category)</small></div>
+                                        @if (pick.PreMatchConfidence.HasValue)
+                                        {
+                                            <span class="mp-live-model-pill">Pre @pick.PreMatchConfidence.Value.ToString("P0")</span>
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        </article>
+                    }
+                </div>
+            }
+        </div>
+    </section>
+
+    <!-- Tab 3: Finished Today -->
+    <section class="mp-live-panel d-none" data-panel="finished">
+        <div id="mpFinishedContainer">
+            @if (state.FinishedToday.Count == 0)
+            {
+                <div class="mp-empty-state">
+                    <h2>No finished tracked fixtures yet today</h2>
+                    <p>Completed matches move here with full-time pick settlement once regular time finishes.</p>
+                </div>
+            }
+            else
+            {
+                <div class="mp-live-grid">
+                    @foreach (var track in state.FinishedToday)
+                    {
+                        <article class="mp-live-card">
+                            <div class="mp-live-card-head">
+                                <span>@track.League</span>
+                                <span class="mp-live-phase-pill is-ft">@LiveModel.FormatMinuteBadge(track)</span>
+                            </div>
+                            <div class="mp-live-scoreboard">
+                                <div class="mp-live-team">@track.HomeTeam</div>
+                                <div class="mp-live-score">@(track.FinalRegularTimeScore ?? $"{track.HomeGoals}:{track.AwayGoals}")</div>
+                                <div class="mp-live-team away">@track.AwayTeam</div>
+                            </div>
+                            <div class="mp-live-picks">
+                                @foreach (var pick in track.Picks)
+                                {
+                                    var statusCss = "status-" + pick.Status.Kind.ToString().ToLowerInvariant();
+                                    <div class="mp-live-pick-row @statusCss">
+                                        <div>
+                                            <strong>@pick.PredictedOutcome</strong>
+                                            <span class="mp-live-pick-headline"> · @pick.Status.Headline</span>
+                                        </div>
+                                        @if (pick.Status.Kind == LivePickStatusKind.SettledWon)
+                                        {
+                                            <span class="mp-sc-mark is-won">✓</span>
+                                        }
+                                        else if (pick.Status.Kind == LivePickStatusKind.SettledLost)
+                                        {
+                                            <span class="mp-sc-mark is-lost">✕</span>
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        </article>
+                    }
+                </div>
+            }
+        </div>
+    </section>
+
+    <!-- Tab 4: Model Lab -->
+    @if (state.ModelEnabled)
+    {
+        <section class="mp-live-panel d-none" data-panel="lab">
+            <h2 class="mp-sc-section-title" style="margin-bottom:0.75rem;">Per-Market Promotion Gate (Shadow → Visible)</h2>
+            <p class="mp-sc-muted" style="margin-bottom:1rem;">
+                Requires ≥150 settled recommendations, ≥1,000 settled samples, ≤4pp max bucket error (N≥30), Brier ≤ naive/book baseline, half-split stability, and ≥30% 30-day recency.
+            </p>
+
+            @{
+                var combinedBuckets = state.MarketGates
+                    .SelectMany(g => g.Buckets)
+                    .GroupBy(b => b.Label)
+                    .Select(g =>
+                    {
+                        var totalN = g.Sum(x => x.Count);
+                        var weightedPred = totalN > 0 ? g.Sum(x => x.MeanPredicted * x.Count) / totalN : 0;
+                        var weightedHit = totalN > 0 ? g.Sum(x => x.EmpiricalHitRate * x.Count) / totalN : 0;
+                        return new { Label = g.Key, Count = totalN, Pred = weightedPred, Hit = weightedHit };
+                    })
+                    .ToList();
+            }
+
+            <div class="mp-lab-chart-wrap">
+                <div class="mp-sc-kpi-label" style="margin-bottom:0.5rem;">Aggregate Reliability Curve (Predicted vs Realized Hit Rate)</div>
+                @if (combinedBuckets.All(b => b.Count == 0))
+                {
+                    <p class="mp-sc-muted">No settled shadow samples yet — calibration points will plot here automatically after matches finish.</p>
+                }
+                else
+                {
+                    <svg viewBox="0 0 360 190" width="100%" style="max-width:440px; height:auto; display:block;" role="img" aria-label="In-play model reliability chart">
+                        <line x1="40" y1="160" x2="330" y2="160" stroke="#334155" stroke-width="1" />
+                        <line x1="40" y1="20" x2="40" y2="160" stroke="#334155" stroke-width="1" />
+                        <!-- Perfect calibration diagonal (0.5 -> 1.0) -->
+                        <line x1="40" y1="160" x2="330" y2="20" stroke="#64748b" stroke-dasharray="4 4" stroke-width="1.2" />
+                        <text x="36" y="164" fill="#94a3b8" font-size="10" text-anchor="end">50%</text>
+                        <text x="36" y="24" fill="#94a3b8" font-size="10" text-anchor="end">100%</text>
+                        <text x="40" y="178" fill="#94a3b8" font-size="10" text-anchor="middle">50%</text>
+                        <text x="330" y="178" fill="#94a3b8" font-size="10" text-anchor="middle">100%</text>
+                        @foreach (var pt in combinedBuckets.Where(b => b.Count > 0))
+                        {
+                            var cx = 40.0 + Math.Clamp((pt.Pred - 0.5) / 0.5, 0.0, 1.0) * 290.0;
+                            var cy = 160.0 - Math.Clamp((pt.Hit - 0.5) / 0.5, 0.0, 1.0) * 140.0;
+                            <circle cx="@cx.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)"
+                                    cy="@cy.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)"
+                                    r="5"
+                                    fill="#06b6d4">
+                                <title>@pt.Label: pred @pt.Pred.ToString("P1"), hit @pt.Hit.ToString("P1") (N=@pt.Count)</title>
+                            </circle>
+                        }
+                    </svg>
+                }
+            </div>
+
+            <div style="overflow-x:auto;">
+                <table class="mp-lab-table">
+                    <thead>
+                        <tr>
+                            <th>Market</th>
+                            <th>Status</th>
+                            <th>Recs</th>
+                            <th>Samples</th>
+                            <th>Max Cal Err</th>
+                            <th>Brier vs Base</th>
+                            <th>30d Share</th>
+                            <th>Gate Notes</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var g in state.MarketGates)
+                        {
+                            <tr>
+                                <td><strong>@g.Label</strong></td>
+                                <td class="@(g.IsPromoted ? "mp-lab-gate-pass" : "mp-lab-gate-shadow")">@(g.IsPromoted ? "PROMOTED" : "SHADOW")</td>
+                                <td>@g.SettledRecommendationCount</td>
+                                <td>@g.SettledSampleCount</td>
+                                <td>@g.MaxBucketCalibrationError.ToString("P1")</td>
+                                <td>@g.SampleBrierScore.ToString("0.0000") vs @g.BaselineBrierScore.ToString("0.0000")</td>
+                                <td>@g.Recent30dShare.ToString("P0")</td>
+                                <td class="mp-sc-muted">@g.StatusReason</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+
+            <h2 class="mp-sc-section-title" style="margin-bottom:0.75rem;">Recent Shadow Recommendations</h2>
+            @if (state.RecentShadowRecs.Count == 0)
+            {
+                <div class="mp-empty-state">
+                    <p>No shadow recommendations logged yet.</p>
+                </div>
+            }
+            else
+            {
+                <div style="overflow-x:auto;">
+                    <table class="mp-lab-table">
+                        <thead>
+                            <tr>
+                                <th>Fixture</th>
+                                <th>At</th>
+                                <th>Pick</th>
+                                <th>Model P / Fair</th>
+                                <th>Rationale</th>
+                                <th>Result</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var rec in state.RecentShadowRecs)
+                            {
+                                <tr class="@(rec.IsExpired && rec.OutcomeOccurred is null && !rec.IsVoid ? "is-expired" : "")">
+                                    <td><strong>@rec.HomeTeam vs @rec.AwayTeam</strong><div class="mp-sc-muted">@rec.League</div></td>
+                                    <td>@rec.IssuedMinute' (@rec.ScoreAtIssue)</td>
+                                    <td><strong>@rec.Outcome</strong></td>
+                                    <td>@rec.ModelProbability.ToString("P0") / @rec.FairOdds.ToString("0.00")</td>
+                                    <td class="mp-sc-muted">@rec.Rationale</td>
+                                    <td>
+                                        @if (rec.IsVoid)
+                                        {
+                                            <span class="mp-sc-score-pill is-void">Void</span>
+                                        }
+                                        else if (rec.OutcomeOccurred == true)
+                                        {
+                                            <span class="mp-sc-mark is-won">✓</span>
+                                        }
+                                        else if (rec.OutcomeOccurred == false)
+                                        {
+                                            <span class="mp-sc-mark is-lost">✕</span>
+                                        }
+                                        else
+                                        {
+                                            <span class="mp-sc-muted">@(rec.IsExpired ? "Expired · pending FT" : "Active")</span>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </section>
+    }
+
+    <!-- Tab 5: Visible Live Picks (Promoted Markets Only) -->
+    @if (state.PicksVisible)
+    {
+        <section class="mp-live-panel d-none" data-panel="picks">
+            @if (state.VisiblePicks.Count == 0)
+            {
+                <div class="mp-empty-state">
+                    <h2>No markets have passed the gate yet</h2>
+                    <p>Only recommendations from markets that pass the nightly calibration, Brier, and stability promotion gate appear here.</p>
+                </div>
+            }
+            else
+            {
+                <div class="mp-live-grid">
+                    @foreach (var rec in state.VisiblePicks)
+                    {
+                        <article class="mp-live-card @(rec.IsExpired ? "" : "is-inplay")">
+                            <div class="mp-live-card-head">
+                                <span>@rec.League</span>
+                                <span class="mp-live-phase-pill @(rec.IsExpired ? "is-ft" : "")">@(rec.IsExpired ? "Expired" : $"Valid · {rec.IssuedMinute}'")</span>
+                            </div>
+                            <div><strong>@rec.HomeTeam vs @rec.AwayTeam</strong> (@rec.ScoreAtIssue)</div>
+                            <div class="mp-live-pick-row status-winning">
+                                <div>
+                                    <strong>@rec.Outcome</strong>
+                                    <div class="mp-live-pick-headline">@rec.Rationale</div>
+                                </div>
+                                <span class="mp-live-model-pill">@rec.ModelProbability.ToString("P0") · @rec.FairOdds.ToString("0.00")</span>
+                            </div>
+                        </article>
+                    }
+                </div>
+            }
+        </section>
+    }
+</div>
+
+@section Scripts {
+    <script src="~/js/admin-live.js" asp-append-version="true"></script>
+}

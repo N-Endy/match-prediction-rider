@@ -1170,6 +1170,318 @@ namespace MatchPredictor.Infrastructure.Migrations
                     b.ToTable("LeagueThresholdProfiles");
                 });
 
+            modelBuilder.Entity("MatchPredictor.Domain.Models.LiveMarketGateState", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<double>("BaselineBrierScore")
+                        .HasColumnType("double precision");
+
+                    b.Property<bool>("IsPromoted")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime>("LastEvaluatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("Market")
+                        .HasColumnType("integer");
+
+                    b.Property<double>("MaxBucketCalibrationError")
+                        .HasColumnType("double precision");
+
+                    b.Property<bool>("PassedFirstHalf")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("PassedSecondHalf")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime?>("PromotedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<double>("Recent30dShare")
+                        .HasColumnType("double precision");
+
+                    b.Property<double>("SampleBrierScore")
+                        .HasColumnType("double precision");
+
+                    b.Property<int>("SettledRecommendationCount")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("SettledSampleCount")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("StatusReason")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Market")
+                        .IsUnique();
+
+                    b.ToTable("LiveMarketGateStates", (string)null);
+                });
+
+            modelBuilder.Entity("MatchPredictor.Domain.Models.LiveMatchTrack", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("AwayGoals")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("AwayRedCards")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("AwayTeam")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("FeedFailureCount")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("FinalRegularTimeScore")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("FixtureKey")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<int>("HomeGoals")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("HomeRedCards")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("HomeTeam")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<int?>("HtAwayGoals")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("HtHomeGoals")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("KickoffUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("LambdaSource")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<DateTime>("LastChangeUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("LastFeedUpdateUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("League")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.Property<string>("LiveScoreEventId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateOnly>("MatchLocalDate")
+                        .HasColumnType("date");
+
+                    b.Property<int?>("Minute")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Phase")
+                        .HasColumnType("integer");
+
+                    b.Property<double?>("PreMatchLambdaAway")
+                        .HasColumnType("double precision");
+
+                    b.Property<double?>("PreMatchLambdaHome")
+                        .HasColumnType("double precision");
+
+                    b.Property<string>("SportyBetEventId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<int?>("StoppageMinute")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("FixtureKey", "MatchLocalDate")
+                        .IsUnique();
+
+                    b.HasIndex("Phase", "KickoffUtc");
+
+                    b.ToTable("LiveMatchTracks", (string)null);
+                });
+
+            modelBuilder.Entity("MatchPredictor.Domain.Models.LiveModelSample", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("AwayGoals")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("AwayRedCards")
+                        .HasColumnType("integer");
+
+                    b.Property<double?>("BookImpliedProbability")
+                        .HasColumnType("double precision");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("HomeGoals")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("HomeRedCards")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("IsVoid")
+                        .HasColumnType("boolean");
+
+                    b.Property<decimal?>("Line")
+                        .HasPrecision(4, 1)
+                        .HasColumnType("numeric(4,1)");
+
+                    b.Property<int>("LiveMatchTrackId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Market")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Minute")
+                        .HasColumnType("integer");
+
+                    b.Property<double>("ModelProbability")
+                        .HasColumnType("double precision");
+
+                    b.Property<string>("ModelVersion")
+                        .IsRequired()
+                        .HasMaxLength(48)
+                        .HasColumnType("character varying(48)");
+
+                    b.Property<double?>("NaiveBaselineProbability")
+                        .HasColumnType("double precision");
+
+                    b.Property<bool?>("OutcomeOccurred")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime?>("SettledAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("LiveMatchTrackId");
+
+                    b.HasIndex("Market", "SettledAtUtc");
+
+                    b.ToTable("LiveModelSamples", (string)null);
+                });
+
+            modelBuilder.Entity("MatchPredictor.Domain.Models.LiveRecommendation", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<double?>("EdgePct")
+                        .HasColumnType("double precision");
+
+                    b.Property<double>("FairOdds")
+                        .HasColumnType("double precision");
+
+                    b.Property<bool>("IsShadow")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IsVoid")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime>("IssuedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("IssuedMinute")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal?>("Line")
+                        .HasPrecision(4, 1)
+                        .HasColumnType("numeric(4,1)");
+
+                    b.Property<int>("LiveMatchTrackId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Market")
+                        .HasColumnType("integer");
+
+                    b.Property<double>("ModelProbability")
+                        .HasColumnType("double precision");
+
+                    b.Property<string>("ModelVersion")
+                        .IsRequired()
+                        .HasMaxLength(48)
+                        .HasColumnType("character varying(48)");
+
+                    b.Property<double?>("OfferedOdds")
+                        .HasColumnType("double precision");
+
+                    b.Property<string>("Outcome")
+                        .IsRequired()
+                        .HasMaxLength(48)
+                        .HasColumnType("character varying(48)");
+
+                    b.Property<bool?>("OutcomeOccurred")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Rationale")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)");
+
+                    b.Property<string>("ScoreAtIssue")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<DateTime?>("SettledAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("ValidUntilUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("IsShadow", "IssuedAtUtc");
+
+                    b.HasIndex("LiveMatchTrackId", "Market", "Line", "Outcome", "ScoreAtIssue")
+                        .IsUnique();
+
+                    b.ToTable("LiveRecommendations", (string)null);
+                });
+
             modelBuilder.Entity("MatchPredictor.Domain.Models.MarketCalibrationProfile", b =>
                 {
                     b.Property<int>("Id")
@@ -2667,6 +2979,132 @@ namespace MatchPredictor.Infrastructure.Migrations
                     b.ToTable("SofaScoreMatchScores");
                 });
 
+            modelBuilder.Entity("MatchPredictor.Domain.Models.SourceComparison", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("ActualScore")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<int>("AgreementType")
+                        .HasColumnType("integer");
+
+                    b.Property<double?>("AppBrier")
+                        .HasColumnType("double precision");
+
+                    b.Property<bool?>("AppCorrect")
+                        .HasColumnType("boolean");
+
+                    b.Property<double?>("AppP1")
+                        .HasColumnType("double precision");
+
+                    b.Property<double?>("AppP2")
+                        .HasColumnType("double precision");
+
+                    b.Property<double?>("AppP3")
+                        .HasColumnType("double precision");
+
+                    b.Property<string>("AppPick")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("AppPublishedPick")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("AwayTeam")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<DateTime>("CapturedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<double>("ConvictionDeltaPp")
+                        .HasColumnType("double precision");
+
+                    b.Property<string>("FixtureKey")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<string>("HomeTeam")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<bool>("IsFrozen")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IsVoid")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("League")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.Property<int>("MarketGroup")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("MatchDateTimeUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateOnly>("MatchLocalDate")
+                        .HasColumnType("date");
+
+                    b.Property<Guid>("PredictionRunId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("RevisionCount")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("SettledAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<double?>("SourceBrier")
+                        .HasColumnType("double precision");
+
+                    b.Property<bool?>("SourceCorrect")
+                        .HasColumnType("boolean");
+
+                    b.Property<double?>("SourceP1")
+                        .HasColumnType("double precision");
+
+                    b.Property<double?>("SourceP2")
+                        .HasColumnType("double precision");
+
+                    b.Property<double?>("SourceP3")
+                        .HasColumnType("double precision");
+
+                    b.Property<string>("SourcePick")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MatchLocalDate");
+
+                    b.HasIndex("SettledAtUtc");
+
+                    b.HasIndex("AgreementType", "SettledAtUtc");
+
+                    b.HasIndex("FixtureKey", "MatchLocalDate", "MarketGroup")
+                        .IsUnique();
+
+                    b.ToTable("SourceComparisons", (string)null);
+                });
+
             modelBuilder.Entity("MatchPredictor.Domain.Models.SourceQualityProfile", b =>
                 {
                     b.Property<int>("Id")
@@ -3291,6 +3729,28 @@ namespace MatchPredictor.Infrastructure.Migrations
                         .IsRequired();
 
                     b.Navigation("Betslip");
+                });
+
+            modelBuilder.Entity("MatchPredictor.Domain.Models.LiveModelSample", b =>
+                {
+                    b.HasOne("MatchPredictor.Domain.Models.LiveMatchTrack", "Track")
+                        .WithMany()
+                        .HasForeignKey("LiveMatchTrackId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Track");
+                });
+
+            modelBuilder.Entity("MatchPredictor.Domain.Models.LiveRecommendation", b =>
+                {
+                    b.HasOne("MatchPredictor.Domain.Models.LiveMatchTrack", "Track")
+                        .WithMany()
+                        .HasForeignKey("LiveMatchTrackId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Track");
                 });
 
             modelBuilder.Entity("MatchPredictor.Domain.Models.OperationsTicketLegRecord", b =>

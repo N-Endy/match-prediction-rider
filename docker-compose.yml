@@ -42,6 +42,11 @@ services:
       # - RUN_BACKGROUND_JOBS=true            (enable Hangfire server + recurring jobs)
       # - ENABLE_BROWSER_SCRAPING=true        (requires Chrome in the image)
       # - ENABLE_USER_TRACKING=true
+      # - SOURCE_COMPARISON_ENABLED=true      (capture/settle initial source vs app comparisons)
+      # - LIVE_TRACKER_ENABLED=false          (window-gated live tracker on worker; zero cost when idle)
+      # - LIVE_POLL_SECONDS=60                (30-300s poll cadence during active match windows)
+      # - LIVE_MODEL_ENABLED=false            (shadow in-play Poisson calibration & recommendations)
+      # - LIVE_PICKS_VISIBLE=false            (show promoted-market live picks on /Admin/Live)
 
 volumes:
   postgres-data:

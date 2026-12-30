@@ -59,6 +59,11 @@ public class ApplicationDbContext : DbContext, IDataProtectionKeyContext
     public DbSet<MarketPublishGateState> MarketPublishGateStates => Set<MarketPublishGateState>();
     public DbSet<EditorialArticle> EditorialArticles => Set<EditorialArticle>();
     public DbSet<ContactMessage> ContactMessages => Set<ContactMessage>();
+    public DbSet<SourceComparison> SourceComparisons => Set<SourceComparison>();
+    public DbSet<LiveMatchTrack> LiveMatchTracks => Set<LiveMatchTrack>();
+    public DbSet<LiveModelSample> LiveModelSamples => Set<LiveModelSample>();
+    public DbSet<LiveRecommendation> LiveRecommendations => Set<LiveRecommendation>();
+    public DbSet<LiveMarketGateState> LiveMarketGateStates => Set<LiveMarketGateState>();
     // Required by IDataProtectionKeyContext
     public DbSet<DataProtectionKey> DataProtectionKeys { get; set; }
 
@@ -544,6 +549,74 @@ public class ApplicationDbContext : DbContext, IDataProtectionKeyContext
             entity.Property(e => e.Message).HasMaxLength(2000);
             entity.HasIndex(e => e.CreatedAtUtc);
             entity.HasIndex(e => new { e.IsReviewed, e.CreatedAtUtc });
+        });
+
+        modelBuilder.Entity<SourceComparison>(entity =>
+        {
+            entity.ToTable("SourceComparisons");
+            entity.Property(e => e.FixtureKey).HasMaxLength(256);
+            entity.Property(e => e.League).HasMaxLength(160);
+            entity.Property(e => e.HomeTeam).HasMaxLength(120);
+            entity.Property(e => e.AwayTeam).HasMaxLength(120);
+            entity.Property(e => e.SourcePick).HasMaxLength(32);
+            entity.Property(e => e.AppPick).HasMaxLength(32);
+            entity.Property(e => e.AppPublishedPick).HasMaxLength(32);
+            entity.Property(e => e.ActualScore).HasMaxLength(32);
+            entity.HasIndex(e => new { e.FixtureKey, e.MatchLocalDate, e.MarketGroup }).IsUnique();
+            entity.HasIndex(e => e.MatchLocalDate);
+            entity.HasIndex(e => e.SettledAtUtc);
+            entity.HasIndex(e => new { e.AgreementType, e.SettledAtUtc });
+        });
+
+        modelBuilder.Entity<LiveMatchTrack>(entity =>
+        {
+            entity.ToTable("LiveMatchTracks");
+            entity.Property(e => e.FixtureKey).HasMaxLength(256);
+            entity.Property(e => e.League).HasMaxLength(160);
+            entity.Property(e => e.HomeTeam).HasMaxLength(120);
+            entity.Property(e => e.AwayTeam).HasMaxLength(120);
+            entity.Property(e => e.LiveScoreEventId).HasMaxLength(64);
+            entity.Property(e => e.SportyBetEventId).HasMaxLength(64);
+            entity.Property(e => e.LambdaSource).HasMaxLength(32);
+            entity.Property(e => e.FinalRegularTimeScore).HasMaxLength(32);
+            entity.HasIndex(e => new { e.FixtureKey, e.MatchLocalDate }).IsUnique();
+            entity.HasIndex(e => new { e.Phase, e.KickoffUtc });
+        });
+
+        modelBuilder.Entity<LiveModelSample>(entity =>
+        {
+            entity.ToTable("LiveModelSamples");
+            entity.Property(e => e.Line).HasPrecision(4, 1);
+            entity.Property(e => e.ModelVersion).HasMaxLength(48);
+            entity.HasOne(e => e.Track)
+                .WithMany()
+                .HasForeignKey(e => e.LiveMatchTrackId)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasIndex(e => e.LiveMatchTrackId);
+            entity.HasIndex(e => new { e.Market, e.SettledAtUtc });
+        });
+
+        modelBuilder.Entity<LiveRecommendation>(entity =>
+        {
+            entity.ToTable("LiveRecommendations");
+            entity.Property(e => e.ScoreAtIssue).HasMaxLength(16);
+            entity.Property(e => e.Line).HasPrecision(4, 1);
+            entity.Property(e => e.Outcome).HasMaxLength(48);
+            entity.Property(e => e.Rationale).HasMaxLength(512);
+            entity.Property(e => e.ModelVersion).HasMaxLength(48);
+            entity.HasOne(e => e.Track)
+                .WithMany()
+                .HasForeignKey(e => e.LiveMatchTrackId)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasIndex(e => new { e.LiveMatchTrackId, e.Market, e.Line, e.Outcome, e.ScoreAtIssue }).IsUnique();
+            entity.HasIndex(e => new { e.IsShadow, e.IssuedAtUtc });
+        });
+
+        modelBuilder.Entity<LiveMarketGateState>(entity =>
+        {
+            entity.ToTable("LiveMarketGateStates");
+            entity.Property(e => e.StatusReason).HasMaxLength(512);
+            entity.HasIndex(e => e.Market).IsUnique();
         });
     }
 }

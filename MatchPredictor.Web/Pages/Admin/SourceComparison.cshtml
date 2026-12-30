@@ -1,0 +1,355 @@
+@page "/Admin/SourceComparison"
+@model MatchPredictor.Web.Pages.Admin.SourceComparisonModel
+@using MatchPredictor.Domain.Models
+@using MatchPredictor.Infrastructure.Utils
+@{
+    ViewData["Title"] = "Source vs App Comparison · Private Admin";
+    ViewData["Robots"] = "noindex, nofollow";
+
+    var overall = Model.Scoreboard.Overall;
+    var prevDate = Model.SelectedDate.AddDays(-1).ToString("yyyy-MM-dd");
+    var nextDate = Model.SelectedDate.AddDays(1).ToString("yyyy-MM-dd");
+    var currentDateStr = Model.SelectedDate.ToString("yyyy-MM-dd");
+
+    string BuildUrl(string? date = null, string? filter = null, string? group = null, string? league = null, int? window = null)
+    {
+        var d = date ?? currentDateStr;
+        var f = filter ?? Model.AgreementFilter;
+        var g = group ?? Model.GroupFilter;
+        var l = league ?? Model.LeagueFilter ?? "";
+        var w = window ?? Model.WindowDays;
+        return $"/Admin/SourceComparison?date={Uri.EscapeDataString(d)}&filter={Uri.EscapeDataString(f)}&group={Uri.EscapeDataString(g)}&window={w}" +
+               (string.IsNullOrWhiteSpace(l) ? "" : $"&league={Uri.EscapeDataString(l)}");
+    }
+}
+
+@section Head {
+    <meta name="robots" content="noindex, nofollow" />
+    <link rel="stylesheet" href="~/css/admin-live-comparison.css" asp-append-version="true" />
+}
+
+<div class="mp-container mp-admin-shell">
+    <header class="mp-page-header mp-admin-header">
+        <div class="mp-admin-title-wrap">
+            <div class="mp-admin-kicker">
+                <span class="mp-live-pulse-dot"></span>
+                <span>PRIVATE OWNER DIAGNOSTICS · SOURCE VS MODEL</span>
+            </div>
+            <h1 class="mp-admin-heading">Source vs App Predictions</h1>
+            <p class="mp-admin-lead">
+                Initial sports-ai.dev Excel picks alongside the app's final calibrated ensemble picks. Disagreements are frozen at kickoff and scored honestly at full time.
+            </p>
+        </div>
+
+        <div class="mp-admin-header-actions">
+            <nav class="mp-op-nav-switch" aria-label="Admin sections">
+                <a href="/Admin/Operations" class="mp-op-nav-pill">AI Tipster</a>
+                <a href="/Admin/Selections" class="mp-op-nav-pill">Synergy Hub</a>
+                <a href="/Admin/SourceComparison" class="mp-op-nav-pill active">Source vs App</a>
+                <a href="/Admin/Live" class="mp-op-nav-pill">Live Tracker</a>
+                <a href="/Admin/TwitterStudio" class="mp-op-nav-pill">Twitter Studio</a>
+            </nav>
+            <form method="post" asp-page-handler="Logout" class="mp-inline-form">
+                <button type="submit" class="mp-btn-lock" title="Lock private portal session">Lock</button>
+            </form>
+        </div>
+    </header>
+
+    <!-- Scoreboard strip -->
+    <section class="mp-sc-scoreboard" aria-label="Head-to-head accuracy scoreboard">
+        <div class="mp-sc-scoreboard-top">
+            <div>
+                <h2 class="mp-sc-section-title">Head-to-Head Scoreboard (@Model.WindowDays-day window)</h2>
+                <p class="mp-sc-muted">Measured on settled non-void rows. Flips exclude marginal disagreements near 50%.</p>
+            </div>
+            <div class="mp-sc-pill-group" role="group" aria-label="Window days">
+                @foreach (var w in new[] { 7, 30, 90 })
+                {
+                    <a href="@BuildUrl(window: w)" class="mp-sc-pill @(Model.WindowDays == w ? "active" : "")">@(w)d</a>
+                }
+            </div>
+        </div>
+
+        <div class="mp-sc-kpi-grid">
+            <article class="mp-sc-kpi-card">
+                <div class="mp-sc-kpi-label">When App Flips Source</div>
+                @if (overall.FlipCount == 0)
+                {
+                    <div class="mp-sc-kpi-value">—</div>
+                    <div class="mp-sc-kpi-sub">No settled flips yet in this window</div>
+                }
+                else
+                {
+                    <div class="mp-sc-kpi-value @(overall.FlipAppWinRatePct >= overall.FlipSourceWinRatePct ? "is-pos" : "is-neg")">
+                        App @overall.FlipAppWinRatePct?.ToString("0.0")% <span class="mp-sc-vs">vs</span> Src @overall.FlipSourceWinRatePct?.ToString("0.0")%
+                    </div>
+                    <div class="mp-sc-kpi-sub">
+                        @overall.FlipAppCorrect won · @overall.FlipSourceCorrect source won
+                        @if (overall.FlipBothWrong > 0)
+                        {
+                            <span> · @overall.FlipBothWrong both wrong</span>
+                        }
+                        <span> (N=@overall.FlipCount)</span>
+                    </div>
+                    @if (overall.InsufficientFlipSample)
+                    {
+                        <span class="mp-sc-warn-chip">Low sample (N &lt; 30)</span>
+                    }
+                }
+            </article>
+
+            <article class="mp-sc-kpi-card">
+                <div class="mp-sc-kpi-label">Brier Edge (Source − App)</div>
+                @if (!overall.BrierEdge.HasValue)
+                {
+                    <div class="mp-sc-kpi-value">—</div>
+                    <div class="mp-sc-kpi-sub">Awaiting settled matches</div>
+                }
+                else
+                {
+                    var positive = overall.BrierEdge.Value >= 0;
+                    <div class="mp-sc-kpi-value @(positive ? "is-pos" : "is-neg")">
+                        @(positive ? "+" : "")@overall.BrierEdge.Value.ToString("0.0000")
+                    </div>
+                    <div class="mp-sc-kpi-sub">
+                        @if (overall.BrierEdgeCiLow.HasValue && overall.BrierEdgeCiHigh.HasValue)
+                        {
+                            <span>95% CI [@overall.BrierEdgeCiLow.Value.ToString("0.0000"), @overall.BrierEdgeCiHigh.Value.ToString("0.0000")] · </span>
+                        }
+                        <span>N=@overall.TotalSettled (positive = app sharper)</span>
+                    </div>
+                    @if (overall.InsufficientTotalSample)
+                    {
+                        <span class="mp-sc-warn-chip">Low sample (N &lt; 30)</span>
+                    }
+                }
+            </article>
+
+            <article class="mp-sc-kpi-card">
+                <div class="mp-sc-kpi-label">Agreement Breakdown</div>
+                <div class="mp-sc-mix-list">
+                    <span class="mp-sc-mix-item"><strong>@Model.Scoreboard.AgreementCounts.GetValueOrDefault(ComparisonAgreement.Flip)</strong> Flips</span>
+                    <span class="mp-sc-mix-item"><strong>@Model.Scoreboard.AgreementCounts.GetValueOrDefault(ComparisonAgreement.MarginalFlip)</strong> Marginal</span>
+                    <span class="mp-sc-mix-item"><strong>@Model.Scoreboard.AgreementCounts.GetValueOrDefault(ComparisonAgreement.Weaker)</strong> Weaker</span>
+                    <span class="mp-sc-mix-item"><strong>@Model.Scoreboard.AgreementCounts.GetValueOrDefault(ComparisonAgreement.Stronger)</strong> Stronger</span>
+                    <span class="mp-sc-mix-item"><strong>@Model.Scoreboard.AgreementCounts.GetValueOrDefault(ComparisonAgreement.Agree)</strong> Agree</span>
+                </div>
+                <div class="mp-sc-kpi-sub">
+                    @if (overall.WeakerCount > 0 && overall.AgreeCount > 0)
+                    {
+                        <span>Source hit rate: @overall.WeakerSourceHitRatePct?.ToString("0.0")% when app is Weaker (N=@overall.WeakerCount) vs @overall.AgreeSourceHitRatePct?.ToString("0.0")% on Agree</span>
+                    }
+                    else
+                    {
+                        <span>Tracks whether app skepticism flags weaker source picks</span>
+                    }
+                </div>
+            </article>
+        </div>
+
+        <div class="mp-sc-group-strip">
+            @foreach (var gm in Model.Scoreboard.ByGroup)
+            {
+                <div class="mp-sc-group-cell">
+                    <span class="mp-sc-group-name">@gm.Label</span>
+                    <span class="mp-sc-group-stat">
+                        Flips: @(gm.FlipCount > 0 ? $"App {gm.FlipAppWinRatePct:0.0}% vs Src {gm.FlipSourceWinRatePct:0.0}% (N={gm.FlipCount})" : "—")
+                    </span>
+                    <span class="mp-sc-group-stat">
+                        Brier Δ: @(gm.BrierEdge.HasValue ? $"{(gm.BrierEdge.Value >= 0 ? "+" : "")}{gm.BrierEdge.Value:0.0000}" : "—")
+                    </span>
+                </div>
+            }
+        </div>
+    </section>
+
+    <!-- Controls bar -->
+    <section class="mp-sc-controls" aria-label="Filter comparisons">
+        <div class="mp-sc-date-nav">
+            <a href="@BuildUrl(date: prevDate)" class="mp-sc-nav-btn" aria-label="Previous day">← Prev</a>
+            <form method="get" action="/Admin/SourceComparison" class="mp-inline-form">
+                <input type="hidden" name="filter" value="@Model.AgreementFilter" />
+                <input type="hidden" name="group" value="@Model.GroupFilter" />
+                <input type="hidden" name="window" value="@Model.WindowDays" />
+                @if (!string.IsNullOrWhiteSpace(Model.LeagueFilter))
+                {
+                    <input type="hidden" name="league" value="@Model.LeagueFilter" />
+                }
+                <input type="date" name="date" value="@currentDateStr" class="mp-sc-date-input" onchange="this.form.submit()" aria-label="Comparison date" />
+            </form>
+            <a href="@BuildUrl(date: nextDate)" class="mp-sc-nav-btn" aria-label="Next day">Next →</a>
+        </div>
+
+        <div class="mp-sc-pill-group" role="group" aria-label="Disagreement filter">
+            <a href="@BuildUrl(filter: "all")" class="mp-sc-pill @(Model.AgreementFilter == "all" ? "active" : "")">All (@Model.TotalFixturesCount)</a>
+            <a href="@BuildUrl(filter: "disagreements")" class="mp-sc-pill @(Model.AgreementFilter == "disagreements" ? "active" : "")">Disagreements (@Model.DisagreementFixturesCount)</a>
+            <a href="@BuildUrl(filter: "flips")" class="mp-sc-pill @(Model.AgreementFilter == "flips" ? "active" : "")">Flips only (@Model.FlipFixturesCount)</a>
+        </div>
+
+        <div class="mp-sc-pill-group" role="group" aria-label="Market group filter">
+            <a href="@BuildUrl(group: "all")" class="mp-sc-pill @(Model.GroupFilter == "all" ? "active" : "")">All Markets</a>
+            <a href="@BuildUrl(group: "result")" class="mp-sc-pill @(Model.GroupFilter == "result" ? "active" : "")">1X2</a>
+            <a href="@BuildUrl(group: "goals")" class="mp-sc-pill @(Model.GroupFilter == "goals" ? "active" : "")">O/U 2.5</a>
+            <a href="@BuildUrl(group: "btts")" class="mp-sc-pill @(Model.GroupFilter == "btts" ? "active" : "")">BTTS</a>
+        </div>
+
+        @if (Model.Leagues.Count > 1)
+        {
+            <form method="get" action="/Admin/SourceComparison" class="mp-inline-form">
+                <input type="hidden" name="date" value="@currentDateStr" />
+                <input type="hidden" name="filter" value="@Model.AgreementFilter" />
+                <input type="hidden" name="group" value="@Model.GroupFilter" />
+                <input type="hidden" name="window" value="@Model.WindowDays" />
+                <select name="league" class="mp-sc-select" onchange="this.form.submit()" aria-label="Filter by league">
+                    <option value="">All Leagues (@Model.Leagues.Count)</option>
+                    @foreach (var lg in Model.Leagues)
+                    {
+                        <option value="@lg" selected="@(Model.LeagueFilter == lg ? "selected" : null)">@lg</option>
+                    }
+                </select>
+            </form>
+        }
+    </section>
+
+    <!-- Fixtures list -->
+    @if (Model.Fixtures.Count == 0)
+    {
+        <div class="mp-empty-state">
+            <h2>No comparison rows for @Model.SelectedDate.ToString("ddd d MMM yyyy")</h2>
+            <p>Comparison snapshots are captured automatically on every prediction generation run and frozen at kickoff.</p>
+        </div>
+    }
+    else
+    {
+        <section class="mp-sc-fixture-list" aria-label="Fixture comparisons">
+            @foreach (var fixture in Model.Fixtures)
+            {
+                var kickoffLabel = fixture.MatchDateTimeUtc.HasValue
+                    ? DateTimeProvider.ConvertUtcToLocal(fixture.MatchDateTimeUtc.Value).ToString("HH:mm")
+                    : "TBD";
+
+                <article class="mp-sc-fixture-card @(fixture.HasFlip ? "has-flip" : "")">
+                    <header class="mp-sc-fixture-head">
+                        <div class="mp-sc-fixture-meta">
+                            <span class="mp-sc-kickoff">@kickoffLabel WAT</span>
+                            <span class="mp-sc-league">@fixture.League</span>
+                        </div>
+                        <div class="mp-sc-fixture-teams">
+                            <span>@fixture.HomeTeam</span>
+                            <span class="mp-sc-vs">vs</span>
+                            <span>@fixture.AwayTeam</span>
+                        </div>
+                        <div class="mp-sc-fixture-score">
+                            @if (fixture.IsVoid)
+                            {
+                                <span class="mp-sc-score-pill is-void">@(fixture.ActualScore ?? "Void")</span>
+                            }
+                            else if (!string.IsNullOrWhiteSpace(fixture.ActualScore))
+                            {
+                                <span class="mp-sc-score-pill is-ft">FT @fixture.ActualScore</span>
+                            }
+                            else
+                            {
+                                <span class="mp-sc-score-pill">Scheduled</span>
+                            }
+                        </div>
+                    </header>
+
+                    <div class="mp-sc-rows">
+                        @foreach (var row in fixture.Rows)
+                        {
+                            var isFlip = row.AgreementType == ComparisonAgreement.Flip;
+                            var signals = SourceComparisonModel.ParseSignalSummary(row.SignalBreakdownJson, row.MarketGroup);
+
+                            <div class="mp-sc-row @(isFlip ? "is-flip-row" : "")">
+                                <div class="mp-sc-row-market">
+                                    <span class="mp-sc-market-label">@SourceComparisonModel.FormatGroupLabel(row.MarketGroup)</span>
+                                    <span class="mp-sc-badge @SourceComparisonModel.FormatAgreementCss(row.AgreementType)">
+                                        @SourceComparisonModel.FormatAgreementLabel(row.AgreementType)
+                                    </span>
+                                </div>
+
+                                <div class="mp-sc-side mp-sc-side-source">
+                                    <span class="mp-sc-side-tag">Initial (Source)</span>
+                                    @if (string.IsNullOrWhiteSpace(row.SourcePick))
+                                    {
+                                        <span class="mp-sc-pick-muted">No source line</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="mp-sc-pick">
+                                            @row.SourcePick
+                                            @if (row.SourcePickProbability.HasValue)
+                                            {
+                                                <small>@row.SourcePickProbability.Value.ToString("P0")</small>
+                                            }
+                                            @if (row.SourceCorrect == true)
+                                            {
+                                                <span class="mp-sc-mark is-won" title="Source correct">✓</span>
+                                            }
+                                            else if (row.SourceCorrect == false)
+                                            {
+                                                <span class="mp-sc-mark is-lost" title="Source wrong">✕</span>
+                                            }
+                                        </span>
+                                    }
+                                </div>
+
+                                <div class="mp-sc-side mp-sc-side-app">
+                                    <span class="mp-sc-side-tag">App Prediction</span>
+                                    @if (string.IsNullOrWhiteSpace(row.AppPick))
+                                    {
+                                        <span class="mp-sc-pick-muted">No app candidate</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="mp-sc-pick">
+                                            @row.AppPick
+                                            @if (row.AppPickProbability.HasValue)
+                                            {
+                                                <small>@row.AppPickProbability.Value.ToString("P0")</small>
+                                            }
+                                            @if (!string.IsNullOrWhiteSpace(row.AppPublishedPick))
+                                            {
+                                                <span class="mp-sc-pub-tag">Published: @row.AppPublishedPick</span>
+                                            }
+                                            @if (row.AppCorrect == true)
+                                            {
+                                                <span class="mp-sc-mark is-won" title="App correct">✓</span>
+                                            }
+                                            else if (row.AppCorrect == false)
+                                            {
+                                                <span class="mp-sc-mark is-lost" title="App wrong">✕</span>
+                                            }
+                                        </span>
+                                    }
+                                </div>
+
+                                <div class="mp-sc-row-delta">
+                                    @if (row.AgreementType is not (ComparisonAgreement.NoSource or ComparisonAgreement.NoApp))
+                                    {
+                                        <span class="mp-sc-delta-val @(row.ConvictionDeltaPp >= 0 ? "is-pos" : "is-neg")" title="App probability minus source probability on the source pick">
+                                            @(row.ConvictionDeltaPp >= 0 ? "+" : "")@row.ConvictionDeltaPp.ToString("0.0")pp
+                                        </span>
+                                    }
+                                    @if (signals.Count > 0)
+                                    {
+                                        <details class="mp-sc-why">
+                                            <summary>Why</summary>
+                                            <dl class="mp-sc-signal-list">
+                                                @foreach (var (sigLabel, sigVal) in signals)
+                                                {
+                                                    <div><dt>@sigLabel</dt><dd>@sigVal</dd></div>
+                                                }
+                                            </dl>
+                                        </details>
+                                    }
+                                </div>
+                            </div>
+                        }
+                    </div>
+                </article>
+            }
+        </section>
+    }
+</div>

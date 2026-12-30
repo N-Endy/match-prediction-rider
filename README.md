@@ -71,7 +71,14 @@ All major operational toggles support simplified, case-insensitive environment v
 | `ENABLE_AD_UNITS` | `ADSENSE_ENABLE_AD_UNITS`, `ENABLE_ADSENSE` | `false` | Renders `<ins class="adsbygoogle">` ad banners. Keep false until AdSense approval. |
 | `ADSENSE_CLIENT_ID` | `ADSENSE_PUB_ID`, `AdSense__ClientId` | `ca-pub-2894269106561971` | Google AdSense account ID (auto-renders site verification meta tag). |
 | `DATABASE_URL` | `POSTGRES_URL`, `ConnectionStrings__DefaultConnection` | — | PostgreSQL connection string or Railway `postgresql://` URI (automatically converted). |
-| `ADMIN_SELECTIONS_PASSKEY` | `SELECTIONS_PASSKEY` | `mp-synergy-owner-2026` | Passkey required to access private `/Admin/Selections` route. |
+| `ADMIN_SELECTIONS_PASSKEY` | `SELECTIONS_PASSKEY` | `mp-synergy-owner-2026` | Passkey required to access private `/Admin/*` owner routes (`/Admin/Selections`, `/Admin/SourceComparison`, `/Admin/Live`). |
+| `SOURCE_COMPARISON_ENABLED` | `SourceComparison__Enabled` | `true` | Capture and settle initial sports-ai.dev vs app prediction comparisons. |
+| `LIVE_TRACKER_ENABLED` | `LiveTracker__Enabled` | `false` | Starts window-gated `LiveMatchPollingService` on the worker (also requires `RUN_BACKGROUND_JOBS=true`). |
+| `LIVE_POLL_SECONDS` | `LiveTracker__PollSeconds` | `60` | LiveScore poll interval in seconds (clamped 30–300). |
+| `LIVE_MODEL_ENABLED` | `LiveTracker__ModelEnabled` | `false` | Compute in-play Poisson probabilities and log shadow calibration samples/recommendations. |
+| `LIVE_PICKS_VISIBLE` | `LiveTracker__PicksVisible` | `false` | Show non-shadow in-play picks on `/Admin/Live` only for markets that passed the promotion gate. |
+| `LIVE_ODDS_ENABLED` | `LiveTracker__OddsEnabled` | `false` | Reserved for optional Phase 5 live odds integration. |
+| `LIVE_ODDS_MAX_REQ_PER_MIN` | `LiveTracker__OddsMaxRequestsPerMinute` | `10` | Global rate cap for optional live odds polling (clamped 1–30). |
 | `API_FOOTBALL_KEY` | `APIFOOTBALL_API_KEY`, `ApiFootball__ApiKey` | — | API-Football access key for AI chat insights. |
 | `GEMINI_API_KEY` | `AiLlm__ApiKey` | — | Gemini LLM API key for AI assistant and quick-slip parsing. |
 

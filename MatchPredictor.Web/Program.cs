@@ -163,6 +163,28 @@ builder.Services.AddScoped<IAutonomousTipsterAgentService, AutonomousTipsterAgen
 builder.Services.AddScoped<IOperationsTipsterService, OperationsTipsterService>();
 builder.Services.AddScoped<ITwitterSlipCurationService, TwitterSlipCurationService>();
 builder.Services.AddScoped<IManualScoreLinkService, ManualScoreLinkService>();
+builder.Services.Configure<MatchPredictor.Application.Helpers.SourceComparisonThresholds>(
+    builder.Configuration.GetSection(MatchPredictor.Application.Helpers.SourceComparisonThresholds.SectionName));
+builder.Services.AddScoped<ISourceComparisonService, SourceComparisonService>();
+builder.Services.AddScoped<ISourceComparisonQueries, SourceComparisonQueries>();
+
+builder.Services.Configure<MatchPredictor.Domain.Models.LiveTrackerSettings>(
+    builder.Configuration.GetSection(MatchPredictor.Domain.Models.LiveTrackerSettings.SectionName));
+builder.Services.AddSingleton<ILiveScoreLiveClient, LiveScoreLiveClient>();
+builder.Services.AddScoped<IPreMatchGoalExpectationResolver, PreMatchGoalExpectationResolver>();
+builder.Services.AddScoped<LiveRecommendationService>();
+builder.Services.AddScoped<ILiveModelOrchestrator, LiveModelOrchestrator>();
+builder.Services.AddScoped<ILiveSettlementService, LiveSettlementService>();
+builder.Services.AddScoped<ILiveModelEvaluationService, LiveModelEvaluationService>();
+builder.Services.AddScoped<ILiveTrackerQueries, LiveTrackerQueries>();
+
+var liveTrackerSettings = builder.Configuration
+    .GetSection(MatchPredictor.Domain.Models.LiveTrackerSettings.SectionName)
+    .Get<MatchPredictor.Domain.Models.LiveTrackerSettings>() ?? new MatchPredictor.Domain.Models.LiveTrackerSettings();
+if (runtimeMode.RunBackgroundJobs && liveTrackerSettings.Enabled)
+{
+    builder.Services.AddHostedService<LiveMatchPollingService>();
+}
 builder.Services.AddScoped<IUserTrackingService, UserTrackingService>();
 builder.Services.AddScoped<IAiChatAuthTicketService, AiChatAuthTicketService>();
 // Singleton: cookie ticket protector has no request state; middleware resolves from root.

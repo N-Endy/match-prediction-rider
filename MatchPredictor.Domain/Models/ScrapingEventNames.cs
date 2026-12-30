@@ -22,6 +22,8 @@ public static class ScrapingEventNames
     public const string ExcelFeedQuality = "excel-feed-quality";
     public const string FeatureDrift = "feature_drift";
     public const string ErrorAttribution = "error_attribution";
+    public const string LiveTracker = "live_tracker";
+    public const string LiveOdds = "live_odds";
 
     public static string ScoreUpdate(string? runLabel) =>
         $"score_update_{(string.IsNullOrWhiteSpace(runLabel) ? "recent" : runLabel.Trim().ToLowerInvariant())}";

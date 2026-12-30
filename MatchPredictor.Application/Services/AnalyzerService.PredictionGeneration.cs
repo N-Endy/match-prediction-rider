@@ -110,6 +110,25 @@ public partial class AnalyzerService
 
             var predictionRun = await CreatePredictionRunAsync(targetLocalDate, normalizedRunReason, forecastCandidates, publishedCandidates);
             await SaveForecastObservations(forecastCandidates, publishedCandidates, predictionRun);
+            if (_sourceComparisonService is not null)
+            {
+                try
+                {
+                    await _sourceComparisonService.CaptureAsync(
+                        generationMatches,
+                        forecastCandidates,
+                        publishedCandidates,
+                        predictionRun,
+                        CancellationToken.None);
+                }
+                catch (Exception comparisonEx)
+                {
+                    _logger.LogWarning(
+                        comparisonEx,
+                        "Source comparison capture failed for {TargetDate}. Continuing with prediction publish.",
+                        targetDateString);
+                }
+            }
             var savedPredictions = await SavePredictions(forecastCandidates, publishedCandidates, predictionRun);
             await CapturePublishOddsSnapshotsAsync(savedPredictions, generationMatches, publishPricingFixtures);
             predictionRun.Succeeded = true;

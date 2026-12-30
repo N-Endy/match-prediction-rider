@@ -139,6 +139,208 @@ public static class LiveScoreFeedParser
         };
     }
 
+    /// <summary>
+    /// Parses live, half-time, scheduled, finished, and void event states including minute,
+    /// stoppage time, phase, and optional red-card counts for the live tracker.
+    /// </summary>
+    public static List<LiveScoreEventState> ParseLiveStates(string json)
+    {
+        var results = new List<LiveScoreEventState>();
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return results;
+        }
+
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        if (!root.TryGetProperty("Stages", out var stages) || stages.ValueKind != JsonValueKind.Array)
+        {
+            return results;
+        }
+
+        var seenEventIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var stage in stages.EnumerateArray())
+        {
+            var country = TryGetString(stage, "Cnm");
+            var leagueName = TryGetString(stage, "Snm");
+            var league = BuildLeagueName(country, leagueName);
+
+            if (!stage.TryGetProperty("Events", out var events) || events.ValueKind != JsonValueKind.Array)
+            {
+                continue;
+            }
+
+            foreach (var ev in events.EnumerateArray())
+            {
+                var parsed = ParseLiveEventState(ev, league, seenEventIds);
+                if (parsed is not null)
+                {
+                    results.Add(parsed);
+                }
+            }
+        }
+
+        return results;
+    }
+
+    private static LiveScoreEventState? ParseLiveEventState(
+        JsonElement ev,
+        string league,
+        HashSet<string> seenEventIds)
+    {
+        var (homeTeam, _) = ReadTeam(ev, "T1");
+        var (awayTeam, _) = ReadTeam(ev, "T2");
+        if (string.IsNullOrWhiteSpace(homeTeam) || string.IsNullOrWhiteSpace(awayTeam))
+        {
+            return null;
+        }
+
+        var rawEventId = TryGetString(ev, "Eid");
+        var eventId = string.IsNullOrWhiteSpace(rawEventId) ? string.Empty : $"livescore:{rawEventId}";
+        if (!string.IsNullOrWhiteSpace(eventId) && !seenEventIds.Add(eventId))
+        {
+            return null;
+        }
+
+        var eps = TryGetString(ev, "Eps").Trim();
+        var (phase, minute, stoppage) = ParseLivePhaseAndMinute(eps);
+        var kickoffUtc = ParseEsdUtc(ev) ?? DateTime.UtcNow;
+
+        TryReadInt(ev, "Tr1", out var homeGoals);
+        TryReadInt(ev, "Tr2", out var awayGoals);
+
+        int? htHome = TryReadInt(ev, "Trh1", out var h1) ? h1 : null;
+        int? htAway = TryReadInt(ev, "Trh2", out var a1) ? a1 : null;
+
+        string? regularTimeScore = null;
+        if (TryReadInt(ev, "Tr1OR", out var homeOr) && TryReadInt(ev, "Tr2OR", out var awayOr))
+        {
+            regularTimeScore = $"{homeOr}:{awayOr}";
+        }
+        else if (phase == LivePhase.Finished && string.Equals(eps, "FT", StringComparison.OrdinalIgnoreCase))
+        {
+            regularTimeScore = $"{homeGoals}:{awayGoals}";
+        }
+
+        var homeRedCards = ReadRedCards(ev, "T1", "Tr1R");
+        var awayRedCards = ReadRedCards(ev, "T2", "Tr2R");
+
+        return new LiveScoreEventState(
+            eventId,
+            league,
+            homeTeam,
+            awayTeam,
+            kickoffUtc,
+            eps,
+            phase,
+            minute,
+            stoppage,
+            homeGoals,
+            awayGoals,
+            htHome,
+            htAway,
+            homeRedCards,
+            awayRedCards,
+            regularTimeScore);
+    }
+
+    internal static (LivePhase Phase, int? Minute, int? StoppageMinute) ParseLivePhaseAndMinute(string? epsRaw)
+    {
+        var eps = (epsRaw ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(eps))
+        {
+            return (LivePhase.Unknown, null, null);
+        }
+
+        var lower = eps.ToLowerInvariant();
+        if (lower is "ns" or "tba" or "tbd" or "sched")
+        {
+            return (LivePhase.Scheduled, null, null);
+        }
+
+        if (lower is "postp." or "postp" or "postponed" or "pst"
+            or "susp." or "susp" or "suspended"
+            or "canc." or "canc" or "cancelled" or "canceled"
+            or "aband." or "abandoned" or "abd" or "abd."
+            or "int." or "int" or "interrupted"
+            or "awd" or "wo" or "w.o.")
+        {
+            return (LivePhase.Void, null, null);
+        }
+
+        if (lower is "ft" or "aet" or "ap" or "after et" or "after pen." or "after pen" or "pen.")
+        {
+            return (LivePhase.Finished, 90, null);
+        }
+
+        if (lower == "ht")
+        {
+            return (LivePhase.HalfTime, 45, null);
+        }
+
+        if (lower is "et" or "bt" or "p")
+        {
+            return (LivePhase.ExtraTime, 90, null);
+        }
+
+        if (lower == "1h")
+        {
+            return (LivePhase.FirstHalf, null, null);
+        }
+
+        if (lower == "2h")
+        {
+            return (LivePhase.SecondHalf, null, null);
+        }
+
+        // Minute strings: "38'", "45+2'", "90+4'", "105+1'"
+        var stripped = eps.TrimEnd('\'', ' ');
+        var plusIdx = stripped.IndexOf('+');
+        if (plusIdx > 0)
+        {
+            var basePart = stripped[..plusIdx].Trim();
+            var stopPart = stripped[(plusIdx + 1)..].Trim();
+            if (int.TryParse(basePart, NumberStyles.Integer, CultureInfo.InvariantCulture, out var baseMin))
+            {
+                int? stopMin = int.TryParse(stopPart, NumberStyles.Integer, CultureInfo.InvariantCulture, out var s) && s >= 0 ? s : null;
+                var phase = baseMin <= 45 ? LivePhase.FirstHalf : baseMin <= 90 ? LivePhase.SecondHalf : LivePhase.ExtraTime;
+                return (phase, baseMin, stopMin);
+            }
+        }
+        else if (int.TryParse(stripped, NumberStyles.Integer, CultureInfo.InvariantCulture, out var min))
+        {
+            var phase = min <= 45 ? LivePhase.FirstHalf : min <= 90 ? LivePhase.SecondHalf : LivePhase.ExtraTime;
+            return (phase, min, null);
+        }
+
+        if (lower == "live")
+        {
+            return (LivePhase.FirstHalf, null, null);
+        }
+
+        return (LivePhase.Unknown, null, null);
+    }
+
+    private static int ReadRedCards(JsonElement ev, string teamProp, string directCounterProp)
+    {
+        if (TryReadInt(ev, directCounterProp, out var direct) && direct >= 0)
+        {
+            return Math.Min(direct, 5);
+        }
+
+        if (ev.TryGetProperty(teamProp, out var arr) &&
+            arr.ValueKind == JsonValueKind.Array &&
+            arr.GetArrayLength() > 0 &&
+            TryReadInt(arr[0], "Rc", out var teamRc) &&
+            teamRc >= 0)
+        {
+            return Math.Min(teamRc, 5);
+        }
+
+        return 0;
+    }
+
     internal static MatchPhase ClassifyPhase(string? epsRaw, out string normalizedVoidStatus)
     {
         normalizedVoidStatus = string.Empty;

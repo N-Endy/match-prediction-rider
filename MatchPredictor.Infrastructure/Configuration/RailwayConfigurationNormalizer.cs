@@ -207,6 +207,57 @@ public static class RailwayConfigurationNormalizer
             "SKIP_STARTUP_INITIALIZATION",
             "SKIP_STARTUP_INIT");
 
+        // 4b. Source Comparison & Live Tracker Flags
+        MapBoolean(
+            "SourceComparison:Enabled",
+            "SOURCE_COMPARISON_ENABLED",
+            "SOURCECOMPARISON__ENABLED",
+            "SourceComparison__Enabled",
+            "SourceComparison:Enabled");
+
+        MapBoolean(
+            "LiveTracker:Enabled",
+            "LIVE_TRACKER_ENABLED",
+            "LIVETRACKER__ENABLED",
+            "LiveTracker__Enabled",
+            "LiveTracker:Enabled");
+
+        MapInt(
+            "LiveTracker:PollSeconds",
+            "LIVE_POLL_SECONDS",
+            "LIVE_TRACKER_POLL_SECONDS",
+            "LIVETRACKER__POLLSECONDS",
+            "LiveTracker__PollSeconds",
+            "LiveTracker:PollSeconds");
+
+        MapBoolean(
+            "LiveTracker:ModelEnabled",
+            "LIVE_MODEL_ENABLED",
+            "LIVETRACKER__MODELENABLED",
+            "LiveTracker__ModelEnabled",
+            "LiveTracker:ModelEnabled");
+
+        MapBoolean(
+            "LiveTracker:PicksVisible",
+            "LIVE_PICKS_VISIBLE",
+            "LIVETRACKER__PICKSVISIBLE",
+            "LiveTracker__PicksVisible",
+            "LiveTracker:PicksVisible");
+
+        MapBoolean(
+            "LiveTracker:OddsEnabled",
+            "LIVE_ODDS_ENABLED",
+            "LIVETRACKER__ODDSENABLED",
+            "LiveTracker__OddsEnabled",
+            "LiveTracker:OddsEnabled");
+
+        MapInt(
+            "LiveTracker:OddsMaxRequestsPerMinute",
+            "LIVE_ODDS_MAX_REQ_PER_MIN",
+            "LIVETRACKER__ODDSMAXREQUESTSPERMINUTE",
+            "LiveTracker__OddsMaxRequestsPerMinute",
+            "LiveTracker:OddsMaxRequestsPerMinute");
+
         // 5. AI Chat & APIs
         MapBoolean(
             "AiChatRequireLogin",

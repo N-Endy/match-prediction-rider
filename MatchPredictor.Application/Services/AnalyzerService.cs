@@ -50,6 +50,9 @@ public partial class AnalyzerService : IAnalyzerService
     private readonly IPredictionRiskAuditorService? _predictionRiskAuditorService;
     private readonly ITeamResolutionService? _teamResolutionService;
     private readonly IMarketPredictionModelService? _marketPredictionModelService;
+    private readonly ISourceComparisonService? _sourceComparisonService;
+    private readonly ILiveSettlementService? _liveSettlementService;
+    private readonly ILiveModelEvaluationService? _liveModelEvaluationService;
     private readonly Dictionary<(string Date, string Home, string Away, string League), string> _recentFlashDetailPaths = new();
 
     public AnalyzerService(
@@ -70,7 +73,10 @@ public partial class AnalyzerService : IAnalyzerService
         IFixtureFeatureService? fixtureFeatureService = null,
         IPredictionRiskAuditorService? predictionRiskAuditorService = null,
         ITeamResolutionService? teamResolutionService = null,
-        IMarketPredictionModelService? marketPredictionModelService = null)
+        IMarketPredictionModelService? marketPredictionModelService = null,
+        ISourceComparisonService? sourceComparisonService = null,
+        ILiveSettlementService? liveSettlementService = null,
+        ILiveModelEvaluationService? liveModelEvaluationService = null)
     {
         _dataAnalyzerService = dataAnalyzerService;
         _webScraperService = webScraperService;
@@ -89,6 +95,9 @@ public partial class AnalyzerService : IAnalyzerService
         _predictionRiskAuditorService = predictionRiskAuditorService;
         _teamResolutionService = teamResolutionService;
         _marketPredictionModelService = marketPredictionModelService;
+        _sourceComparisonService = sourceComparisonService;
+        _liveSettlementService = liveSettlementService;
+        _liveModelEvaluationService = liveModelEvaluationService;
         _learningLoopService = learningLoopService ?? new LearningLoopService(
             calibrationService,
             probabilityCorrectionService,
@@ -298,6 +307,19 @@ public partial class AnalyzerService : IAnalyzerService
             await LogScrapingStatus(DailyAnalysisEventName, "Failed", $"Daily Analysis Error: {ex.Message}");
             throw;
         }
+
+        // Nightly in-play model promotion gate re-evaluation (non-fatal)
+        if (_liveModelEvaluationService is not null)
+        {
+            try
+            {
+                await _liveModelEvaluationService.EvaluateAllMarketsAsync(persistGateStates: true, CancellationToken.None);
+            }
+            catch (Exception gateEx)
+            {
+                _logger.LogWarning(gateEx, "Nightly live model promotion gate evaluation failed.");
+            }
+        }
     }
     private async Task LogScrapingStatus(string eventName, string status, string message)
     {
@@ -416,6 +438,27 @@ public partial class AnalyzerService : IAnalyzerService
         var interimOddsCutoffUtc = DateTime.SpecifyKind(localNow.AddDays(-30).Date, DateTimeKind.Utc);
         await _dbContext.PredictionOddsSnapshots
             .Where(s => s.SnapshotKind == PredictionOddsSnapshotKind.Interim && s.CapturedAtUtc < interimOddsCutoffUtc)
+            .ExecuteDeleteAsync();
+
+        // Retain SourceComparisons for 365 days.
+        var comparisonCutoffDateOnly = DateOnly.FromDateTime(localNow.AddDays(-365).Date);
+        await _dbContext.SourceComparisons
+            .Where(c => c.MatchLocalDate < comparisonCutoffDateOnly)
+            .ExecuteDeleteAsync();
+
+        // Retain LiveModelSamples for 120 days; LiveRecommendations & LiveMatchTracks for 365 days.
+        var liveSampleCutoffUtc = DateTime.SpecifyKind(localNow.AddDays(-120).Date, DateTimeKind.Utc);
+        await _dbContext.LiveModelSamples
+            .Where(s => s.CreatedAtUtc < liveSampleCutoffUtc)
+            .ExecuteDeleteAsync();
+
+        var liveRecCutoffUtc = DateTime.SpecifyKind(localNow.AddDays(-365).Date, DateTimeKind.Utc);
+        await _dbContext.LiveRecommendations
+            .Where(r => r.IssuedAtUtc < liveRecCutoffUtc)
+            .ExecuteDeleteAsync();
+
+        await _dbContext.LiveMatchTracks
+            .Where(t => t.MatchLocalDate < comparisonCutoffDateOnly)
             .ExecuteDeleteAsync();
 
         // Cleanup scraping logs older than 2 days
